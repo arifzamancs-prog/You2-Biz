@@ -7,9 +7,13 @@ require_once '../includes/company_backup_helper.php';
 
 require_super_admin_user();
 ensure_company_delete_backups_table($conn);
+// Remove both expired backup records and their JSON files from disk.
+company_backup_cleanup_expired($conn, 30);
 
-$message = '';
-$message_type = '';
+$message = isset($_GET['backup_deleted'])
+    ? 'Backup file deleted successfully.'
+    : '';
+$message_type = $message !== '' ? 'success' : '';
 $total_backup_size = 0;
 
 function backup_human_size($bytes)
@@ -90,8 +94,10 @@ if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete
             if($delete_stmt){
                 mysqli_stmt_bind_param($delete_stmt, "i", $backup_id);
                 mysqli_stmt_execute($delete_stmt);
-                $message = 'Backup file deleted successfully.';
-                $message_type = 'success';
+                // Post/Redirect/Get prevents refresh or Back from submitting
+                // the same delete request again.
+                header('Location: ' . app_path('super_admin/company_delete_data.php?backup_deleted=1'));
+                exit;
             }else{
                 $message = 'Backup log could not be deleted.';
                 $message_type = 'danger';
@@ -123,6 +129,9 @@ require_once '../includes/sidebar.php';
         </h3>
     </div>
     <div class="card-body">
+        <div class="alert alert-info">
+            কোম্পানি delete backup সর্বোচ্চ ৩০ দিন রাখা হয়। ৩০ দিনের বেশি পুরোনো backup file এবং তার record স্বয়ংক্রিয়ভাবে মুছে disk space খালি করা হয়।
+        </div>
         <?php if($message !== ''){ ?>
             <div class="alert alert-<?= htmlspecialchars($message_type); ?>">
                 <?= htmlspecialchars($message); ?>

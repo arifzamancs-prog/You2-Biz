@@ -73,6 +73,73 @@ function ensure_company_backup_root_dir()
     return is_dir($dir);
 }
 
+/**
+ * Remove expired company-deletion backup files as well as their log entries.
+ *
+ * A log entry is only removed after its file has been removed (or when the
+ * file is already missing), so a temporary filesystem permission problem can
+ * be retried on the next cleanup instead of leaving an untracked file behind.
+ */
+function company_backup_cleanup_expired($conn, $retention_days = 30)
+{
+    ensure_company_delete_backups_table($conn);
+
+    $retention_days = max(1, (int)$retention_days);
+    $cutoff = date('Y-m-d H:i:s', strtotime('-' . $retention_days . ' days'));
+    $stmt = mysqli_prepare(
+        $conn,
+        "SELECT id, file_path
+         FROM company_delete_backups
+         WHERE deleted_at < ?"
+    );
+
+    if(!$stmt){
+        return ['deleted_records' => 0, 'deleted_files' => 0, 'failed_files' => 0];
+    }
+
+    mysqli_stmt_bind_param($stmt, 's', $cutoff);
+    mysqli_stmt_execute($stmt);
+    $result = mysqli_stmt_get_result($stmt);
+    $backup_root = realpath(company_backup_root_dir_path());
+    $deleted_records = 0;
+    $deleted_files = 0;
+    $failed_files = 0;
+
+    while($result && ($backup = mysqli_fetch_assoc($result))){
+        $relative_path = ltrim(str_replace('\\', '/', (string)$backup['file_path']), '/');
+        $path = dirname(__DIR__) . '/' . $relative_path;
+        $file_exists = is_file($path);
+        $resolved_path = $file_exists ? realpath($path) : false;
+        $is_backup_file = $backup_root !== false
+            && $resolved_path !== false
+            && strpos($resolved_path, $backup_root . DIRECTORY_SEPARATOR) === 0;
+
+        if($file_exists && (!$is_backup_file || !@unlink($resolved_path))){
+            $failed_files++;
+            continue;
+        }
+
+        if($file_exists){
+            $deleted_files++;
+        }
+
+        $delete_stmt = mysqli_prepare($conn, "DELETE FROM company_delete_backups WHERE id=?");
+        if($delete_stmt){
+            $backup_id = (int)$backup['id'];
+            mysqli_stmt_bind_param($delete_stmt, 'i', $backup_id);
+            if(mysqli_stmt_execute($delete_stmt)){
+                $deleted_records++;
+            }
+        }
+    }
+
+    return [
+        'deleted_records' => $deleted_records,
+        'deleted_files' => $deleted_files,
+        'failed_files' => $failed_files,
+    ];
+}
+
 function company_backup_slug($value)
 {
     $value = strtolower(trim((string)$value));
@@ -288,6 +355,8 @@ function company_backup_collect($conn, $company_id, $include_company_profile = f
 function company_backup_save_file($conn, $company_id, $backup, $backup_type, $created_by_user_id, $created_by_role)
 {
     ensure_company_delete_backups_table($conn);
+    // Keep only the most recent 30 days of delete backups and free their disk space.
+    company_backup_cleanup_expired($conn, 30);
 
     if(!ensure_company_backup_root_dir()){
         return [false, 'Backup directory could not be created.', null];

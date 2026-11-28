@@ -108,7 +108,7 @@ function branding_auth_slogan($conn = null)
         }
     }
 
-    return 'YOUR BUSINESS, OUR TECHNOLOGY.';
+    return 'Your Business, Our Technology.';
 }
 
 function branding_registration_enabled($conn = null)
