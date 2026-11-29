@@ -127,6 +127,32 @@ if(empty($message)){
 if(empty($message)){
         foreach($customer_custom_fields as $custom_field){
             $field_key = (string)$custom_field['field_key'];
+            if($custom_field['field_type'] === 'document'){
+                // A new file replaces the saved one; no file keeps it.
+                $upload_message = '';
+                $uploaded_document = customer_form_upload_document(
+                    $_FILES['custom_fields']['name'][$field_key] ?? null
+                        ? [
+                            'name' => $_FILES['custom_fields']['name'][$field_key],
+                            'type' => $_FILES['custom_fields']['type'][$field_key],
+                            'tmp_name' => $_FILES['custom_fields']['tmp_name'][$field_key],
+                            'error' => $_FILES['custom_fields']['error'][$field_key],
+                            'size' => $_FILES['custom_fields']['size'][$field_key],
+                        ]
+                        : null,
+                    (int)$user_id,
+                    $field_key,
+                    $upload_message
+                );
+                if($upload_message !== ''){
+                    $message = $custom_field['label'] . ': ' . $upload_message;
+                    break;
+                }
+                if($uploaded_document !== ''){
+                    $customer_extra_values[$field_key] = $uploaded_document;
+                }
+                continue;
+            }
             if($custom_field['field_type'] === 'photo'){
                 $upload_message = '';
                 $uploaded_photo = customer_form_upload_photo(
@@ -398,6 +424,21 @@ require_once '../includes/sidebar.php';
                                     </option>
                                 <?php } ?>
                             </select>
+                        <?php } elseif($custom_field['field_type'] === 'document'){ ?>
+                            <?php if($field_value !== ''){ ?>
+                                <div class="mb-2">
+                                    <a href="../<?= htmlspecialchars($field_value); ?>" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary">
+                                        <i class="fas fa-file-alt mr-1"></i>View current document (<?= htmlspecialchars(strtoupper(pathinfo($field_value, PATHINFO_EXTENSION))); ?>)
+                                    </a>
+                                </div>
+                            <?php } ?>
+                            <input
+                                type="file"
+                                name="custom_fields[<?= htmlspecialchars($field_key); ?>]"
+                                class="form-control customer-document-input"
+                                accept="<?= htmlspecialchars(customer_form_document_accept()); ?>"
+                                <?= !empty($custom_field['is_required']) && $field_value === '' ? 'required' : ''; ?>>
+                            <small class="text-muted"><?= $field_value !== '' ? 'Choose a file only to replace it. ' : ''; ?>PDF, Word, Excel, PowerPoint, CSV, TXT or image · max 7MB</small>
                         <?php } elseif($custom_field['field_type'] === 'photo'){ ?>
                             <?php if($field_value !== ''){ ?>
                                 <div class="mb-2">

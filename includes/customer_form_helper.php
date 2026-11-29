@@ -13,7 +13,7 @@ function customer_form_ensure_schema($conn)
                 user_id BIGINT UNSIGNED NOT NULL,
                 field_key VARCHAR(80) NOT NULL,
                 label VARCHAR(150) NOT NULL,
-                field_type ENUM('text','dropdown','photo','calendar','ruler','label') NOT NULL DEFAULT 'text',
+                field_type ENUM('text','dropdown','photo','document','calendar','ruler','label') NOT NULL DEFAULT 'text',
                 options TEXT NULL,
                 is_required TINYINT(1) NOT NULL DEFAULT 0,
                 is_system TINYINT(1) NOT NULL DEFAULT 0,
@@ -35,7 +35,7 @@ function customer_form_ensure_schema($conn)
     mysqli_query(
         $conn,
         "ALTER TABLE customer_form_fields
-         MODIFY field_type ENUM('text','dropdown','photo','calendar','ruler','label') NOT NULL DEFAULT 'text'"
+         MODIFY field_type ENUM('text','dropdown','photo','document','calendar','ruler','label') NOT NULL DEFAULT 'text'"
     );
 
     $extra_column = mysqli_query($conn, "SHOW COLUMNS FROM customers LIKE 'extra_data'");
@@ -50,6 +50,7 @@ function customer_form_field_types()
         'text' => 'Text',
         'dropdown' => 'Dropdown',
         'photo' => 'Upload Photo',
+        'document' => 'Upload Document',
         'calendar' => 'Calendar',
         'ruler' => 'Ruler Break',
     ];
@@ -94,6 +95,70 @@ function customer_form_is_valid_calendar_value($value)
 
     $date = DateTime::createFromFormat('d/m/Y', $value);
     return $date && $date->format('d/m/Y') === $value;
+}
+
+// Upload Document fields: PDF, Office, text and image files up to 7 MB.
+function customer_form_document_extensions()
+{
+    return ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx', 'txt', 'jpg', 'jpeg', 'png', 'webp'];
+}
+
+function customer_form_document_accept()
+{
+    return implode(',', array_map(fn($ext) => '.' . $ext, customer_form_document_extensions()));
+}
+
+/**
+ * Saves one uploaded document and returns its path (uploads/customer_form/...), '' when no
+ * file was chosen. $message gets the reason when the file is refused.
+ */
+function customer_form_upload_document($file, $user_id, $field_key, &$message)
+{
+    if(empty($file) || !isset($file['error']) || (int)$file['error'] === UPLOAD_ERR_NO_FILE){
+        return '';
+    }
+
+    if(in_array((int)$file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || (int)$file['size'] > 7 * 1024 * 1024){
+        $message = 'Document maximum size is 7MB.';
+        return '';
+    }
+
+    if((int)$file['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'])){
+        $message = 'Document upload failed.';
+        return '';
+    }
+
+    $extension = strtolower((string)pathinfo((string)$file['name'], PATHINFO_EXTENSION));
+    if(!in_array($extension, customer_form_document_extensions(), true)){
+        $message = 'Only PDF, Word, Excel, PowerPoint, CSV, TXT or image documents are allowed.';
+        return '';
+    }
+
+    // The content must not be a script or a web page, whatever its name says.
+    if(function_exists('finfo_open')){
+        $finfo = finfo_open(FILEINFO_MIME_TYPE);
+        $mime = $finfo ? (string)finfo_file($finfo, $file['tmp_name']) : '';
+        if($finfo) finfo_close($finfo);
+        if(preg_match('#(php|html|javascript|x-sh|x-msdownload|x-executable)#i', $mime)){
+            $message = 'This document type is not allowed.';
+            return '';
+        }
+    }
+
+    $upload_dir = dirname(__DIR__) . '/uploads/customer_form';
+    if(!is_dir($upload_dir) && !mkdir($upload_dir, 0775, true)){
+        $message = 'Document upload folder could not be created.';
+        return '';
+    }
+
+    $safe_field_key = preg_replace('/[^a-z0-9_]+/', '_', strtolower((string)$field_key));
+    $filename = 'doc_' . (int)$user_id . '_' . $safe_field_key . '_' . date('YmdHis') . '_' . bin2hex(random_bytes(4)) . '.' . $extension;
+    if(!move_uploaded_file($file['tmp_name'], $upload_dir . '/' . $filename)){
+        $message = 'Document could not be saved.';
+        return '';
+    }
+
+    return 'uploads/customer_form/' . $filename;
 }
 
 function customer_form_upload_photo($file, $user_id, $field_key, &$message, $optimize_above_40kb = false)

@@ -143,6 +143,28 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
 
     foreach($customer_custom_fields as $custom_field){
         $field_key = (string)$custom_field['field_key'];
+        if($custom_field['field_type'] === 'document'){
+            $upload_message = '';
+            $customer_extra_values[$field_key] = customer_form_upload_document(
+                $_FILES['custom_fields']['name'][$field_key] ?? null
+                    ? [
+                        'name' => $_FILES['custom_fields']['name'][$field_key],
+                        'type' => $_FILES['custom_fields']['type'][$field_key],
+                        'tmp_name' => $_FILES['custom_fields']['tmp_name'][$field_key],
+                        'error' => $_FILES['custom_fields']['error'][$field_key],
+                        'size' => $_FILES['custom_fields']['size'][$field_key],
+                    ]
+                    : null,
+                $user_id,
+                $field_key,
+                $upload_message
+            );
+            if($upload_message !== ''){
+                $message = $custom_field['label'] . ': ' . $upload_message;
+                break;
+            }
+            continue;
+        }
         if($custom_field['field_type'] === 'photo'){
             $upload_message = '';
             $customer_extra_values[$field_key] = customer_form_upload_photo(
@@ -530,6 +552,14 @@ require_once '../includes/sidebar.php';
                                 class="form-control"
                                 accept="image/jpeg,image/png,image/webp"
                                 <?= !empty($custom_field['is_required']) ? 'required' : ''; ?>>
+                        <?php } elseif($custom_field['field_type'] === 'document'){ ?>
+                            <input
+                                type="file"
+                                name="custom_fields[<?= htmlspecialchars($field_key); ?>]"
+                                class="form-control customer-document-input"
+                                accept="<?= htmlspecialchars(customer_form_document_accept()); ?>"
+                                <?= !empty($custom_field['is_required']) ? 'required' : ''; ?>>
+                            <small class="text-muted">PDF, Word, Excel, PowerPoint, CSV, TXT or image · max 7MB</small>
                         <?php } elseif($custom_field['field_type'] === 'calendar'){ ?>
                             <?php $calendar_picker_id = 'customer_calendar_' . preg_replace('/[^a-z0-9_]/i', '_', $field_key); ?>
                             <div class="input-group date customer-calendar-picker" id="<?= htmlspecialchars($calendar_picker_id); ?>" data-target-input="nearest">
