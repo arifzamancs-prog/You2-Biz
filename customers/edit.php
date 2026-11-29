@@ -149,6 +149,11 @@ if(empty($message)){
                     break;
                 }
                 if($uploaded_document !== ''){
+                    // The replaced file is removed so the company's storage stays exact.
+                    $previous_document = (string)($customer_extra_values[$field_key] ?? '');
+                    if($previous_document !== '' && $previous_document !== $uploaded_document){
+                        customer_form_delete_document($previous_document);
+                    }
                     $customer_extra_values[$field_key] = $uploaded_document;
                 }
                 continue;

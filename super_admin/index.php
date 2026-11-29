@@ -1459,6 +1459,13 @@ foreach($company_photos as $photo_company_id => $photo_paths){
     $company_stats[$photo_company_id]['photos'] = $photo_count;
     $company_stats[$photo_company_id]['photo_bytes'] = $photo_bytes;
 }
+// Uploaded customer documents (Upload Document fields): count and size per company and type.
+require_once __DIR__ . '/../includes/customer_form_helper.php';
+foreach(customer_form_document_usage() as $document_company_id => $document_usage){
+    $company_stats[$document_company_id]['documents'] = $document_usage['count'];
+    $company_stats[$document_company_id]['document_bytes'] = $document_usage['bytes'];
+    $company_stats[$document_company_id]['document_types'] = $document_usage['types'];
+}
 $format_bytes = static function($bytes){
     $bytes = (float)$bytes;
     if($bytes >= 1048576) return number_format($bytes / 1048576, 1) . ' MB';
@@ -1921,6 +1928,7 @@ require_once '../includes/sidebar.php';
                             $stats = $company_stats[(int)$row['id']] ?? [];
                             $stat_lines = [
                                 ['fa-images', 'Photos', number_format((int)($stats['photos'] ?? 0)) . ' · ' . $format_bytes($stats['photo_bytes'] ?? 0)],
+                                ['fa-file-alt', 'Documents', number_format((int)($stats['documents'] ?? 0)) . ' · ' . $format_bytes($stats['document_bytes'] ?? 0)],
                                 ['fa-users', 'Customers', number_format((int)($stats['customers'] ?? 0))],
                                 ['fa-truck', 'Vendors', number_format((int)($stats['suppliers'] ?? 0))],
                                 ['fa-shopping-basket', 'Purchases', number_format((int)($stats['purchases'] ?? 0))],
@@ -1932,6 +1940,12 @@ require_once '../includes/sidebar.php';
                             <div class="sa-usage-stats">
                                 <?php foreach($stat_lines as [$stat_icon, $stat_label, $stat_value]){ ?>
                                     <div class="sa-usage-stat"><span><i class="fas <?= $stat_icon; ?> fa-fw mr-1"></i><?= htmlspecialchars($stat_label); ?></span><strong><?= htmlspecialchars($stat_value); ?></strong></div>
+                                    <?php if($stat_label === 'Documents' && !empty($stats['document_types'])){ ?>
+                                        <?php // One line per document type: PDF 3 · 2.1 MB ?>
+                                        <?php ksort($stats['document_types']); foreach($stats['document_types'] as $document_ext => $document_type){ ?>
+                                            <div class="sa-usage-stat small text-muted pl-3"><span><?= htmlspecialchars($document_ext); ?></span><span><?= number_format((int)$document_type['count']); ?> · <?= htmlspecialchars($format_bytes($document_type['bytes'])); ?></span></div>
+                                        <?php } ?>
+                                    <?php } ?>
                                 <?php } ?>
                             </div>
                         </td>

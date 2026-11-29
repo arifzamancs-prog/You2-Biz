@@ -161,6 +161,37 @@ function customer_form_upload_document($file, $user_id, $field_key, &$message)
     return 'uploads/customer_form/' . $filename;
 }
 
+// Deletes an uploaded document of the customer form (only files in uploads/customer_form).
+function customer_form_delete_document($path)
+{
+    $file = basename((string)$path);
+    if($file === '' || strpos($file, 'doc_') !== 0) return;
+    $full = dirname(__DIR__) . '/uploads/customer_form/' . $file;
+    if(is_file($full)) @unlink($full);
+}
+
+/**
+ * Uploaded customer documents of every company: [company_id => ['count', 'bytes',
+ * 'types' => [EXT => ['count', 'bytes']]]]. Read from the upload folder (doc_<company>_...).
+ */
+function customer_form_document_usage()
+{
+    $usage = [];
+    $dir = dirname(__DIR__) . '/uploads/customer_form';
+    $files = is_dir($dir) ? (glob($dir . '/doc_*') ?: []) : [];
+    foreach($files as $full){
+        if(!is_file($full) || !preg_match('/^doc_(\d+)_/', basename($full), $m)) continue;
+        $company_id = (int)$m[1];
+        $bytes = (int)filesize($full);
+        $ext = strtoupper((string)pathinfo($full, PATHINFO_EXTENSION));
+        $usage[$company_id]['count'] = ($usage[$company_id]['count'] ?? 0) + 1;
+        $usage[$company_id]['bytes'] = ($usage[$company_id]['bytes'] ?? 0) + $bytes;
+        $usage[$company_id]['types'][$ext]['count'] = ($usage[$company_id]['types'][$ext]['count'] ?? 0) + 1;
+        $usage[$company_id]['types'][$ext]['bytes'] = ($usage[$company_id]['types'][$ext]['bytes'] ?? 0) + $bytes;
+    }
+    return $usage;
+}
+
 function customer_form_upload_photo($file, $user_id, $field_key, &$message, $optimize_above_40kb = false)
 {
     if(empty($file) || !isset($file['error']) || (int)$file['error'] === UPLOAD_ERR_NO_FILE){
