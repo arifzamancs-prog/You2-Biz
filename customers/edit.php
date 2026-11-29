@@ -438,7 +438,7 @@ require_once '../includes/sidebar.php';
                                 class="form-control customer-document-input"
                                 accept="<?= htmlspecialchars(customer_form_document_accept()); ?>"
                                 <?= !empty($custom_field['is_required']) && $field_value === '' ? 'required' : ''; ?>>
-                            <small class="text-muted"><?= $field_value !== '' ? 'Choose a file only to replace it. ' : ''; ?>PDF, Word, Excel, PowerPoint, CSV, TXT or image · max 7MB</small>
+                            <small class="text-muted"><?= $field_value !== '' ? 'Choose a file only to replace it. ' : ''; ?>PDF, Word, Excel, PowerPoint, CSV, TXT or image · max 10MB</small>
                         <?php } elseif($custom_field['field_type'] === 'photo'){ ?>
                             <?php if($field_value !== ''){ ?>
                                 <div class="mb-2">

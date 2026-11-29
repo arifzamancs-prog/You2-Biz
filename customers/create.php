@@ -559,7 +559,7 @@ require_once '../includes/sidebar.php';
                                 class="form-control customer-document-input"
                                 accept="<?= htmlspecialchars(customer_form_document_accept()); ?>"
                                 <?= !empty($custom_field['is_required']) ? 'required' : ''; ?>>
-                            <small class="text-muted">PDF, Word, Excel, PowerPoint, CSV, TXT or image · max 7MB</small>
+                            <small class="text-muted">PDF, Word, Excel, PowerPoint, CSV, TXT or image · max 10MB</small>
                         <?php } elseif($custom_field['field_type'] === 'calendar'){ ?>
                             <?php $calendar_picker_id = 'customer_calendar_' . preg_replace('/[^a-z0-9_]/i', '_', $field_key); ?>
                             <div class="input-group date customer-calendar-picker" id="<?= htmlspecialchars($calendar_picker_id); ?>" data-target-input="nearest">

@@ -97,7 +97,7 @@ function customer_form_is_valid_calendar_value($value)
     return $date && $date->format('d/m/Y') === $value;
 }
 
-// Upload Document fields: PDF, Office, text and image files up to 7 MB.
+// Upload Document fields: PDF, Office, text and image files up to 10 MB.
 function customer_form_document_extensions()
 {
     return ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'csv', 'ppt', 'pptx', 'txt', 'jpg', 'jpeg', 'png', 'webp'];
@@ -118,8 +118,8 @@ function customer_form_upload_document($file, $user_id, $field_key, &$message)
         return '';
     }
 
-    if(in_array((int)$file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || (int)$file['size'] > 7 * 1024 * 1024){
-        $message = 'Document maximum size is 7MB.';
+    if(in_array((int)$file['error'], [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) || (int)$file['size'] > 10 * 1024 * 1024){
+        $message = 'Document maximum size is 10MB.';
         return '';
     }
 
