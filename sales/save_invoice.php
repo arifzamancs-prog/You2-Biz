@@ -206,23 +206,17 @@ try{
 
         }else{
 
+        // Member entry needs only the phone number: a phone that is already a customer
+        // uses that customer; a new phone becomes a new customer. The name is optional.
         $customer_name = normalize_person_name($customer_name);
         $phone = normalize_phone_input($phone);
 
-        if(
-            empty($customer_name) ||
-            empty($phone)
-        ){
+        if(empty($phone)){
 
             throw new Exception(
-                "Customer Name & Phone Required."
+                "Phone Number Required."
             );
 
-        }
-
-        $name_error = validate_person_name($customer_name, 'Customer name');
-        if($name_error !== ''){
-            throw new Exception($name_error);
         }
 
         $phone_error = validate_phone_input($phone, 'Phone', true);
@@ -230,11 +224,33 @@ try{
             throw new Exception($phone_error);
         }
 
-        $duplicate_message = '';
-
-        if(contact_has_duplicate_in_table($conn, 'customers', 'Customer', 'phone', $phone, 0, $duplicate_message, $user_id)){
-            throw new Exception($duplicate_message);
+        if($customer_name !== ''){
+            $name_error = validate_person_name($customer_name, 'Customer name');
+            if($name_error !== ''){
+                throw new Exception($name_error);
+            }
         }
+
+        $phone_key = contact_normalize_phone_for_compare($phone);
+        $member_stmt = mysqli_prepare($conn, "SELECT id, phone FROM customers WHERE user_id=? AND phone<>''");
+        mysqli_stmt_bind_param($member_stmt, "i", $user_id);
+        mysqli_stmt_execute($member_stmt);
+        $member_result = mysqli_stmt_get_result($member_stmt);
+        while($member_row = mysqli_fetch_assoc($member_result)){
+            if(contact_normalize_phone_for_compare($member_row['phone']) === $phone_key){
+                $customer_id = (int)$member_row['id'];
+                break;
+            }
+        }
+        mysqli_stmt_close($member_stmt);
+
+        // Without a name the member is listed by the phone number.
+        if($customer_name === ''){
+            $customer_name = $phone;
+        }
+        }
+
+        if($customer_id === 0 && !$is_instant_customer_without_profile){
 
         /*
         Auto Customer Create

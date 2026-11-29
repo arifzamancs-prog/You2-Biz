@@ -662,7 +662,10 @@ category.addEventListener('change',syncVariants); syncVariants();
     const war=form.querySelector('[name="warranty_months"]'); if(war)war.value='0';
     const status=form.querySelector('[name="status"]'); if(status)status.value='active';
     const photo=document.getElementById('product_photo'); if(photo){photo.value='';photo.dispatchEvent(new Event('change'));}
-    form.querySelectorAll('#variant-opening-fields input').forEach(f=>{f.value='0';f.dispatchEvent(new Event('input'));});
+    // Only the quantity boxes take 0; the e-shop photo file boxes in the same area are only
+    // cleared (a file input cannot be given a value, and trying throws an error).
+    form.querySelectorAll('#variant-opening-fields input[type=number]').forEach(f=>{f.value='0';f.dispatchEvent(new Event('input'));});
+    form.querySelectorAll('#variant-opening-fields input[type=file]').forEach(f=>{f.value='';});
     if(window.productSerialReset)window.productSerialReset();
     const name=form.querySelector('[name="product_name"]'); if(name)name.focus();
   };
@@ -673,13 +676,22 @@ category.addEventListener('change',syncVariants); syncVariants();
     button.disabled=true; button.innerHTML='<span class="spinner-border spinner-border-sm mr-1" role="status"></span>Saving…';
     try{
       const response=await fetch(window.location.href,{method:'POST',body:new FormData(form),headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'});
-      const result=await response.json();
+      const raw=await response.text();
+      let result;
+      try{ result=JSON.parse(raw); }
+      catch(parseError){
+        // The server answered with something other than JSON (a PHP error, a size limit…).
+        show(false,'Product could not be saved (server error '+response.status+'). Please try again or contact support.');
+        if(window.console) console.error('Product save response:', raw.slice(0,2000));
+        return;
+      }
       show(!!result.ok,result.message||'Product could not be saved. Please try again.');
       if(result.ok){
         const p=result.product||{};
         recentWrap.classList.remove('d-none');
         recentList.insertAdjacentHTML('afterbegin','<li class="list-group-item d-flex justify-content-between align-items-center py-2"><span>'+esc(p.name)+(p.sku?' <small class="text-muted">('+esc(p.sku)+')</small>':'')+'</span><span class="badge badge-light">Stock: '+esc(p.stock)+'</span></li>');
-        resetForNext();
+        // The product is saved; a problem while clearing the form must not report a failed save.
+        try{ resetForNext(); }catch(resetError){ if(window.console) console.error(resetError); }
         if(result.last_sku){
           const skuInput=form.querySelector('[name="sku"]');
           if(skuInput){ skuInput.value=result.next_sku||''; const hint=skuInput.nextElementSibling; if(hint&&hint.tagName==='SMALL') hint.innerHTML='Last created product code: <strong>'+esc(result.last_sku)+'</strong>'; }

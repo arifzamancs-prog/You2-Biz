@@ -354,7 +354,9 @@ $page_script = '<script src="' . htmlspecialchars($barcode_script_url) . '"></sc
         label.style.padding = "1.2mm 1.5mm";
         label.style.fontSize = font + "pt";
         if(shown("shop") && shopName) label.appendChild(el("div", "bl-shop", shopName));
-        const name = (shown("name") ? item.name : "") + (shown("variant") && item.variant ? (shown("name") ? " - " : "") + item.variant : "");
+        // Variant labels: "Product name [Size/Color: 50]" (or "Size/Color: 50" without the name).
+        const variantText = shown("variant") && item.variant ? "Size/Color: " + item.variant : "";
+        const name = shown("name") ? item.name + (variantText ? " [" + variantText + "]" : "") : variantText;
         if(name) label.appendChild(el("div", "bl-name", name));
         const bars = el("div", "bl-bars");
         const barcode = barcodeSvg(item.barcode, size.w - 3, printerDpi());

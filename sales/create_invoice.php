@@ -1083,23 +1083,18 @@ if($(this).val()=="instant"){
         const hasAnyCustomerData = customerName !== "" || customerPhone !== "" || customerAddress !== "";
         const normalizedPhone = normalizePhoneForCompare(customerPhone);
 
-        if(normalizedPhone !== "" && existingCustomerPhones.includes(normalizedPhone)){
-            alert("Phone already exists.");
-            e.preventDefault();
-            return false;
-        }
-
         if(!hasAnyCustomerData){
             return true;
         }
 
-        if(customerName === "" || customerPhone === ""){
-            alert("Instant Customer register korte hole Customer Name and Phone Number duita dite hobe. Na hole sob field blank rakhun.");
+        // Member entry: the phone number alone is enough (an existing phone is that member).
+        if(customerPhone === ""){
+            alert("Member entry-r jonno Phone Number dite hobe. Na hole sob field blank rakhun.");
             e.preventDefault();
             return false;
         }
 
-        if(!hasValidHumanName(customerName)){
+        if(customerName !== "" && !hasValidHumanName(customerName)){
             alert("Customer Name valid dite hobe. Only number diye name hobe na.");
             e.preventDefault();
             return false;

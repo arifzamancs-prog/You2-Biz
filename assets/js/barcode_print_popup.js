@@ -254,7 +254,9 @@
         label.style.padding = '1.2mm 1.5mm';
         label.style.fontSize = Math.max(5, Math.min(9, size.h * 0.27)) + 'pt';
         if (shown('shop') && data.shop) label.appendChild(el('div', 'bl-shop', data.shop));
-        var name = (shown('name') ? item.name : '') + (shown('variant') && item.variant ? (shown('name') ? ' - ' : '') + item.variant : '');
+        // Variant labels: "Product name [Size/Color: 50]" (or "Size/Color: 50" without the name).
+        var variantText = shown('variant') && item.variant ? 'Size/Color: ' + item.variant : '';
+        var name = shown('name') ? item.name + (variantText ? ' [' + variantText + ']' : '') : variantText;
         if (name) label.appendChild(el('div', 'bl-name', name));
         var bars = el('div', 'bl-bars');
         var code = barcodeSvg(item.barcode, size.w - 3, set.dpi);
