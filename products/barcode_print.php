@@ -61,6 +61,7 @@ foreach ($items as $item) {
     $available = $variant === '' && $variants ? array_sum($stock) : ($stock[$variant] ?? 0);
     $labels[] = [
         'name' => $product['product_name'],
+        'code' => (string)($product['sku'] ?? ''),
         'variant' => $variant,
         'barcode' => $barcode,
         'price' => number_format((float)$product['sale_price'], 2, '.', ''),

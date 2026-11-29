@@ -346,6 +346,18 @@ $page_script = '<script src="' . htmlspecialchars($barcode_script_url) . '"></sc
         return !!(box && box.checked);
     }
 
+    // Largest font (pt, at most maxPt) at which the text fits widthMm, measured on a canvas.
+    let labelMeasureCtx = null;
+    function labelNameFitPt(text, widthMm, maxPt){
+        if(!labelMeasureCtx) labelMeasureCtx = document.createElement("canvas").getContext("2d");
+        if(!labelMeasureCtx) return maxPt;
+        labelMeasureCtx.font = "100px Arial, Helvetica, sans-serif";
+        const widthAt100px = labelMeasureCtx.measureText(text).width;
+        if(!widthAt100px) return maxPt;
+        const availablePx = widthMm * 96 / 25.4;
+        return Math.min(maxPt, availablePx / widthAt100px * 100 * 0.75 * 0.97);
+    }
+
     function makeLabel(item, size){
         const label = el("div", "barcode-label");
         const font = Math.max(5, Math.min(9, size.h * 0.27));
@@ -354,16 +366,28 @@ $page_script = '<script src="' . htmlspecialchars($barcode_script_url) . '"></sc
         label.style.padding = "1.2mm 1.5mm";
         label.style.fontSize = font + "pt";
         if(shown("shop") && shopName) label.appendChild(el("div", "bl-shop", shopName));
-        // Variant labels: "Product name [Size/Color: 50]" (or "Size/Color: 50" without the name).
-        const variantText = shown("variant") && item.variant ? "Size/Color: " + item.variant : "";
-        const name = shown("name") ? item.name + (variantText ? " [" + variantText + "]" : "") : variantText;
-        if(name) label.appendChild(el("div", "bl-name", name));
+        // Name line: the product name only. The variant goes on the code line below the bars:
+        // "Code:113   Size:50" (three spaces that HTML keeps).
+        const variantText = shown("variant") && item.variant ? "Size:" + item.variant : "";
+        const name = shown("name") ? item.name : "";
+        if(name){
+            // The name line keeps its whole text: its font shrinks until the text, measured in Arial on a canvas, fits the label width (never below 3pt).
+            const nameBox = el("div", "bl-name", name);
+            const fitPt = labelNameFitPt(name, size.w - 3.5, font);
+            nameBox.style.fontSize = Math.max(3, Math.min(font, fitPt)).toFixed(2) + "pt";
+            label.appendChild(nameBox);
+        }
         const bars = el("div", "bl-bars");
         const barcode = barcodeSvg(item.barcode, size.w - 3, printerDpi());
         bars.appendChild(barcode.svg);
         label.appendChild(bars);
         if(barcode.quality !== "good") weakBarcodes[item.barcode] = barcode.quality;
-        if(shown("code")) label.appendChild(el("div", "bl-code", item.barcode));
+        const codeLine = [shown("code") ? "Code:" + (item.code || item.barcode) : "", variantText].filter(Boolean).join("\u00a0\u00a0\u00a0");
+        if(codeLine){
+            const codeBox = el("div", "bl-code", codeLine);
+            codeBox.style.fontSize = Math.max(3, Math.min(font, labelNameFitPt(codeLine, size.w - 3.5, font))).toFixed(2) + "pt";
+            label.appendChild(codeBox);
+        }
         if(shown("price") && item.price !== "") label.appendChild(el("div", "bl-price", currency + " " + Number(item.price).toFixed(2)));
         const extraText = ($("#label-extra-text").val() || "").trim();
         if(shown("extra") && extraText !== "") label.appendChild(el("div", "bl-extra", extraText));

@@ -246,6 +246,18 @@
         return { svg: svgCache[key].svg.cloneNode(true), quality: svgCache[key].quality };
     }
 
+    // Largest font (pt, at most maxPt) at which the text fits widthMm, measured on a canvas.
+    var labelMeasureCtx = null;
+    function labelNameFitPt(text, widthMm, maxPt) {
+        if (!labelMeasureCtx) labelMeasureCtx = document.createElement('canvas').getContext('2d');
+        if (!labelMeasureCtx) return maxPt;
+        labelMeasureCtx.font = '100px Arial, Helvetica, sans-serif';
+        var widthAt100px = labelMeasureCtx.measureText(text).width;
+        if (!widthAt100px) return maxPt;
+        var availablePx = widthMm * 96 / 25.4;
+        return Math.min(maxPt, availablePx / widthAt100px * 100 * 0.75 * 0.97);
+    }
+
     function makeLabel(item, size, set) {
         var data = state.data;
         var label = el('div', 'barcode-label');
@@ -254,16 +266,30 @@
         label.style.padding = '1.2mm 1.5mm';
         label.style.fontSize = Math.max(5, Math.min(9, size.h * 0.27)) + 'pt';
         if (shown('shop') && data.shop) label.appendChild(el('div', 'bl-shop', data.shop));
-        // Variant labels: "Product name [Size/Color: 50]" (or "Size/Color: 50" without the name).
-        var variantText = shown('variant') && item.variant ? 'Size/Color: ' + item.variant : '';
-        var name = shown('name') ? item.name + (variantText ? ' [' + variantText + ']' : '') : variantText;
-        if (name) label.appendChild(el('div', 'bl-name', name));
+        // Name line: the product name only. The variant goes on the code line below the bars:
+        // "Code:113   Size:50" (three spaces that HTML keeps).
+        var variantText = shown('variant') && item.variant ? 'Size:' + item.variant : '';
+        var name = shown('name') ? item.name : '';
+        if (name) {
+            // The name line keeps its whole text: its font shrinks until the text, measured in Arial on a canvas, fits the label width (never below 3pt).
+            var nameBox = el('div', 'bl-name', name);
+            var basePt = Math.max(5, Math.min(9, size.h * 0.27));
+            var fitPt = labelNameFitPt(name, size.w - 3.5, basePt);
+            nameBox.style.fontSize = Math.max(3, Math.min(basePt, fitPt)).toFixed(2) + 'pt';
+            label.appendChild(nameBox);
+        }
         var bars = el('div', 'bl-bars');
         var code = barcodeSvg(item.barcode, size.w - 3, set.dpi);
         bars.appendChild(code.svg);
         label.appendChild(bars);
         if (code.quality !== 'good') weak[item.barcode] = code.quality;
-        if (shown('code')) label.appendChild(el('div', 'bl-code', item.barcode));
+        var codeLine = [shown('code') ? 'Code:' + (item.code || item.barcode) : '', variantText].filter(Boolean).join('\u00a0\u00a0\u00a0');
+        if (codeLine) {
+            var codeBox = el('div', 'bl-code', codeLine);
+            var codeBasePt = Math.max(5, Math.min(9, size.h * 0.27));
+            codeBox.style.fontSize = Math.max(3, Math.min(codeBasePt, labelNameFitPt(codeLine, size.w - 3.5, codeBasePt))).toFixed(2) + 'pt';
+            label.appendChild(codeBox);
+        }
         if (shown('price') && item.price !== '') label.appendChild(el('div', 'bl-price', data.currency + ' ' + Number(item.price).toFixed(2)));
         var extra = '';
         try { extra = window.localStorage.getItem('barcode_label_extra_on') === '1' ? (window.localStorage.getItem('barcode_label_extra_text') || '').trim() : ''; } catch (e) { extra = ''; }
