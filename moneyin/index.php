@@ -31,6 +31,23 @@ mysqli_stmt_execute($stmt);
 
 $result = mysqli_stmt_get_result($stmt);
 
+// Balance Sheet companies: each Money In is Capital (owner money) or Other Income.
+require_once '../includes/balance_sheet_helper.php';
+$money_type_enabled = balance_sheet_enabled($conn, (int)$_SESSION['user_id']);
+if($money_type_enabled) balance_sheet_schema($conn);
+
+// Money In is split into two pages: Capital (owner investment) and Other Income.
+$page_money_type = $money_type_enabled && array_key_exists((string)($_GET['type'] ?? ''), balance_sheet_money_types()) ? (string)$_GET['type'] : '';
+$page_money_title = $page_money_type === 'other_income' ? 'Other Income' : ($page_money_type === 'capital' ? 'Capital (Owner Investment)' : 'Money In');
+$page_money_query = $page_money_type !== '' ? '?type=' . $page_money_type : '';
+if($page_money_type !== ''){
+    // Same list, only the entries of this page's kind.
+    $type_stmt = mysqli_prepare($conn, str_replace('ORDER BY m.id DESC', "AND COALESCE(m.money_type,'capital')=? ORDER BY m.id DESC", $sql));
+    mysqli_stmt_bind_param($type_stmt, "is", $user_id, $page_money_type);
+    mysqli_stmt_execute($type_stmt);
+    $result = mysqli_stmt_get_result($type_stmt);
+}
+
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
@@ -42,16 +59,16 @@ require_once '../includes/sidebar.php';
     <div class="card-header">
 
         <h3 class="card-title">
-            Money In List
+            <?= htmlspecialchars($page_money_title); ?> List
         </h3>
 
         <div class="card-tools">
 
-            <a href="create.php"
+            <a href="create.php<?= $page_money_query; ?>"
                class="btn btn-primary btn-sm">
 
                 <i class="fas fa-plus"></i>
-                Add Money In
+                Add <?= htmlspecialchars($page_money_type === 'other_income' ? 'Other Income' : ($page_money_type === 'capital' ? 'Capital' : 'Money In')); ?>
 
             </a>
 
@@ -71,6 +88,7 @@ require_once '../includes/sidebar.php';
                 <th>Date</th>
                 <th>Wallet</th>
                 <th>Amount</th>
+                <?php if($money_type_enabled){ ?><th>Type</th><?php } ?>
                 <th>Status</th>
                 <th>Note</th>
                 <?php if(manager_can_modify()){ ?>
@@ -97,6 +115,13 @@ require_once '../includes/sidebar.php';
                 <td>
                     BDT <?= number_format($row['amount'],2); ?>
                 </td>
+
+                <?php if($money_type_enabled){ ?>
+                <td>
+                    <?php $row_type = (string)($row['money_type'] ?? 'capital'); ?>
+                    <span class="badge <?= $row_type === 'other_income' ? 'badge-info' : 'badge-primary'; ?>"><?= $row_type === 'other_income' ? 'Other Income' : 'Capital'; ?></span>
+                </td>
+                <?php } ?>
 
                 <td>
                     <?php if(($row['approval_status'] ?? 'pending') === 'pending' || empty($row['approval_status'])){ ?>

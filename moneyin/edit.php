@@ -14,6 +14,11 @@ $user_id = (int)$_SESSION['user_id'];
 $id = (int)($_GET['id'] ?? 0);
 $message = '';
 
+// Balance Sheet companies: each Money In is Capital (owner money) or Other Income.
+require_once '../includes/balance_sheet_helper.php';
+$money_type_enabled = balance_sheet_enabled($conn, (int)$_SESSION['user_id']);
+if($money_type_enabled) balance_sheet_schema($conn);
+
 $stmt = mysqli_prepare($conn, "SELECT * FROM money_ins WHERE id=? AND user_id=? LIMIT 1");
 mysqli_stmt_bind_param($stmt, "ii", $id, $user_id);
 mysqli_stmt_execute($stmt);
@@ -22,6 +27,7 @@ $entry = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
 if(!$entry){
     die("Money In entry not found.");
 }
+$selected_money_type = (string)($_POST['money_type'] ?? ($entry['money_type'] ?? 'capital'));
 
 if($_SERVER['REQUEST_METHOD'] === 'POST'){
     $wallet_id = (int)($_POST['wallet_id'] ?? 0);
@@ -90,8 +96,13 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         );
         mysqli_stmt_execute($update);
 
+        if($money_type_enabled){
+            $money_type = array_key_exists($selected_money_type, balance_sheet_money_types()) ? $selected_money_type : 'capital';
+            mysqli_query($conn, "UPDATE money_ins SET money_type='" . mysqli_real_escape_string($conn, $money_type) . "' WHERE id=" . (int)$id . " AND user_id=" . (int)$user_id);
+        }
+
         mysqli_commit($conn);
-        header("Location:index.php");
+        header("Location:index.php" . ($money_type_enabled ? '?type=' . (array_key_exists($selected_money_type, balance_sheet_money_types()) ? $selected_money_type : 'capital') : ''));
         exit;
     }catch(Exception $e){
         mysqli_rollback($conn);
@@ -133,6 +144,17 @@ require_once '../includes/sidebar.php';
                 </select>
             </div>
 
+            <?php if($money_type_enabled){ ?>
+            <div class="form-group">
+                <label>Money In Type</label>
+                <select name="money_type" class="form-control" required>
+                    <?php foreach(balance_sheet_money_types() as $type_key => $type_label){ ?>
+                        <option value="<?= $type_key; ?>" <?= $type_key === $selected_money_type ? 'selected' : ''; ?>><?= htmlspecialchars($type_label); ?></option>
+                    <?php } ?>
+                </select>
+                <small class="text-muted">Capital: money the owner puts into the business. Other Income: any other earning (counts as profit). A loan is entered from Wallets &gt; Loans.</small>
+            </div>
+            <?php } ?>
             <div class="form-group">
                 <label>Amount (BDT)</label>
                 <input type="number" step="0.01" min="0.01" name="amount" class="form-control" value="<?= htmlspecialchars($entry['amount']); ?>" required>
@@ -147,7 +169,7 @@ require_once '../includes/sidebar.php';
                 <i class="fas fa-save"></i>
                 Update Money In
             </button>
-            <a href="index.php" class="btn btn-secondary">Cancel</a>
+            <a href="index.php<?= $money_type_enabled ? '?type=' . htmlspecialchars((string)($entry['money_type'] ?? 'capital')) : ''; ?>" class="btn btn-secondary">Cancel</a>
         </form>
     </div>
 </div>

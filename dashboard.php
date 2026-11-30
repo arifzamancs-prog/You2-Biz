@@ -97,6 +97,9 @@ function dashboard_resolve_transaction_type_label($conn, $transaction, $user_id)
         'invoice_income' => 'Booking Invoice',
         'invoice_expense' => 'Invoice Refund',
         'profit_cash_out' => 'Profit Cash Out',
+        'loan_received' => 'Loan Received',
+        'loan_payment' => 'Loan Repayment',
+        'fixed_asset' => 'Fixed Asset Purchase',
         'staff_payment' => 'Staff Payment',
     ];
 
@@ -1556,7 +1559,8 @@ function dashboard_card_html($card)
                         'purchase_return',
                         'invoice_income',
                         'travel_payment',
-                        'service_advance'
+                        'service_advance',
+                        'loan_received'
                     ];
 
                     $type_label =

@@ -233,7 +233,10 @@ require_once '../includes/sidebar.php';
                         'service_advance' => 'Service Advance',
                         'service_refund' => 'Service Refund',
                         'purchase' => 'Purchase',
-                        'supplier_payment' => 'Supplier Due Payment'
+                        'supplier_payment' => 'Supplier Due Payment',
+                        'loan_received' => 'Loan Received',
+                        'loan_payment' => 'Loan Repayment',
+                        'fixed_asset' => 'Fixed Asset Purchase'
                     ];
 
                     $transaction_type = strtolower(trim((string)($row['transaction_type'] ?? '')));
@@ -268,7 +271,8 @@ require_once '../includes/sidebar.php';
                         'receive_payment',
                         'purchase_return',
                         'travel_payment',
-                        'service_advance'
+                        'service_advance',
+                        'loan_received'
                     ];
 
                     $is_income = in_array(

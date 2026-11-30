@@ -8,6 +8,18 @@ require_once '../includes/branch_context_helper.php';
 
 $message = '';
 
+// Balance Sheet companies: each Money In is Capital (owner money) or Other Income.
+require_once '../includes/balance_sheet_helper.php';
+$money_type_enabled = balance_sheet_enabled($conn, (int)$_SESSION['user_id']);
+if($money_type_enabled) balance_sheet_schema($conn);
+
+// Money In is split into two pages: Capital (owner investment) and Other Income.
+$page_money_type = $money_type_enabled && array_key_exists((string)($_GET['type'] ?? ''), balance_sheet_money_types()) ? (string)$_GET['type'] : '';
+$page_money_title = $page_money_type === 'other_income' ? 'Other Income' : ($page_money_type === 'capital' ? 'Capital (Owner Investment)' : 'Money In');
+$page_money_query = $page_money_type !== '' ? '?type=' . $page_money_type : '';
+$selected_money_type = (string)($_POST['money_type'] ?? ($page_money_type !== '' ? $page_money_type : 'capital'));
+if($page_money_type !== '') $selected_money_type = $page_money_type;
+
 $user_id = $_SESSION['user_id'];
 ensure_branch_accounting_columns($conn, $user_id);
 $branch_id = selected_branch_id($conn, true);
@@ -75,6 +87,11 @@ if($_SERVER['REQUEST_METHOD'] == 'POST'){
 
         $money_in_id = mysqli_insert_id($conn);
 
+        if($money_type_enabled){
+            $money_type = array_key_exists($selected_money_type, balance_sheet_money_types()) ? $selected_money_type : 'capital';
+            mysqli_query($conn, "UPDATE money_ins SET money_type='" . mysqli_real_escape_string($conn, $money_type) . "' WHERE id=" . (int)$money_in_id);
+        }
+
         if($approval_status === 'approved'){
 
         // Wallet Balance Update
@@ -139,7 +156,7 @@ if($_SERVER['REQUEST_METHOD'] == 'POST'){
 
         mysqli_commit($conn);
 
-        header("Location:index.php");
+        header("Location:index.php" . $page_money_query);
         exit;
 
     }catch(Exception $e){
@@ -165,7 +182,7 @@ require_once '../includes/sidebar.php';
     <div class="card-header">
 
         <h3 class="card-title">
-            Money In Entry
+            <?= htmlspecialchars($page_money_title); ?> Entry
         </h3>
 
     </div>
@@ -209,6 +226,21 @@ require_once '../includes/sidebar.php';
 
             </div>
 
+            <?php if($money_type_enabled && $page_money_type !== ''){ ?>
+                <input type="hidden" name="money_type" value="<?= htmlspecialchars($page_money_type); ?>">
+                <p class="text-muted small"><?= $page_money_type === 'capital' ? 'Money the owner puts into the business.' : 'Any other earning of the business (counts as profit). A loan is entered from Wallets &gt; Loans.'; ?></p>
+            <?php } elseif($money_type_enabled){ ?>
+            <div class="form-group">
+                <label>Money In Type</label>
+                <select name="money_type" class="form-control" required>
+                    <?php foreach(balance_sheet_money_types() as $type_key => $type_label){ ?>
+                        <option value="<?= $type_key; ?>" <?= $type_key === $selected_money_type ? 'selected' : ''; ?>><?= htmlspecialchars($type_label); ?></option>
+                    <?php } ?>
+                </select>
+                <small class="text-muted">Capital: money the owner puts into the business. Other Income: any other earning (counts as profit). A loan is entered from Wallets &gt; Loans.</small>
+            </div>
+            <?php } ?>
+
             <div class="form-group">
 
                 <label>Amount (BDT)</label>
@@ -240,11 +272,11 @@ require_once '../includes/sidebar.php';
                 class="btn btn-primary">
 
                 <i class="fas fa-save"></i>
-                Save Money In
+                Save <?= htmlspecialchars($page_money_type === 'other_income' ? 'Other Income' : ($page_money_type === 'capital' ? 'Capital' : 'Money In')); ?>
 
             </button>
 
-            <a href="index.php"
+            <a href="index.php<?= $page_money_query; ?>"
                class="btn btn-secondary">
 
                 Back
