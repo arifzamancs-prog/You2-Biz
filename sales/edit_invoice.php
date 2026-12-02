@@ -269,11 +269,12 @@ require_once '../includes/sidebar.php';
                     </label>
 
                     <input
-                        type="text"
+                        type="date"
+                        name="invoice_date"
                         class="form-control"
-                        value="<?= htmlspecialchars(app_date($invoice['invoice_date'])); ?>"
-                        readonly
-                        title="The invoice date cannot be changed.">
+                        value="<?= htmlspecialchars((string)$invoice['invoice_date']); ?>"
+                        max="<?= date('Y-m-d'); ?>"
+                        required>
 
                 </div>
 

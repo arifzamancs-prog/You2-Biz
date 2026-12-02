@@ -46,13 +46,26 @@ try{
     $invoice_id     = (int)$_POST['invoice_id'];
     require_branch_record_access($conn, 'invoices', $invoice_id, 'invoice_list.php');
     $customer_id    = (int)$_POST['customer_id'];
-    // The invoice date cannot be changed on edit: the saved date is kept.
+    // The invoice date can be changed on edit (not to a future day); without a valid
+    // posted date the saved one is kept. The wallet entries and the invoice's own payment
+    // are written again below with this date.
     $date_stmt = mysqli_prepare($conn, 'SELECT invoice_date FROM invoices WHERE id=? AND user_id=? LIMIT 1');
     mysqli_stmt_bind_param($date_stmt, 'ii', $invoice_id, $user_id);
     mysqli_stmt_execute($date_stmt);
     $invoice_date = (string)(mysqli_fetch_row(mysqli_stmt_get_result($date_stmt))[0] ?? '');
     if($invoice_date === ''){
         throw new Exception('Invoice not found.');
+    }
+    $posted_invoice_date = trim((string)($_POST['invoice_date'] ?? ''));
+    if($posted_invoice_date !== ''){
+        $parsed_invoice_date = DateTime::createFromFormat('!Y-m-d', $posted_invoice_date);
+        if(!$parsed_invoice_date || $parsed_invoice_date->format('Y-m-d') !== $posted_invoice_date){
+            throw new Exception('Enter a valid invoice date.');
+        }
+        if($posted_invoice_date > date('Y-m-d')){
+            throw new Exception('Invoice date cannot be in the future.');
+        }
+        $invoice_date = $posted_invoice_date;
     }
 
     // Product charges turn each posted base price into the final unit price.
@@ -789,7 +802,7 @@ mysqli_stmt_execute($stmt);
                     ?,
                     ?,
                     ?,
-                    CURDATE(),
+                    ?,
                     ?
 
                 )";
@@ -803,12 +816,13 @@ mysqli_stmt_execute($stmt);
 
             $stmt,
 
-            "iiids",
+            "iiidss",
 
             $user_id,
             $customer_id,
             $invoice_id,
             $current_invoice_cash_payment,
+            $invoice_date,
             $payment_note
 
         );
