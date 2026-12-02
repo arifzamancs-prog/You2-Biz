@@ -500,5 +500,11 @@ $(function () {
 })();
 </script>
 <?php if (function_exists('quick_load_runtime_script')) echo quick_load_runtime_script(); ?>
+<?php
+// Online presence: an open page keeps its company "online" for Super Admin.
+if (function_exists('online_presence_heartbeat_script') && (int)($_SESSION['user_id'] ?? 0) > 0 && empty($_SESSION['super_admin']) && empty($_SESSION['admin_access'])) {
+    echo online_presence_heartbeat_script(app_path('quick_panel/api.php?action=ping'));
+}
+?>
 </body>
 </html>

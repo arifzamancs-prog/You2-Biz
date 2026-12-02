@@ -18,7 +18,22 @@ function shop_cart_key_parts($key){
 }
 function shop_not_found($message='Page not found.'){ http_response_code(404); exit(h($message)); }
 
-$slug = (string)($_GET['shop'] ?? '');
+// A client's own domain (Super Admin → E-shop → Custom Domain) opens its shop at the site root:
+// clientshop.com/cart instead of you2biz.com/<shop>/cart. The shop comes from the domain, and
+// the route from the address path.
+$custom_domain_shop = eshop_shop_for_host($conn);
+if($custom_domain_shop){
+    $slug = (string)$custom_domain_shop['slug'];
+    $shop_request_route = rawurldecode((string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH));
+    $shop_app_root = rtrim(app_path(''), '/');
+    if($shop_app_root !== '' && strpos($shop_request_route, $shop_app_root.'/') === 0) $shop_request_route = substr($shop_request_route, strlen($shop_app_root));
+    $shop_request_route = trim($shop_request_route, '/');
+    if(in_array($shop_request_route, ['index.php', 'shop/index.php'], true)) $shop_request_route = '';
+    $_GET['route'] = $shop_request_route;
+    unset($_GET['shop']);
+}else{
+    $slug = (string)($_GET['shop'] ?? '');
+}
 if(!eshop_valid_slug($slug)) shop_not_found('Shop not found.');
 foreach(['eshop_settings','eshop_profiles','eshop_products'] as $table){
     $exists = mysqli_query($conn,"SHOW TABLES LIKE '$table'");
@@ -32,26 +47,39 @@ if(!$shop) shop_not_found('Shop is currently unavailable.');
 $shop = eshop_storefront_profile($conn,$shop);
 $cid = (int)$shop['company_id'];
 
-$root = app_path(rawurlencode($slug));
-$absoluteRoot = app_url(rawurlencode($slug));
+$shop_origin = (((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') ? 'https' : 'http').'://'.($_SERVER['HTTP_HOST'] ?? '');
+$root = $custom_domain_shop ? rtrim(app_path(''), '/') : app_path(rawurlencode($slug));
+$absoluteRoot = $custom_domain_shop ? $shop_origin.$root : app_url(rawurlencode($slug));
 // Old address /shop/<slug>/…: send visitors (GET) to the new one; forms still work.
 $shop_old_prefix = app_path('shop/'.rawurlencode($slug));
 $shop_request_path = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
-if(($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && ($shop_request_path === $shop_old_prefix || strpos($shop_request_path, $shop_old_prefix.'/') === 0)){
+if(!$custom_domain_shop && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && ($shop_request_path === $shop_old_prefix || strpos($shop_request_path, $shop_old_prefix.'/') === 0)){
     $shop_query = (string)parse_url((string)$_SERVER['REQUEST_URI'], PHP_URL_QUERY);
     header('Location: '.$root.substr($shop_request_path, strlen($shop_old_prefix)).($shop_query !== '' ? '?'.$shop_query : ''), true, 301);
     exit;
 }
+// On a custom domain the shop sits at the site root, where "products" is also a folder of the
+// application (its admin product list). There the product listing is /all-products instead.
+function shop_public_route($route){
+    global $custom_domain_shop;
+    $route=ltrim((string)$route,'/');
+    if($custom_domain_shop && preg_match('#\Aproducts(?=\z|[/?])#',$route)) $route='all-products'.substr($route,8);
+    return $route;
+}
 function shop_url($route='',$params=[]){
     global $root;
-    $url=$root.'/'.ltrim((string)$route,'/');
+    $url=$root.'/'.shop_public_route($route);
     $params=array_filter($params,function($v){ return $v!=='' && $v!==null && $v!==0 && $v!==[]; });
     return $params ? $url.'?'.http_build_query($params) : $url;
 }
 function product_url($p){ return shop_url('p/'.(int)$p['id'].'-'.eshop_storefront_slugify($p['product_name'])); }
 function category_url($id,$name,$params=[]){ return shop_url('c/'.(int)$id.'-'.eshop_storefront_slugify($name),$params); }
 // Turns an app-relative path such as /You2-Biz/shop/x into a full URL for SEO tags.
-function shop_absolute($path){ $base=rtrim(app_path(''),'/'); return app_url(ltrim(substr((string)$path,strlen($base)),'/')); }
+function shop_absolute($path){
+    global $custom_domain_shop, $shop_origin;
+    if($custom_domain_shop) return $shop_origin.(string)$path;
+    $base=rtrim(app_path(''),'/'); return app_url(ltrim(substr((string)$path,strlen($base)),'/'));
+}
 function shop_logo($shop){ $file=basename((string)($shop['logo_path']??'')); return $file!=='' && is_file(__DIR__.'/../uploads/eshop_logos/'.$file)?app_path('uploads/eshop_logos/'.rawurlencode($file)):''; }
 // Redirects only ever stay inside this shop.
 function shop_safe_return($url,$fallback){
@@ -82,6 +110,7 @@ $zones=eshop_storefront_zones($conn,$cid);
 
 // Routing: pretty URLs from shop/.htaccess, plus the older ?view= / ?product= links.
 $route=trim((string)($_GET['route']??''),'/');
+if($route==='all-products') $route='products';
 if($route==='' && isset($_GET['product'])) $route='p/'.(int)$_GET['product'];
 if($route==='' && in_array($_GET['view']??'',['cart','track','signin','verify'],true)) $route=$_GET['view'];
 if($route==='' && isset($_GET['ordered'])) $route='order-success';
@@ -189,7 +218,7 @@ foreach($cart as $cartKey=>$qty){
 }
 $categories=eshop_storefront_categories($conn,$cid);
 $toast=$_SESSION['shop_toast'][$cid]??''; unset($_SESSION['shop_toast'][$cid]);
-$currentUrl=$root.'/'.$route.(($_SERVER['QUERY_STRING']??'')!=='' ? '?'.http_build_query(array_diff_key($_GET,['shop'=>1,'route'=>1])) : '');
+$currentUrl=$root.'/'.shop_public_route($route).(($_SERVER['QUERY_STRING']??'')!=='' ? '?'.http_build_query(array_diff_key($_GET,['shop'=>1,'route'=>1])) : '');
 $currentUrl=rtrim($currentUrl,'?');
 
 // Page metadata defaults; each view may refine them.

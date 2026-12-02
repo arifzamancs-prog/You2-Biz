@@ -8,6 +8,9 @@ if (travel_agency_active() && !is_super_admin_user()) ob_start('travel_client_te
 // List pages open with their first rows; the rest load in the background (quick_load_helper.php).
 require_once __DIR__ . '/quick_load_helper.php';
 quick_load_start();
+// Super Admin → Online now: this company is using the software (online_presence_helper.php).
+require_once __DIR__ . '/online_presence_helper.php';
+if (isset($conn) && $conn instanceof mysqli) online_presence_touch($conn);
 ?>
 <!DOCTYPE html>
 <html lang="en">

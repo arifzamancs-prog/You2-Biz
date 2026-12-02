@@ -14,6 +14,13 @@ function quick_panel_reply($data, $status = 200)
     exit;
 }
 
+// Heartbeat of an open page: the company is still online (online_presence_helper.php).
+if (($_GET['action'] ?? '') === 'ping') {
+    require_once __DIR__ . '/../includes/online_presence_helper.php';
+    online_presence_touch($conn);
+    quick_panel_reply(['ok' => true]);
+}
+
 if (!quick_panel_enabled()) {
     quick_panel_reply(['ok' => false, 'error' => 'Not available'], 403);
 }

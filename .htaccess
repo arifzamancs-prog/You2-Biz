@@ -6,4 +6,10 @@ RewriteEngine On
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteRule ^([a-z0-9][a-z0-9-]{1,62}[a-z0-9])(?:/(.*))?$ shop/index.php?shop=$1&route=$2 [L,QSA]
+# A client's own shop domain (Super Admin → E-shop → Custom Domain): every other address
+# (clientshop.com/p/12-shirt, /cart, …) also goes to the shop, which reads the route from
+# the address. On you2biz.com such an address still answers "not found".
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule ^ shop/index.php [L,QSA]
 </IfModule>

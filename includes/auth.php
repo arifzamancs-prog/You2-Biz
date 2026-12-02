@@ -5,6 +5,8 @@ if (session_status() === PHP_SESSION_NONE) {
 }
 
 require_once __DIR__ . '/app_config.php';
+// Client shop domains open only the shop (Super Admin → E-shop → Custom Domain).
+require_once __DIR__ . '/custom_domain_guard.php';
 require_once __DIR__ . '/date_helper.php';
 require_once __DIR__ . '/manager_access_helper.php';
 require_once __DIR__ . '/multi_branch_helper.php';

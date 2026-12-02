@@ -44,3 +44,6 @@ if(SUPER_ADMIN_NOTIFY_EMAIL_ENCODED !== $expected_super_admin_notify_email_encod
 if(super_admin_notify_email() !== base64_decode($expected_super_admin_notify_email_encoded)){
     app_security_stop();
 }
+
+// Client shop domains open only the shop (Super Admin → E-shop → Custom Domain).
+require_once __DIR__ . '/custom_domain_guard.php';

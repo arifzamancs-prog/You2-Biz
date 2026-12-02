@@ -2,6 +2,7 @@
 
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
+require_once '../includes/online_presence_helper.php';
 require_once '../includes/invoice_charge_helper.php';
 require_once '../includes/company_settings_helper.php';
 require_once '../includes/super_admin_config.php';
@@ -1310,10 +1311,13 @@ mysqli_query(
      )"
 );
 
+// Online now: companies with any login active in the last few minutes (online_presence_helper.php).
+online_presence_schema($conn);
 $summary_sql = "SELECT
                     COUNT(*) AS total_companies,
                     SUM(status='active') AS active_companies,
-                    SUM(status='inactive') AS inactive_companies
+                    SUM(status='inactive') AS inactive_companies,
+                    COALESCE(SUM(" . online_presence_sql('users') . "), 0) AS online_companies
                 FROM users
                 WHERE role='admin'";
 
@@ -1366,6 +1370,8 @@ $sql = "SELECT
             u.show_pricing_plan,
             u.created_at,
             u.last_login,
+            u.last_seen_at,
+            (" . online_presence_sql('u') . ") AS is_online,
             COUNT(DISTINCT m.id) AS manager_count,
             COUNT(DISTINCT p.id) AS product_count,
             COUNT(DISTINCT i.id) AS invoice_count
@@ -1406,7 +1412,8 @@ $sql = "SELECT
             u.table_system_enabled,
             u.show_pricing_plan,
             u.created_at,
-            u.last_login
+            u.last_login,
+            u.last_seen_at
         ORDER BY u.id DESC";
 
 $companies = mysqli_query($conn, $sql);
@@ -1490,7 +1497,7 @@ require_once '../includes/sidebar.php';
 ?>
 
 <div class="row">
-    <div class="col-md-4">
+    <div class="col-md-3">
         <div class="info-box">
             <span class="info-box-icon bg-primary">
                 <i class="fas fa-building"></i>
@@ -1502,7 +1509,7 @@ require_once '../includes/sidebar.php';
         </div>
     </div>
 
-    <div class="col-md-4">
+    <div class="col-md-3">
         <div class="info-box">
             <span class="info-box-icon bg-success">
                 <i class="fas fa-check-circle"></i>
@@ -1514,7 +1521,7 @@ require_once '../includes/sidebar.php';
         </div>
     </div>
 
-    <div class="col-md-4">
+    <div class="col-md-3">
         <div class="info-box">
             <span class="info-box-icon bg-secondary">
                 <i class="fas fa-ban"></i>
@@ -1525,7 +1532,59 @@ require_once '../includes/sidebar.php';
             </div>
         </div>
     </div>
+
+    <div class="col-md-3">
+        <div class="info-box sa-online-filter" id="sa-online-filter" role="button" tabindex="0" aria-pressed="false" title="Click to show only the companies online now (active in the last <?= ONLINE_PRESENCE_MINUTES; ?> minutes). Click again to show all.">
+            <span class="info-box-icon bg-info">
+                <i class="fas fa-signal"></i>
+            </span>
+            <div class="info-box-content">
+                <span class="info-box-text"><span class="sa-live-dot mr-1"></span>Online Now</span>
+                <span class="info-box-number"><?= (int)($summary['online_companies'] ?? 0); ?> <small class="sa-online-hint text-muted font-weight-normal">· click to show</small></span>
+            </div>
+        </div>
+    </div>
 </div>
+<style>
+/* Online now: a pulsing green dot. */
+.sa-live-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#28a745;box-shadow:0 0 0 0 rgba(40,167,69,.6);animation:sa-live-pulse 1.6s infinite;vertical-align:middle}
+.sa-live{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 7px;border-radius:10px;background:#e6f6ea;color:#1e7e34;font-size:.68rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle}
+@keyframes sa-live-pulse{0%{box-shadow:0 0 0 0 rgba(40,167,69,.6)}70%{box-shadow:0 0 0 7px rgba(40,167,69,0)}100%{box-shadow:0 0 0 0 rgba(40,167,69,0)}}
+.sa-online-filter{cursor:pointer;transition:box-shadow .15s,transform .15s}
+.sa-online-filter:hover,.sa-online-filter:focus{box-shadow:0 0 0 2px #17a2b8;outline:none}
+.sa-online-filter.active{box-shadow:0 0 0 3px #28a745;background:#f0fbf3}
+.sa-online-hint{font-size:.72rem}
+</style>
+<script>
+// Online Now box: click to list only the companies online now; click again to list all.
+document.addEventListener('DOMContentLoaded', function () {
+    var box = document.getElementById('sa-online-filter');
+    if (!box) return;
+    var onlyOnline = false, filterAdded = false;
+    var toggle = function () {
+        var $ = window.jQuery, table = document.getElementById('example1');
+        if (!$ || !$.fn.DataTable || !table || !$.fn.DataTable.isDataTable(table)) return;
+        if (!filterAdded) {
+            filterAdded = true;
+            $.fn.dataTable.ext.search.push(function (settings, data, index) {
+                if (!onlyOnline || settings.nTable !== table) return true;
+                var row = settings.aoData[index] && settings.aoData[index].nTr;
+                return !!row && row.getAttribute('data-online') === '1';
+            });
+        }
+        onlyOnline = !onlyOnline;
+        box.classList.toggle('active', onlyOnline);
+        box.setAttribute('aria-pressed', onlyOnline ? 'true' : 'false');
+        box.querySelector('.sa-online-hint').textContent = onlyOnline ? '· showing online · click for all' : '· click to show';
+        $(table).DataTable().page('first').draw();
+        if (onlyOnline) table.scrollIntoView({behavior: 'smooth', block: 'start'});
+    };
+    box.addEventListener('click', toggle);
+    box.addEventListener('keydown', function (event) {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
+    });
+});
+</script>
 
 <?php if($message){ ?>
     <div class="alert alert-<?= htmlspecialchars($message_type); ?>">
@@ -1684,13 +1743,14 @@ require_once '../includes/sidebar.php';
                         ['SMS', (int)$row['sms_quota_used'], (int)$row['sms_quota_total'], false],
                     ];
                 ?>
-                    <tr>
+                    <tr data-online="<?= !empty($row['is_online']) ? '1' : '0'; ?>">
                         <td class="sa-company-cell">
                             <div class="sa-company">
                                 <div class="sa-avatar"><?= htmlspecialchars($company_initial !== '' ? $company_initial : '?'); ?></div>
                                 <div>
                                     <div class="sa-company-name">
                                         <?= htmlspecialchars($row['name']); ?>
+                                        <?php if(!empty($row['is_online'])){ ?><span class="sa-live" title="Online now"><span class="sa-live-dot"></span>Live</span><?php } ?>
                                         <?php if($is_single_user_license_company){ ?>
                                             <span class="text-warning ml-1" title="Single User Licence Activated">
                                                 <i class="fas fa-crown"></i>
@@ -1706,6 +1766,11 @@ require_once '../includes/sidebar.php';
                                     <div class="sa-meta" title="Last login">
                                         <i class="fas fa-sign-in-alt"></i><?= htmlspecialchars(app_datetime($row['last_login'] ?? null)); ?>
                                     </div>
+                                    <?php if(!empty($row['last_seen_at'])){ ?>
+                                        <div class="sa-meta" title="Last active">
+                                            <i class="fas fa-signal"></i><?= htmlspecialchars(app_datetime($row['last_seen_at'])); ?>
+                                        </div>
+                                    <?php } ?>
                                 </div>
                             </div>
                             <div class="sa-panel">
@@ -1903,7 +1968,14 @@ require_once '../includes/sidebar.php';
                                         <input id="eshop-slug-<?= (int)$row['id'] ?>" name="slug" class="form-control form-control-sm" required minlength="3" maxlength="64" pattern="[a-z0-9][a-z0-9-]{1,62}[a-z0-9]" value="<?= htmlspecialchars($company_shop['slug'] ?? '') ?>" placeholder="company-name">
                                     </div>
                                 </div>
+                                <div class="form-group mb-2">
+                                    <label for="eshop-domain-<?= (int)$row['id'] ?>">Custom Domain <small class="text-muted">(optional)</small></label>
+                                    <input id="eshop-domain-<?= (int)$row['id'] ?>" name="custom_domain" class="form-control form-control-sm" maxlength="190" value="<?= htmlspecialchars($company_shop['custom_domain'] ?? '') ?>" placeholder="clientshop.com">
+                                </div>
                                 <small class="text-muted d-block text-break mb-2"><i class="fas fa-link mr-1"></i><?= htmlspecialchars(eshop_reserved_url($company_shop['slug'] ?? 'company-name')) ?></small>
+                                <?php if(!empty($company_shop['custom_domain'])){ ?>
+                                    <small class="text-muted d-block text-break mb-2"><i class="fas fa-globe mr-1"></i><?= htmlspecialchars(eshop_public_url($company_shop)) ?> <span class="text-muted">(needs DNS + SSL on the server)</span></small>
+                                <?php } ?>
                                 <button type="submit" class="btn btn-outline-primary btn-sm btn-block"><i class="fas fa-save mr-1"></i> Save E-shop</button>
                             </form>
                         </td>
