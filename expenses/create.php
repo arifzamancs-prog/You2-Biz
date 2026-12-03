@@ -21,23 +21,15 @@ ensure_default_cash_wallet($conn, $user_id);
 ensure_staff_table($conn);
 ensure_expense_support_tables($conn, $user_id);
 
-$receiver_branch_stmt = mysqli_prepare($conn, 'SELECT is_head_office FROM branches WHERE id=? AND user_id=? LIMIT 1');
-mysqli_stmt_bind_param($receiver_branch_stmt, 'ii', $branch_id, $user_id);
-mysqli_stmt_execute($receiver_branch_stmt);
-$receiver_branch = mysqli_fetch_assoc(mysqli_stmt_get_result($receiver_branch_stmt));
-mysqli_stmt_close($receiver_branch_stmt);
-$receiver_scope = "s.user_id={$user_id} AND s.status='active'";
-if (!$receiver_branch || !(int)$receiver_branch['is_head_office']) {
-    // Access Management stores the assigned branch on the linked staff record.
-    $receiver_scope .= ' AND s.branch_id=' . (int)$branch_id
-        . " AND EXISTS (SELECT 1 FROM users u WHERE u.owner_id=s.user_id AND u.staff_id=s.id AND u.role='manager' AND u.status='active')";
-}
+$receiver_scope = expense_receiver_scope_sql($conn, $user_id, $branch_id);
 
 if($_SERVER['REQUEST_METHOD'] == 'POST'){
 
     $wallet_id   = (int)$_POST['wallet_id'];
     $category_id = (int)$_POST['category_id'];
-    $staff_id    = (int)($_POST['staff_id'] ?? 0);
+    $receiver    = (string)($_POST['staff_id'] ?? '');
+    $receiver_type = ($receiver === 'admin' && expense_receiver_can_pick_admin()) ? 'admin' : 'staff';
+    $staff_id    = $receiver_type === 'admin' ? 0 : (int)$receiver;
     $txn_date    = date('Y-m-d');
     $amount      = (float)$_POST['amount'];
     $note        = trim($_POST['note']);
@@ -71,11 +63,14 @@ if($_SERVER['REQUEST_METHOD'] == 'POST'){
 
     $wallet = mysqli_fetch_assoc($result);
 
-    $receiver_stmt = mysqli_prepare($conn, "SELECT s.id FROM staff s WHERE {$receiver_scope} AND s.id=? LIMIT 1");
-    mysqli_stmt_bind_param($receiver_stmt, 'i', $staff_id);
-    mysqli_stmt_execute($receiver_stmt);
-    $receiver_allowed = mysqli_num_rows(mysqli_stmt_get_result($receiver_stmt)) > 0;
-    mysqli_stmt_close($receiver_stmt);
+    $receiver_allowed = $receiver_type === 'admin';
+    if (!$receiver_allowed) {
+        $receiver_stmt = mysqli_prepare($conn, "SELECT s.id FROM staff s WHERE {$receiver_scope} AND s.id=? LIMIT 1");
+        mysqli_stmt_bind_param($receiver_stmt, 'i', $staff_id);
+        mysqli_stmt_execute($receiver_stmt);
+        $receiver_allowed = mysqli_num_rows(mysqli_stmt_get_result($receiver_stmt)) > 0;
+        mysqli_stmt_close($receiver_stmt);
+    }
 
     if (!$receiver_allowed) {
         $message = 'Select an available receiver assigned to this branch.';
@@ -109,6 +104,7 @@ if($_SERVER['REQUEST_METHOD'] == 'POST'){
                     wallet_id,
                     category_id,
                     staff_id,
+                    receiver_type,
                     txn_date,
                     amount,
                     note,
@@ -119,20 +115,21 @@ if($_SERVER['REQUEST_METHOD'] == 'POST'){
                 )
                 VALUES
                 (
-                    ?,?,?,?,?,?,?,?,?,?,?,?,?
+                    ?,?,?,?,?,?,?,?,?,?,?,?,?,?
                 )";
 
                 $stmt = mysqli_prepare($conn,$sql);
 
                 mysqli_stmt_bind_param(
                     $stmt,
-                    "siiiiisdssiis",
+                    "siiiiissdssiis",
                     $txn_no,
                     $user_id,
                     $branch_id,
                     $wallet_id,
                     $category_id,
                     $staff_id,
+                    $receiver_type,
                     $txn_date,
                     $amount,
                     $note,
@@ -349,8 +346,12 @@ require_once '../includes/sidebar.php';
                         Select Staff
                     </option>
 
+                    <?php if(expense_receiver_can_pick_admin()){ ?>
+                        <option value="admin" <?= (($_POST['staff_id'] ?? '') === 'admin') ? 'selected' : ''; ?>>Admin</option>
+                    <?php } ?>
+
                     <?php while($staff = mysqli_fetch_assoc($staffs)){ ?>
-                        <option value="<?= (int)$staff['id']; ?>">
+                        <option value="<?= (int)$staff['id']; ?>" <?= (string)($_POST['staff_id'] ?? '') === (string)$staff['id'] ? 'selected' : ''; ?>>
                             <?= htmlspecialchars($staff['name']); ?><?= !empty($staff['staff_code']) ? ' (' . htmlspecialchars($staff['staff_code']) . ')' : ''; ?>
                         </option>
                     <?php } ?>

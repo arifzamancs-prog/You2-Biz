@@ -26,9 +26,67 @@ function ensure_expense_support_tables($conn, $user_id)
     ensure_expense_column($conn, 'created_by', "ALTER TABLE expenses ADD COLUMN created_by BIGINT UNSIGNED NULL AFTER approval_status");
     ensure_expense_column($conn, 'approved_by', "ALTER TABLE expenses ADD COLUMN approved_by BIGINT UNSIGNED NULL AFTER created_by");
     ensure_expense_column($conn, 'approved_at', "ALTER TABLE expenses ADD COLUMN approved_at DATETIME NULL AFTER approved_by");
+    ensure_expense_column($conn, 'receiver_type', "ALTER TABLE expenses ADD COLUMN receiver_type VARCHAR(20) NULL AFTER staff_id");
     ensure_category_column($conn, 'is_hidden', "ALTER TABLE categories ADD COLUMN is_hidden TINYINT(1) NOT NULL DEFAULT 0 AFTER category_name");
 
     ensure_reserved_expense_categories($conn, $user_id);
+}
+
+/**
+ * Expense receiver list, by who is logged in:
+ * - Admin: "Admin" first, then the staff list (Head Office: every active staff;
+ *   another branch: that branch's staff who have an active login).
+ * - Staff login: every active staff of the branch the expense belongs to.
+ */
+function expense_receiver_scope_sql($conn, $user_id, $branch_id)
+{
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $scope = "s.user_id={$user_id} AND s.status='active'";
+
+    $multi_branch = function_exists('company_multi_branch_enabled') && company_multi_branch_enabled($conn, $user_id);
+    $is_head_office = true;
+    if ($branch_id > 0) {
+        $stmt = mysqli_prepare($conn, 'SELECT is_head_office FROM branches WHERE id=? AND user_id=? LIMIT 1');
+        mysqli_stmt_bind_param($stmt, 'ii', $branch_id, $user_id);
+        mysqli_stmt_execute($stmt);
+        $branch = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+        mysqli_stmt_close($stmt);
+        $is_head_office = !$branch || (int)$branch['is_head_office'] === 1;
+    }
+
+    if (is_manager_user()) {
+        if (!$multi_branch || $branch_id <= 0) {
+            return $scope;
+        }
+        // Head Office also owns staff saved before branches existed (no branch set).
+        return $scope . ($is_head_office
+            ? " AND (s.branch_id={$branch_id} OR s.branch_id IS NULL OR s.branch_id=0)"
+            : " AND s.branch_id={$branch_id}");
+    }
+
+    if (!$is_head_office) {
+        // Access Management stores the assigned branch on the linked staff record.
+        $scope .= " AND s.branch_id={$branch_id}"
+            . " AND EXISTS (SELECT 1 FROM users u WHERE u.owner_id=s.user_id AND u.staff_id=s.id AND u.role='manager' AND u.status='active')";
+    }
+    return $scope;
+}
+
+function expense_receiver_can_pick_admin()
+{
+    return is_admin_user();
+}
+
+function expense_receiver_label($row)
+{
+    if (($row['receiver_type'] ?? '') === 'admin') {
+        return 'Admin';
+    }
+    if (!empty($row['staff_name'])) {
+        return $row['staff_name'] . (!empty($row['staff_code']) ? ' (' . $row['staff_code'] . ')' : '');
+    }
+    return '';
 }
 
 function ensure_expense_column($conn, $column, $alter_sql)

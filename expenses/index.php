@@ -124,8 +124,8 @@ require_once '../includes/sidebar.php';
 
                 <td>
                     <?=
-                        !empty($row['staff_name'])
-                            ? htmlspecialchars($row['staff_name']) . (!empty($row['staff_code']) ? ' (' . htmlspecialchars($row['staff_code']) . ')' : '')
+                        expense_receiver_label($row) !== ''
+                            ? htmlspecialchars(expense_receiver_label($row))
                             : (!empty($row['supplier_name'])
                                 ? htmlspecialchars($row['supplier_name'])
                                 : (in_array(($row['source_type'] ?? ''), ['purchase_payment', 'supplier_payment'], true) ? 'N/A' : '-'));

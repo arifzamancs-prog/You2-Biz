@@ -6,6 +6,7 @@ require_once '../includes/wallet_helper.php';
 require_once '../includes/transaction_helper.php';
 require_once '../includes/staff_helper.php';
 require_once '../includes/expense_helper.php';
+require_once '../includes/branch_context_helper.php';
 
 if(!manager_can_modify()){
     header("Location:index.php");
@@ -33,10 +34,23 @@ if(in_array(($entry['source_type'] ?? ''), ['purchase_payment', 'supplier_paymen
     exit;
 }
 
+// Wallet and receiver lists follow the branch the expense was saved in.
+$entry_branch_id = (int)($entry['branch_id'] ?? 0);
+if($entry_branch_id <= 0){
+    $entry_branch_id = selected_branch_id($conn, true);
+}
+$receiver_scope = expense_receiver_scope_sql($conn, $user_id, $entry_branch_id);
+$entry_receiver_type = ($entry['receiver_type'] ?? '') === 'admin' ? 'admin' : 'staff';
+$entry_staff_id = (int)($entry['staff_id'] ?? 0);
+
 if($_SERVER['REQUEST_METHOD'] === 'POST'){
     $wallet_id = (int)($_POST['wallet_id'] ?? 0);
     $category_id = (int)($_POST['category_id'] ?? 0);
-    $staff_id = (int)($_POST['staff_id'] ?? 0);
+    $receiver = (string)($_POST['staff_id'] ?? '');
+    $receiver_type = $receiver === 'admin'
+        && (expense_receiver_can_pick_admin() || $entry_receiver_type === 'admin')
+        ? 'admin' : 'staff';
+    $staff_id = $receiver_type === 'admin' ? 0 : (int)$receiver;
     $txn_date = $_POST['txn_date'] ?? date('Y-m-d');
     $amount = (float)($_POST['amount'] ?? 0);
     $note = trim($_POST['note'] ?? '');
@@ -46,6 +60,15 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
     try{
         if($amount <= 0){
             throw new Exception("Invalid Amount");
+        }
+
+        if($receiver_type === 'staff' && $staff_id > 0 && $staff_id !== $entry_staff_id){
+            $receiver_stmt = mysqli_prepare($conn, "SELECT s.id FROM staff s WHERE {$receiver_scope} AND s.id=? LIMIT 1");
+            mysqli_stmt_bind_param($receiver_stmt, 'i', $staff_id);
+            mysqli_stmt_execute($receiver_stmt);
+            if(mysqli_num_rows(mysqli_stmt_get_result($receiver_stmt)) === 0){
+                throw new Exception('Select an available receiver assigned to this branch.');
+            }
         }
 
         $is_approved = ($entry['approval_status'] ?? '') === 'approved';
@@ -61,7 +84,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         }
 
         if($wallet_id > 0){
-            $wallet_stmt = mysqli_prepare($conn, "SELECT id FROM wallets WHERE id=? AND user_id=? LIMIT 1");
+            $wallet_stmt = mysqli_prepare($conn, "SELECT id FROM wallets WHERE id=? AND user_id=?" . ($entry_branch_id > 0 ? " AND branch_id=" . $entry_branch_id : '') . " LIMIT 1");
             mysqli_stmt_bind_param($wallet_stmt, "ii", $wallet_id, $user_id);
             mysqli_stmt_execute($wallet_stmt);
             $new_wallet_exists = mysqli_num_rows(mysqli_stmt_get_result($wallet_stmt)) > 0;
@@ -107,6 +130,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
              SET wallet_id=?,
                  category_id=?,
                  staff_id=?,
+                 receiver_type=?,
                  txn_date=?,
                  amount=?,
                  note=?
@@ -115,10 +139,11 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         );
         mysqli_stmt_bind_param(
             $update,
-            "iiisdsii",
+            "iiissdsii",
             $wallet_id,
             $category_id,
             $staff_id,
+            $receiver_type,
             $txn_date,
             $amount,
             $note,
@@ -136,7 +161,9 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
     }
 }
 
+$GLOBALS['stock_wallet_branch_id'] = $entry_branch_id;
 $wallets = active_wallets_result($conn, $user_id);
+unset($GLOBALS['stock_wallet_branch_id']);
 $categories = mysqli_query(
     $conn,
     "SELECT id, category_name
@@ -147,13 +174,13 @@ $categories = mysqli_query(
      ORDER BY category_name ASC"
 );
 
+// Keep the saved receiver listed even if they have since left this branch's list.
 $staffs = mysqli_query(
     $conn,
-    "SELECT id, name, staff_code
-     FROM staff
-     WHERE user_id={$user_id}
-     AND status='active'
-     ORDER BY name ASC"
+    "SELECT s.id, s.name, s.staff_code
+     FROM staff s
+     WHERE ({$receiver_scope})" . ($entry_staff_id > 0 ? " OR (s.user_id={$user_id} AND s.id={$entry_staff_id})" : '') . "
+     ORDER BY s.name ASC"
 );
 
 require_once '../includes/header.php';
@@ -208,8 +235,11 @@ require_once '../includes/sidebar.php';
                 <label>Receiver</label>
                 <select name="staff_id" class="form-control">
                     <option value="">Select Staff</option>
+                    <?php if(expense_receiver_can_pick_admin() || $entry_receiver_type === 'admin'){ ?>
+                        <option value="admin" <?= $entry_receiver_type === 'admin' ? 'selected' : ''; ?>>Admin</option>
+                    <?php } ?>
                     <?php while($staff = mysqli_fetch_assoc($staffs)){ ?>
-                        <option value="<?= (int)$staff['id']; ?>" <?= (int)$staff['id'] === (int)($entry['staff_id'] ?? 0) ? 'selected' : ''; ?>>
+                        <option value="<?= (int)$staff['id']; ?>" <?= $entry_receiver_type !== 'admin' && (int)$staff['id'] === $entry_staff_id ? 'selected' : ''; ?>>
                             <?= htmlspecialchars($staff['name']); ?><?= !empty($staff['staff_code']) ? ' (' . htmlspecialchars($staff['staff_code']) . ')' : ''; ?>
                         </option>
                     <?php } ?>
