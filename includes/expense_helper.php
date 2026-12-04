@@ -7,6 +7,9 @@ function reserved_expense_category_names()
         'Bonus',
         'Incentive',
         'Supplier Payment',
+        // Staff "Others" payments (Other Payments page). Not "Others", so a company's own
+        // "Others" expense category is never taken over or hidden.
+        'Staff Others',
     ];
 }
 
@@ -189,6 +192,7 @@ function reserved_expense_category_name_from_entry_type($entry_type)
         'salary' => 'Salary',
         'bonus' => 'Bonus',
         'incentive' => 'Incentive',
+        'others' => 'Staff Others',
     ];
 
     $entry_type = strtolower(trim((string)$entry_type));

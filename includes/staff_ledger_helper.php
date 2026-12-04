@@ -64,7 +64,8 @@ function ensure_default_staff_ledger_payment_types($conn, $user_id)
 {
     ensure_staff_ledger_payment_type_table($conn);
 
-    foreach(['Bonus', 'Incentive'] as $type_name){
+    // Others is the catch-all type; it is always listed last (see staff_ledger_payment_types()).
+    foreach(['Bonus', 'Incentive', 'Others'] as $type_name){
         $type_key = staff_ledger_payment_type_key($type_name);
         $stmt = mysqli_prepare(
             $conn,
@@ -88,7 +89,7 @@ function staff_ledger_payment_types($conn, $user_id, $active_only = true)
     if($active_only){
         $sql .= " AND status='active'";
     }
-    $sql .= " ORDER BY type_name ASC";
+    $sql .= " ORDER BY (type_key='others') ASC, type_name ASC";
 
     $stmt = mysqli_prepare($conn, $sql);
     mysqli_stmt_bind_param($stmt, 'i', $user_id);

@@ -51,6 +51,24 @@ while ($row = mysqli_fetch_assoc($salaries)) {
     $totals['generated'] += (float)$row['generated_salary'];
 }
 
+// Salary Payment History: the salaries already paid (Cash Out) for the chosen staff / month / year.
+$paid_stmt = mysqli_prepare($conn, "SELECT ms.id, ms.salary_year, ms.salary_month, ms.generated_salary, ms.paid_at,
+        s.name, s.staff_code, s.designation, COALESCE(NULLIF(b.branch_name,''), 'Head Office') AS branch_name,
+        le.txn_no, le.amount AS paid_amount, le.entry_date, w.wallet_name, payer.name AS paid_by_name
+    FROM staff_monthly_salaries ms
+    INNER JOIN staff s ON s.id=ms.staff_id AND s.user_id=ms.user_id
+    LEFT JOIN branches b ON b.id=s.branch_id AND b.user_id=s.user_id
+    LEFT JOIN staff_ledger_entries le ON le.id=ms.paid_ledger_id AND le.user_id=ms.user_id
+    LEFT JOIN wallets w ON w.id=ms.paid_wallet_id AND w.user_id=ms.user_id
+    LEFT JOIN users payer ON payer.id=ms.paid_by
+    WHERE ms.user_id=? AND ms.payment_status='paid' AND ms.salary_year=?{$salary_month_filter}{$salary_staff_filter}
+    ORDER BY COALESCE(le.entry_date, DATE(ms.paid_at)) DESC, ms.id DESC");
+mysqli_stmt_bind_param($paid_stmt, 'ii', $user_id, $year);
+mysqli_stmt_execute($paid_stmt);
+$paid_rows = mysqli_fetch_all(mysqli_stmt_get_result($paid_stmt), MYSQLI_ASSOC);
+$paid_total = 0;
+foreach ($paid_rows as $paid_row) $paid_total += (float)($paid_row['paid_amount'] ?? $paid_row['generated_salary']);
+
 require_once '../includes/header.php'; require_once '../includes/navbar.php'; require_once '../includes/sidebar.php';
 ?>
 <div class="card">
@@ -71,6 +89,34 @@ require_once '../includes/header.php'; require_once '../includes/navbar.php'; re
   <div class="table-responsive"><table id="salary-history" class="salary-table table table-bordered table-striped"><thead><tr><th class="staff-sl">SL</th><th>Staff Details</th><th class="text-right">Salary</th><th>Start Date</th><th class="text-center">Payable Days</th><th class="text-right">Before Cut</th><th class="text-center">Late</th><th class="text-center">Absent</th><th class="text-center">Cut Days</th><th class="text-right">Est. Cut</th><th class="text-right">Payable Salary</th><th>Status</th><th>Action</th></tr></thead><tbody><?php $staff_sl = 0; foreach($salary_rows as $row): $prorated_salary=(float)($row['prorated_salary']>0 ? $row['prorated_salary'] : $row['assigned_salary']); ?><tr><td class="staff-sl"><?= ++$staff_sl ?></td><td><strong><?= htmlspecialchars($row['name']) ?></strong><br><small class="text-muted"> <?= htmlspecialchars($row['designation'] ?? '-') ?></small><br><small class="text-muted"><?= htmlspecialchars($row['branch_name'] ?? 'Head Office') ?></small></td><td class="text-right">BDT <?= number_format((float)$row['assigned_salary'],2) ?></td><td><?= !empty($row['salary_start_date']) ? date('d-m-Y',strtotime($row['salary_start_date'])) : '—' ?></td><td class="text-center"><?= (int)($row['payable_days'] ?: date('t', mktime(0,0,0,(int)$row['salary_month'],1,(int)$row['salary_year']))) ?></td><td class="text-right">BDT <?= number_format($prorated_salary,2) ?></td><td class="text-center"><?= (int)$row['late_days'] ?></td><td class="text-center"><?= (int)$row['absent_days'] ?></td><td class="text-center"><?= (int)$row['salary_cut_days'] ?></td><td class="text-right text-danger">BDT <?= number_format((float)$row['salary_cut_amount'],2) ?></td><td class="text-right font-weight-bold text-success">BDT <?= number_format((float)$row['generated_salary'],2) ?></td><td><?php if($row['payment_status']==='paid'): ?><span class="badge badge-success">Paid</span><br><small><?= $row['paid_at'] ? date('d-m-Y h:i A',strtotime($row['paid_at'])) : '' ?></small><?php else: ?><span class="badge badge-warning">Pending</span><?php endif; ?></td><td><?php if($row['payment_status']==='pending'): ?><a class="btn btn-success btn-sm" target="_blank" href="salary_cashout.php?id=<?= (int)$row['id'] ?>" title="Cash Out Salary"><i class="fas fa-money-bill-wave"></i></a><?php else: ?><a class="btn btn-info btn-sm" target="_blank" href="salary_voucher.php?id=<?= (int)$row['id'] ?>" title="Print Salary Voucher"><i class="fas fa-print"></i></a><?php endif; ?></td></tr><?php endforeach; ?></tbody></table></div>
  </div>
 </div>
+<div class="card">
+ <div class="card-header">
+  <h3 class="card-title"><i class="fas fa-history mr-2"></i>Salary Payment History</h3>
+  <div class="card-tools"><span class="text-muted mr-2"><?= count($paid_rows) ?> paid</span><strong>BDT <?= number_format($paid_total, 2) ?></strong></div>
+ </div>
+ <div class="card-body">
+  <div class="table-responsive"><table id="salary-paid-history" class="salary-table table table-bordered table-striped mb-0">
+   <thead><tr><th class="staff-sl">SL</th><th>Paid Date</th><th>Staff Details</th><th>Salary Month</th><th class="text-right">Paid Amount</th><th>Paid From</th><th>Txn No</th><th>Paid By</th><th>Voucher</th></tr></thead>
+   <tbody>
+   <?php foreach ($paid_rows as $paid_row):
+       $paid_date = $paid_row['entry_date'] ?: ($paid_row['paid_at'] ? substr($paid_row['paid_at'], 0, 10) : '');
+       $paid_amount = (float)($paid_row['paid_amount'] ?? $paid_row['generated_salary']); ?>
+    <tr>
+     <td class="staff-sl"></td>
+     <td><?= $paid_date !== '' ? htmlspecialchars(app_date($paid_date)) : '-' ?></td>
+     <td><strong><?= htmlspecialchars($paid_row['name']) ?></strong><?= $paid_row['staff_code'] !== '' && $paid_row['staff_code'] !== null ? ' <small class="text-muted">(' . htmlspecialchars($paid_row['staff_code']) . ')</small>' : '' ?><small class="d-block text-muted"><?= htmlspecialchars(trim(($paid_row['designation'] ?? '') . ' · ' . $paid_row['branch_name'], ' ·')) ?></small></td>
+     <td><?= htmlspecialchars(date('F Y', mktime(0, 0, 0, (int)$paid_row['salary_month'], 1, (int)$paid_row['salary_year']))) ?></td>
+     <td class="text-right text-success font-weight-bold">BDT <?= number_format($paid_amount, 2) ?></td>
+     <td><?= htmlspecialchars($paid_row['wallet_name'] ?? '-') ?></td>
+     <td><?= htmlspecialchars($paid_row['txn_no'] ?? '-') ?></td>
+     <td><?= htmlspecialchars($paid_row['paid_by_name'] ?? '-') ?></td>
+     <td><a class="btn btn-sm btn-outline-secondary" target="_blank" href="salary_voucher.php?id=<?= (int)$paid_row['id'] ?>" title="Print Salary Voucher"><i class="fas fa-print"></i></a></td>
+    </tr>
+   <?php endforeach; ?>
+   </tbody>
+  </table></div>
+ </div>
+</div>
 <?php
 $page_script = <<<'HTML'
 <style>
@@ -89,6 +135,7 @@ $(function () {
   $(this).DataTable({
    pageLength: 10, lengthMenu: [10, 25, 50, 100],
    autoWidth: false, responsive: false, order: [],
+   language: this.id === 'salary-paid-history' ? {emptyTable: 'No salary has been paid for this selection yet.'} : {},
    columnDefs: [{targets: 0, orderable: false, searchable: false}],
    drawCallback: function () {
     var api = this.api(), start = api.page.info().start;
