@@ -1,6 +1,11 @@
 <?php
 
 require_once 'includes/auth.php';
+// Super Admin has no dashboard: they start at Super Admin > Subscription.
+if (is_super_admin_user()) {
+    header('Location: ' . app_path('super_admin/index.php') . (($_SERVER['QUERY_STRING'] ?? '') !== '' ? '?' . $_SERVER['QUERY_STRING'] : ''));
+    exit;
+}
 require_once 'includes/db.php';
 require_once 'includes/wallet_helper.php';
 require_once 'includes/invoice_posting_helper.php';
@@ -220,6 +225,19 @@ $total_purchases = dashboard_value(
      WHERE user_id=?
      {$purchase_scope}
      AND purchase_date = CURDATE()",
+    "i",
+    [$user_id]
+);
+
+// Extra cards (added from the dashboard's Edit tray): this month's purchases.
+$month_purchases = dashboard_value(
+    $conn,
+    "SELECT COALESCE(SUM(total_amount),0)
+     FROM purchases
+     WHERE user_id=?
+     {$purchase_scope}
+     AND purchase_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+     AND purchase_date <= CURDATE()",
     "i",
     [$user_id]
 );
@@ -504,6 +522,31 @@ if (project_package_company_type($conn, $user_id) === 'Travel Agency') {
             [$user_id]
         );
     }
+}
+
+// This Month Sale card: the same source as Today's Sale (sales invoices, General Service
+// invoices or Travel Agency bookings), from the 1st of this month to today.
+if (!empty($dashboard_travel_plane) && function_exists('travel_sales_total') && travel_booking_schema($conn)) {
+    $month_sales_card = travel_sales_total($conn, $user_id, date('Y-m-01'), date('Y-m-d'));
+} elseif ($dashboard_uses_sales_invoices) {
+    $month_sales_card = (float)$month_sales;
+} else {
+    $month_sales_card = dashboard_value(
+        $conn,
+        "SELECT COALESCE(SUM(bi.amount),0)
+         FROM booking_invoices bi
+         LEFT JOIN booking_invoice_types bit
+            ON bit.user_id=bi.user_id
+            AND bit.type_key=bi.invoice_type
+         WHERE bi.user_id=?
+         {$booking_scope}
+         AND bi.status='confirmed'
+         AND COALESCE(bit.behavior,'income')='income'
+         AND bi.invoice_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+         AND bi.invoice_date <= CURDATE()",
+        "i",
+        [$user_id]
+    );
 }
 
 // Business chart: daily, weekly, monthly and yearly bars for the selected branch. Sales
@@ -970,6 +1013,14 @@ require_once 'includes/sidebar.php';
 [data-panel="recent_invoices"] .table th:nth-child(3) { width: 20%; }
 [data-panel="recent_invoices"] .table th:nth-child(4) { width: 17%; }
 [data-panel="recent_invoices"] .table th:nth-child(5) { width: 15%; }
+/* Each card has a large and a small shape; its row decides which one shows. Set here (not only
+   by dashboard_layout.js) so the wrong shape never flashes while the page loads. */
+.dash-card-row[data-row=top] .dash-card-bottom,
+.dash-card-row[data-row=bottom] .dash-card-top,
+.dash-card-row[data-row=tray] .dash-card-top { display: none; }
+.dash-card-tray-wrap { display: none; }
+body.dash-editing .dash-card-tray-wrap { display: block; }
+.dash-hidden { display: none !important; }
 /* Second card line: the cards give up a little width so Reset Layout / Edit sit at its right end. */
 .dash-layout-tools {
     order: 99;
@@ -987,6 +1038,8 @@ require_once 'includes/sidebar.php';
         flex: 0 0 calc((100% - 200px) / 4);
         max-width: calc((100% - 200px) / 4);
     }
+    /* Reset Layout / Edit stay on the first line: cards after the 4th go after them (next line). */
+    .dash-card-row[data-row=bottom] > .dash-card:nth-child(n+5 of .dash-card) { order: 100; }
     .dash-layout-tools {
         flex: 0 0 200px;
         max-width: 200px;
@@ -1060,6 +1113,10 @@ if ($dashboard_stock_cards) {
     $dashboard_cards[] = ['key' => 'low_stock', 'href' => 'reports/stock_alert_report.php', 'color' => 'warning', 'icon' => 'fas fa-exclamation-triangle', 'label' => 'Low Stock', 'value' => (int)$low_stock . ' Products', 'row' => 'bottom'];
     $dashboard_cards[] = ['key' => 'customers_products', 'href' => 'products/index.php', 'color' => 'success', 'icon' => 'fas fa-boxes', 'label' => 'Products', 'value' => (int)$total_products . ' Items', 'row' => 'bottom'];
 }
+// Extra cards: kept in the Edit tray until dragged into the top (large) or bottom (small) row.
+$dashboard_cards[] = ['key' => 'month_sale', 'href' => $dashboard_invoice_list_url, 'color' => 'success', 'icon' => 'fas fa-calendar-check', 'label' => 'This Month Sale', 'value' => 'BDT ' . number_format($month_sales_card), 'row' => 'tray'];
+$dashboard_cards[] = ['key' => 'month_expense', 'href' => 'expenses/index.php', 'color' => 'danger', 'icon' => 'fas fa-file-invoice-dollar', 'label' => 'This Month Expense', 'value' => 'BDT ' . number_format($month_expense), 'row' => 'tray'];
+$dashboard_cards[] = ['key' => 'month_purchases', 'href' => 'purchases/index.php', 'color' => 'warning', 'icon' => 'fas fa-cart-arrow-down', 'label' => 'This Month Purchases', 'value' => 'BDT ' . number_format($month_purchases), 'row' => 'tray'];
 
 function dashboard_card_html($card)
 {
@@ -1098,6 +1155,41 @@ function dashboard_card_html($card)
     <?php } ?>
 </div>
 <?php } ?>
+
+<!-- Edit mode only: cards not on the dashboard (the extra cards and removed ones). Drag one
+     into the top row (large) or the bottom row (small), or press its + to add it. -->
+<div class="dash-card-tray-wrap">
+    <div class="dash-card-tray-title">
+        <i class="fas fa-th-large mr-1"></i>Card Tray
+        <small class="text-muted ml-1">Drag a card to the top row (large) or the bottom row (small), or press +. Press &times; on a dashboard card to move it back here.</small>
+    </div>
+    <div class="row dash-card-row" data-row="tray">
+        <?php foreach ($dashboard_cards as $card) {
+            if (($card['row'] ?? 'top') === 'tray') echo dashboard_card_html($card);
+        } ?>
+    </div>
+    <div class="dash-card-tray-empty text-muted small">All cards are on the dashboard.</div>
+</div>
+<script>
+// Apply the saved card layout (see assets/js/dashboard_layout.js) as soon as the cards exist,
+// before the page is painted: removed cards never flash in, moved cards never jump.
+(function () {
+    var saved;
+    try { saved = JSON.parse(window.localStorage.getItem(<?= json_encode('you2biz.dashboard.layout.' . (int)$user_id . '.' . (int)($_SESSION['login_user_id'] ?? $user_id)); ?>) || 'null'); } catch (e) { saved = null; }
+    if (!saved) return;
+    var rows = {};
+    Array.prototype.forEach.call(document.querySelectorAll('.dash-card-row[data-row]'), function (row) { rows[row.getAttribute('data-row')] = row; });
+    var card = function (key) { return document.querySelector('.dash-card[data-card="' + String(key).replace(/"/g, '') + '"]'); };
+    ['top', 'bottom'].forEach(function (row) {
+        ((saved.cards || {})[row] || []).forEach(function (key) { var c = card(key); if (c && rows[row]) rows[row].appendChild(c); });
+    });
+    ((saved.hidden || {}).cards || []).forEach(function (key) {
+        var c = card(key);
+        if (!c) return;
+        if (rows.tray) rows.tray.appendChild(c); else c.classList.add('dash-hidden');
+    });
+})();
+</script>
 
 <div class="row" id="dashPanels">
 
@@ -1688,6 +1780,37 @@ function dashboard_card_html($card)
 
 </div>
 
+<script>
+// Apply the saved chart layout (order, width, height, removed charts) before the page is
+// painted; dashboard_layout.js applies the same layout again once it has loaded.
+(function () {
+    var saved;
+    try { saved = JSON.parse(window.localStorage.getItem(<?= json_encode('you2biz.dashboard.layout.' . (int)$user_id . '.' . (int)($_SESSION['login_user_id'] ?? $user_id)); ?>) || 'null'); } catch (e) { saved = null; }
+    var wrap = document.getElementById('dashPanels');
+    if (!saved || !wrap) return;
+    var panel = function (key) {
+        var found = null;
+        Array.prototype.forEach.call(wrap.children, function (p) { if (p.getAttribute('data-panel') === key) found = p; });
+        return found;
+    };
+    (saved.panels || []).forEach(function (entry) {
+        var p = panel(entry.key);
+        if (!p) return;
+        wrap.appendChild(p);
+        if (entry.cols) {
+            var cols = Math.max(3, Math.min(12, parseInt(entry.cols, 10) || 12));
+            p.className = p.className.replace(/(^|\s)col-lg-\d+/g, ' ').trim() + ' col-lg-' + cols;
+        }
+        var target = entry.height ? p.querySelector('.dash-resize-target') : null;
+        if (target) {
+            target.style.height = Math.max(120, Math.round(entry.height)) + 'px';
+            if (target.classList.contains('card-body')) target.style.overflowY = 'auto';
+        }
+    });
+    ((saved.hidden || {}).panels || []).forEach(function (key) { var p = panel(key); if (p) p.classList.add('dash-hidden'); });
+})();
+</script>
+
 <?php
 
 $dashboard_layout_key = 'you2biz.dashboard.layout.' . (int)$user_id . '.' . (int)($_SESSION['login_user_id'] ?? $user_id);
@@ -2095,7 +2218,7 @@ if (is_admin_user() && !is_super_admin_user() && !is_manager_user() && !$dashboa
                 <h5 class="modal-title" id="systemNoticeTitle"><i class="fas fa-bullhorn mr-2"></i>' . htmlspecialchars($admin_notice['title']) . '</h5>
                 <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
             </div>
-            <div class="modal-body">' . nl2br(htmlspecialchars($admin_notice['message'])) . '</div>
+            <div class="modal-body">' . system_notice_body_html($admin_notice) . '</div>
             <div class="modal-footer"><button type="button" class="btn btn-primary" data-dismiss="modal">OK</button></div>
         </div>
     </div>

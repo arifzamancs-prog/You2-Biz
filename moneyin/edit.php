@@ -152,7 +152,7 @@ require_once '../includes/sidebar.php';
                         <option value="<?= $type_key; ?>" <?= $type_key === $selected_money_type ? 'selected' : ''; ?>><?= htmlspecialchars($type_label); ?></option>
                     <?php } ?>
                 </select>
-                <small class="text-muted">Capital: money the owner puts into the business. Other Income: any other earning (counts as profit). A loan is entered from Wallets &gt; Loans.</small>
+                <small class="text-muted">Capital: money the owner puts into the business. Other Income: any other earning (counts as profit). A loan is entered from Balance Sheet &gt; Loans.</small>
             </div>
             <?php } ?>
             <div class="form-group">

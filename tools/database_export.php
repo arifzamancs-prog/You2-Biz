@@ -32,6 +32,11 @@ function db_export_download($conn, $db)
 
     header('Content-Type: application/sql; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $filename . '"');
+    // Tells the page the download has started, so it can clear the form (see the script below).
+    $download_token = preg_replace('/[^A-Za-z0-9]/', '', (string)($_POST['download_token'] ?? ''));
+    if($download_token !== ''){
+        setcookie('db_export_done', $download_token, ['expires' => time() + 300, 'path' => '/', 'samesite' => 'Lax']);
+    }
 
     echo "-- You2 Biz full database backup\n";
     echo "-- Database: " . $db_name . "\n";
@@ -114,7 +119,10 @@ require_once '../includes/sidebar.php';
             Ei option current full MySQL database-er complete SQL backup download korbe.
         </div>
 
-        <form method="post">
+        <div id="db-export-started" class="alert alert-success d-none">Download started: the backup file is being saved to your Downloads folder.</div>
+
+        <form method="post" id="db-export-form">
+            <input type="hidden" name="download_token" id="db-export-token" value="">
             <div class="form-group">
                 <label>Super Admin Password</label>
                 <input type="password" name="password" class="form-control" required>
@@ -125,5 +133,32 @@ require_once '../includes/sidebar.php';
         </form>
     </div>
 </div>
+
+<script>
+// The export answers with a file, so the page itself does not reload. Once the download
+// has started (the server sets the db_export_done cookie) the form is cleared and reset.
+(function(){
+    var form = document.getElementById('db-export-form');
+    if(!form) return;
+    form.addEventListener('submit', function(){
+        var token = String(Date.now()) + String(Math.floor(Math.random() * 100000));
+        document.getElementById('db-export-token').value = token;
+        var button = form.querySelector('button[type="submit"]');
+        var label = button ? button.innerHTML : '';
+        if(button){ button.disabled = true; button.innerHTML = '<span class="spinner-border spinner-border-sm mr-1"></span>Preparing backup…'; }
+        var tries = 0;
+        var timer = setInterval(function(){
+            tries++;
+            var done = document.cookie.split('; ').indexOf('db_export_done=' + token) !== -1;
+            if(!done && tries < 600) return;   // up to 5 minutes for a large database
+            clearInterval(timer);
+            document.cookie = 'db_export_done=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/';
+            form.reset();
+            if(button){ button.disabled = false; button.innerHTML = label; }
+            if(done) document.getElementById('db-export-started').classList.remove('d-none');
+        }, 500);
+    });
+})();
+</script>
 
 <?php require_once '../includes/footer.php'; ?>

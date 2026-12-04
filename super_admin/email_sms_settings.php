@@ -31,17 +31,11 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
     }elseif($action === 'save_air_ticket'){
         // Blank fields keep the saved value; the checkboxes remove it.
         $new_token = trim((string)($_POST['air_ticket_duffel_token'] ?? ''));
-        $new_airhex = trim((string)($_POST['air_ticket_airhex_key'] ?? ''));
         $save = [];
         if(!empty($_POST['remove_air_ticket_duffel_token'])){
             $save[AIR_TICKET_SETTING_TOKEN] = '';
         }elseif($new_token !== ''){
             $save[AIR_TICKET_SETTING_TOKEN] = $new_token;
-        }
-        if(!empty($_POST['remove_air_ticket_airhex_key'])){
-            $save[AIR_TICKET_SETTING_AIRHEX] = '';
-        }elseif($new_airhex !== ''){
-            $save[AIR_TICKET_SETTING_AIRHEX] = $new_airhex;
         }
 
         if($new_token !== '' && empty($_POST['remove_air_ticket_duffel_token']) && !preg_match('/\Aduffel_(test|live)_[A-Za-z0-9_\-]{8,}\z/', $new_token)){
@@ -606,7 +600,6 @@ require_once '../includes/sidebar.php';
 
         <?php
         $air_saved_token = trim((string)($settings[AIR_TICKET_SETTING_TOKEN] ?? ''));
-        $air_saved_airhex = trim((string)($settings[AIR_TICKET_SETTING_AIRHEX] ?? ''));
         $air_active_token = air_ticket_duffel_token();
         $air_mode = air_ticket_token_mode($air_active_token);
         ?>
@@ -625,7 +618,7 @@ require_once '../includes/sidebar.php';
             </div>
             <div class="card-body">
                 <p class="text-muted small mb-3">
-                    Used for live flight search in <strong>Dummy Air Ticket</strong> for every company where it is turned on.
+                    Used for live flight search in <strong>Dummy Air Ticket</strong> of every Travel Agency company.
                     The token stays on the server and is never sent to the browser.
                     A <code>duffel_test_</code> token returns Duffel test data; a <code>duffel_live_</code> token returns real airline offers.
                 </p>
@@ -633,7 +626,7 @@ require_once '../includes/sidebar.php';
                     <input type="hidden" name="action" value="save_air_ticket">
                     <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['air_ticket_settings_csrf']); ?>">
                     <div class="row">
-                        <div class="form-group col-md-7">
+                        <div class="form-group col-md-12">
                             <label>Duffel Access Token</label>
                             <input type="password" name="air_ticket_duffel_token" class="form-control" autocomplete="new-password"
                                    placeholder="<?= $air_saved_token !== '' ? 'Blank রাখলে আগের token থাকবে' : 'duffel_live_… or duffel_test_…'; ?>">
@@ -645,19 +638,6 @@ require_once '../includes/sidebar.php';
                                     Using the token from the server environment / config file.
                                 <?php }else{ ?>
                                     Not set. Get it from Duffel dashboard → Developers → Access tokens.
-                                <?php } ?>
-                            </small>
-                        </div>
-                        <div class="form-group col-md-5">
-                            <label>Airhex API Key <span class="text-muted font-weight-normal">(optional)</span></label>
-                            <input type="password" name="air_ticket_airhex_key" class="form-control" autocomplete="new-password"
-                                   placeholder="<?= $air_saved_airhex !== '' ? 'Blank রাখলে আগের key থাকবে' : 'For licensed airline logos'; ?>">
-                            <small class="form-text text-muted">
-                                <?php if($air_saved_airhex !== ''){ ?>
-                                    Saved: <code><?= htmlspecialchars(air_ticket_mask_secret($air_saved_airhex)); ?></code>
-                                    <label class="ml-3 mb-0 font-weight-normal text-danger"><input type="checkbox" name="remove_air_ticket_airhex_key" value="1"> Remove</label>
-                                <?php }else{ ?>
-                                    Without it, logos come from the bundled files and free public sources.
                                 <?php } ?>
                             </small>
                         </div>

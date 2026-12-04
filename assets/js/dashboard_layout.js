@@ -7,7 +7,10 @@
  * Sidebar menu links can also be dropped on the header bar as shortcut buttons.
  *
  * The Edit button (placed after the Reset link) shows an x on every card, panel and
- * shortcut button; pressing it removes that item. Reset Layout brings cards and charts back.
+ * shortcut button; pressing it removes that item. A removed card goes to the Card Tray
+ * (shown only while editing), which also holds the extra cards; a tray card is added by
+ * dragging it into the top row (large) or the bottom row (small), or by its + button.
+ * Reset Layout brings cards and charts back.
  *
  * DashboardLayout.init({ storageKey: "...", resetLink: "#dashLayoutReset",
  *     shortcutBar: "#dashShortcutBar", shortcutList: "#dashShortcuts",
@@ -24,14 +27,27 @@
         var style = document.createElement('style');
         style.id = 'dashboard-layout-style';
         style.textContent =
-            '.dash-card-row[data-row=top] .dash-card-bottom,.dash-card-row[data-row=bottom] .dash-card-top{display:none}' +
+            '.dash-card-row[data-row=top] .dash-card-bottom,.dash-card-row[data-row=bottom] .dash-card-top,.dash-card-row[data-row=tray] .dash-card-top{display:none}' +
+            // Card Tray: only while editing.
+            '.dash-card-tray-wrap{display:none;margin:0 0 1rem;padding:10px 10px 2px;border:2px dashed #94a3b8;border-radius:8px;background:rgba(148,163,184,.08)}' +
+            'body.dash-editing .dash-card-tray-wrap{display:block}' +
+            '.dash-card-tray-title{font-weight:600;margin:0 2px 10px}' +
+            '.dash-card-row[data-row=tray]{min-height:20px}' +
+            '.dash-card-tray-empty{display:none;margin:0 2px 8px}.dash-card-tray-wrap.is-empty .dash-card-tray-empty{display:block}' +
+            '.dash-card-row[data-row=tray] .dash-remove{display:none!important}' +
+            '.dash-add{display:none;position:absolute;top:-9px;right:0;z-index:20;width:26px;height:26px;padding:0;border:2px solid #fff;border-radius:50%;' +
+            'background:#2f9e44;color:#fff;font-size:12px;line-height:1;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.3)}' +
+            '.dash-add:hover,.dash-add:focus{background:#237032;outline:none;transform:scale(1.1)}' +
+            'body.dash-editing .dash-card-row[data-row=tray] .dash-add{display:flex}' +
             '.dash-card-row{min-height:8px}' +
             '.dash-card{cursor:grab}.dash-card a{-webkit-user-drag:none}' +
             'body.dash-sorting .dash-card-row{min-height:96px;outline:2px dashed #cbd5e1;outline-offset:-4px;border-radius:6px;margin-bottom:12px}' +
             '.dash-card-placeholder>div{height:100%;border:2px dashed #94a3b8;border-radius:6px;background:rgba(148,163,184,.12)}' +
             '.dash-panel>.card>.card-header{cursor:grab}' +
             '.dash-panel-placeholder>div{height:100%;border:2px dashed #94a3b8;border-radius:6px;background:rgba(148,163,184,.12);margin-bottom:1rem}' +
-            '.ui-sortable-helper{cursor:grabbing;opacity:.9;box-shadow:0 12px 28px rgba(0,0,0,.18)}' +
+            '.ui-sortable-helper{cursor:grabbing;opacity:.95;box-shadow:0 14px 32px rgba(0,0,0,.2)}' +
+            '.dash-card.ui-sortable-helper>div{transform:scale(1.03);transition:transform .15s ease}' +
+            '.dash-card-placeholder>div{transition:background-color .15s ease}' +
             '.dash-panel>.card.ui-resizable{position:relative}' +
             '.dash-panel .ui-resizable-handle{position:absolute;display:block;z-index:5;touch-action:none}' +
             '.dash-panel .ui-resizable-e{cursor:ew-resize;width:10px;right:-5px;top:0;height:100%}' +
@@ -107,11 +123,10 @@
         });
         var saved = read(key);
 
-        // Cards and panels the user removed stay hidden until Reset Layout.
+        var $tray = $cardRows.filter('[data-row=tray]');
+
+        // Panels the user removed stay hidden until Reset Layout.
         if (saved && saved.hidden) {
-            (saved.hidden.cards || []).forEach(function (cardKey) {
-                $('.dash-card[data-card="' + cardKey + '"]').addClass('dash-hidden');
-            });
             (saved.hidden.panels || []).forEach(function (panelKey) {
                 $panels.children('.dash-panel[data-panel="' + panelKey + '"]').addClass('dash-hidden');
             });
@@ -124,6 +139,12 @@
                 (saved.cards[row] || []).forEach(function (cardKey) {
                     $('.dash-card[data-card="' + cardKey + '"]').appendTo($row);
                 });
+            });
+        }
+        // Cards the user removed wait in the Card Tray until added again (or Reset Layout).
+        if (saved && saved.hidden && $tray.length) {
+            (saved.hidden.cards || []).forEach(function (cardKey) {
+                $('.dash-card[data-card="' + cardKey + '"]').appendTo($tray);
             });
         }
         if (saved && saved.panels) {
@@ -150,9 +171,9 @@
 
         function save() {
             var layout = { cards: {}, panels: [], hidden: { cards: [], panels: [] } };
-            $('.dash-card.dash-hidden').each(function () { layout.hidden.cards.push($(this).data('card')); });
+            $tray.children('.dash-card').each(function () { layout.hidden.cards.push($(this).data('card')); });
             $panels.children('.dash-panel.dash-hidden').each(function () { layout.hidden.panels.push($(this).data('panel')); });
-            $cardRows.each(function () {
+            $cardRows.not($tray).each(function () {
                 layout.cards[$(this).data('row')] = $(this).children('.dash-card').map(function () {
                     return $(this).data('card');
                 }).get();
@@ -171,19 +192,62 @@
 
         $cardRows.find('a').attr('draggable', 'false');
 
+        // Smooth card moves (FLIP): when the drop place changes, the other cards glide from where
+        // they were to their new place instead of jumping; the dropped card eases into its slot.
+        var cardRects = null;
+        function measureCards() {
+            var rects = new Map();
+            $cardRows.children('.dash-card').not('.ui-sortable-helper').each(function () {
+                rects.set(this, this.getBoundingClientRect());
+            });
+            return rects;
+        }
+        function glideCards(before) {
+            if (!before) return;
+            $cardRows.children('.dash-card').not('.ui-sortable-helper').each(function () {
+                var old = before.get(this);
+                if (!old) return;
+                this.style.transition = 'none';
+                this.style.transform = '';
+                var now = this.getBoundingClientRect();
+                var dx = old.left - now.left, dy = old.top - now.top;
+                if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+                this.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+                void this.offsetWidth;   // apply the start position before animating
+                this.style.transition = 'transform .22s cubic-bezier(.2,.7,.3,1)';
+                this.style.transform = '';
+            });
+        }
+        function clearGlide() {
+            $cardRows.children('.dash-card').each(function () { this.style.transition = ''; this.style.transform = ''; });
+        }
+
         $cardRows.sortable({
             connectWith: '.dash-card-row',
             items: '> .dash-card:not(.dash-hidden)',
-            distance: 8,
+            distance: 6,
             tolerance: 'pointer',
+            revert: 180,
+            scroll: true,
+            scrollSensitivity: 60,
             placeholder: 'col-lg-3 col-6 dash-card-placeholder',
             start: function (event, ui) {
                 $('body').addClass('dash-sorting');
                 ui.placeholder.height(ui.item.outerHeight()).html('<div></div>');
+                cardRects = measureCards();
+            },
+            change: function () {
+                glideCards(cardRects);
+            },
+            sort: function () {
+                cardRects = measureCards();
             },
             stop: function () {
+                clearGlide();
+                cardRects = null;
                 $('body').removeClass('dash-sorting');
                 save();
+                $cardRows.trigger('dash-cards-changed');
             }
         });
 
@@ -251,8 +315,16 @@
         var $edit = $('<a href="#" id="dashLayoutEdit" class="btn btn-link btn-sm text-muted mr-1 agent-dashboard-clickable" role="button"></a>');
         $edit.insertAfter($reset);
 
+        var $tray = $cardRows.filter('[data-row=tray]');
+        var $bottomRow = $cardRows.filter('[data-row=bottom]');
+
         function hiddenCount() {
-            return $('.dash-card.dash-hidden').length + $panels.children('.dash-panel.dash-hidden').length;
+            return $panels.children('.dash-panel.dash-hidden').length;
+        }
+
+        // The tray says so when every card is on the dashboard.
+        function paintTray() {
+            $tray.closest('.dash-card-tray-wrap').toggleClass('is-empty', !$tray.children('.dash-card').length);
         }
 
         function editing() {
@@ -266,7 +338,7 @@
                 .html(on ? '<i class="fas fa-check mr-1"></i>Done' : '<i class="fas fa-pen"></i>')
                 .attr('title', on
                     ? 'Finish editing'
-                    : 'Edit dashboard: remove cards and charts' + (hidden ? ' (' + hidden + ' removed; Reset Layout brings them back)' : ''))
+                    : 'Edit dashboard: add or remove cards, remove charts' + (hidden ? ' (' + hidden + ' chart(s) removed; Reset Layout brings them back)' : ''))
                 .attr('aria-label', on ? 'Finish editing the dashboard' : 'Edit dashboard');
         }
 
@@ -285,7 +357,21 @@
             var $card = $(this);
             var title = $.trim($card.find('.info-box-text').first().text()) || 'card';
             $card.append(removeButton(title));
+            $('<button type="button" class="dash-add"><i class="fas fa-plus"></i></button>')
+                .attr('title', 'Add ' + title + ' to the dashboard')
+                .attr('aria-label', 'Add ' + title + ' to the dashboard')
+                .appendTo($card);
         });
+
+        // + on a tray card: it joins the end of the bottom row (small); drag it up to make it large.
+        $(document).on('click', '.dash-add', function (event) {
+            event.preventDefault();
+            event.stopPropagation();
+            $(this).closest('.dash-card').appendTo($bottomRow);
+            save();
+            paintTray();
+        });
+        $cardRows.on('dash-cards-changed', paintTray);
         $panels.children('.dash-panel').each(function () {
             var $panel = $(this);
             var title = $.trim($panel.find('.card-title').first().text()) || 'chart';
@@ -296,9 +382,14 @@
             event.preventDefault();
             event.stopPropagation();
             var $item = $(this).closest('.dash-card, .dash-panel');
-            $item.addClass('dash-hidden');
+            if ($item.hasClass('dash-card') && $tray.length) {
+                $item.appendTo($tray);   // a card waits in the Card Tray
+            } else {
+                $item.addClass('dash-hidden');
+            }
             save();
             paint();
+            paintTray();
             // Charts in the remaining panels redraw for their new width.
             window.dispatchEvent(new Event('resize'));
         });
@@ -318,6 +409,7 @@
         });
 
         paint();
+        paintTray();
     }
 
     /*

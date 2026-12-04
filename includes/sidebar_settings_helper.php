@@ -145,6 +145,12 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('expenses', 'Expenses', app_path('expenses/index.php'), 'wallets', 64),
         sidebar_setting_item('transfers', 'Transfers', app_path('transfers/index.php'), 'wallets', 65),
         sidebar_setting_item('transactions', 'Transactions', app_path('transactions/index.php'), 'wallets', 66),
+        // Balance Sheet menu, right after Wallets.
+        sidebar_setting_item('balance_sheet_menu', 'Balance Sheet', '', '', 67),
+        sidebar_setting_item('bs_capital', 'Capital', app_path('moneyin/index.php?type=capital'), 'balance_sheet_menu', 1),
+        sidebar_setting_item('bs_loans', 'Loans', app_path('accounts/loans.php'), 'balance_sheet_menu', 2),
+        sidebar_setting_item('bs_fixed_assets', 'Fixed Assets', app_path('accounts/fixed_assets.php'), 'balance_sheet_menu', 3),
+        sidebar_setting_item('bs_report', 'Balance Sheet', app_path('reports/balance_sheet.php'), 'balance_sheet_menu', 4),
         sidebar_setting_item('products', 'Products', '', '', 70),
         sidebar_setting_item('product_categories', 'Categories', app_path('product_categories/index.php'), 'products', 71),
         sidebar_setting_item('product_list', 'Products', app_path('products/index.php'), 'products', 72),

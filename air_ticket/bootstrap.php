@@ -34,5 +34,5 @@ if(is_super_admin_user() || !is_admin_user()){
 
 $air_ticket_company_id = (int)($_SESSION['user_id'] ?? 0);
 if(!company_air_ticket_enabled($conn, $air_ticket_company_id)){
-    air_ticket_deny('Dummy Air Ticket is not enabled for this company. Please contact Super Admin.');
+    air_ticket_deny('Dummy Air Ticket is available only for Travel Agency companies.');
 }

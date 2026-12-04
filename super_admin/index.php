@@ -41,9 +41,6 @@ if (empty($_SESSION['multi_branch_csrf'])) {
 if (empty($_SESSION['admin_access_csrf'])) {
     $_SESSION['admin_access_csrf'] = bin2hex(random_bytes(32));
 }
-if (empty($_SESSION['air_ticket_csrf'])) {
-    $_SESSION['air_ticket_csrf'] = bin2hex(random_bytes(32));
-}
 ensure_all_admin_invoice_charges($conn);
 ensure_company_setting_columns($conn);
 ensure_sms_marketing_columns($conn);
@@ -594,26 +591,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         super_admin_flash_and_redirect('Multi Branch is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
-    if ($form_action === 'update_air_ticket') {
-        if (!hash_equals($_SESSION['air_ticket_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
-            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
-        }
-        $enabled = (string)($_POST['air_ticket_enabled'] ?? '');
-        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
-            super_admin_flash_and_redirect('Invalid company or Dummy Air Ticket status.', 'danger');
-        }
-        $enabled = (int)$enabled;
-        $type_row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT company_type FROM users WHERE id=" . (int)$company_id . " AND role='admin' LIMIT 1"));
-        if ($enabled === 1 && !air_ticket_type_allowed($type_row['company_type'] ?? '')) {
-            super_admin_flash_and_redirect('Dummy Air Ticket is available only for Travel Agency and General Service companies.', 'danger');
-        }
-        $stmt = mysqli_prepare($conn, "UPDATE users SET air_ticket_enabled=? WHERE id=? AND role='admin' LIMIT 1");
-        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
-        if (!mysqli_stmt_execute($stmt)) {
-            super_admin_flash_and_redirect('Unable to update Dummy Air Ticket.', 'danger');
-        }
-        super_admin_flash_and_redirect('Dummy Air Ticket is now ' . ($enabled ? 'On.' : 'Off.'));
-    }
 
     if ($form_action === 'update_bill_reminder') {
         $bill_reminder_enabled = isset($_POST['bill_reminder_enabled']) ? 1 : 0;
@@ -1317,7 +1294,17 @@ $summary_sql = "SELECT
                     COUNT(*) AS total_companies,
                     SUM(status='active') AS active_companies,
                     SUM(status='inactive') AS inactive_companies,
-                    COALESCE(SUM(" . online_presence_sql('users') . "), 0) AS online_companies
+                    SUM(LOWER(COALESCE(subscription_status,''))='active') AS plan_active_companies,
+                    SUM(LOWER(COALESCE(subscription_status,''))='blocked') AS blocked_companies,
+                    SUM(COALESCE(NULLIF(LOWER(subscription_status),''),'trial')='trial' AND (subscription_expires_at IS NULL OR DATE(subscription_expires_at)>=CURDATE())) AS trial_companies,
+                    SUM(LOWER(COALESCE(subscription_status,''))='expired' OR (COALESCE(NULLIF(LOWER(subscription_status),''),'trial')='trial' AND DATE(subscription_expires_at)<CURDATE())) AS expired_companies,
+                    COALESCE(SUM(" . online_presence_sql('users') . "), 0) AS online_companies,
+                    -- Login or any activity (users.last_seen_at / last_login) in the last 3 days.
+                    COALESCE(SUM(((users.last_seen_at IS NOT NULL AND users.last_seen_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)) OR (users.last_login IS NOT NULL AND users.last_login >= DATE_SUB(NOW(), INTERVAL 3 DAY)))), 0) AS recent_companies,
+                    -- No login or activity in the last 30 days (or never).
+                    COALESCE(SUM(((users.last_seen_at IS NULL OR users.last_seen_at < DATE_SUB(NOW(), INTERVAL 30 DAY)) AND (users.last_login IS NULL OR users.last_login < DATE_SUB(NOW(), INTERVAL 30 DAY)))), 0) AS idle_companies,
+                    -- No login or activity in the last 3 days (or never).
+                    COALESCE(SUM(((users.last_seen_at IS NULL OR users.last_seen_at < DATE_SUB(NOW(), INTERVAL 3 DAY)) AND (users.last_login IS NULL OR users.last_login < DATE_SUB(NOW(), INTERVAL 3 DAY)))), 0) AS idle3_companies
                 FROM users
                 WHERE role='admin'";
 
@@ -1372,6 +1359,9 @@ $sql = "SELECT
             u.last_login,
             u.last_seen_at,
             (" . online_presence_sql('u') . ") AS is_online,
+            (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_recent,
+            (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 30 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 30 DAY)))) AS is_idle,
+            (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 3 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_idle3,
             COUNT(DISTINCT m.id) AS manager_count,
             COUNT(DISTINCT p.id) AS product_count,
             COUNT(DISTINCT i.id) AS invoice_count
@@ -1496,92 +1486,183 @@ require_once '../includes/sidebar.php';
 
 ?>
 
-<div class="row">
-    <div class="col-md-3">
-        <div class="info-box">
-            <span class="info-box-icon bg-primary">
-                <i class="fas fa-building"></i>
-            </span>
-            <div class="info-box-content">
-                <span class="info-box-text">Companies</span>
-                <span class="info-box-number"><?= (int)($summary['total_companies'] ?? 0); ?></span>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-md-3">
-        <div class="info-box">
-            <span class="info-box-icon bg-success">
-                <i class="fas fa-check-circle"></i>
-            </span>
-            <div class="info-box-content">
-                <span class="info-box-text">Active</span>
-                <span class="info-box-number"><?= (int)($summary['active_companies'] ?? 0); ?></span>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-md-3">
-        <div class="info-box">
-            <span class="info-box-icon bg-secondary">
-                <i class="fas fa-ban"></i>
-            </span>
-            <div class="info-box-content">
-                <span class="info-box-text">Inactive</span>
-                <span class="info-box-number"><?= (int)($summary['inactive_companies'] ?? 0); ?></span>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-md-3">
-        <div class="info-box sa-online-filter" id="sa-online-filter" role="button" tabindex="0" aria-pressed="false" title="Click to show only the companies online now (active in the last <?= ONLINE_PRESENCE_MINUTES; ?> minutes). Click again to show all.">
-            <span class="info-box-icon bg-info">
-                <i class="fas fa-signal"></i>
-            </span>
-            <div class="info-box-content">
-                <span class="info-box-text"><span class="sa-live-dot mr-1"></span>Online Now</span>
-                <span class="info-box-number"><?= (int)($summary['online_companies'] ?? 0); ?> <small class="sa-online-hint text-muted font-weight-normal">· click to show</small></span>
-            </div>
-        </div>
+<?php
+// Summary cards with the dashboard's Edit / Reset Layout (assets/js/dashboard_layout.js): drag a
+// card to the top row (large) or the bottom row (small); Edit removes a card to the Card Tray.
+// Every card filters the company list below (click again, or click Companies, to show all).
+// Default: Companies, Active, Blocked, Trial, Online Now on the first line; Expired and the
+// login cards on the next line. Edit moves any card to the Card Tray (and back).
+$sa_cards = [
+    ['key' => 'sa_companies', 'filter' => 'all', 'color' => 'primary', 'icon' => 'fas fa-building', 'label' => 'Companies', 'value' => (int)($summary['total_companies'] ?? 0), 'title' => 'Show all companies.'],
+    ['key' => 'sa_active', 'filter' => 'active', 'color' => 'success', 'icon' => 'fas fa-check-circle', 'label' => 'Active', 'value' => (int)($summary['plan_active_companies'] ?? 0), 'title' => 'Companies activated on a subscription plan.'],
+    ['key' => 'sa_blocked', 'filter' => 'blocked', 'color' => 'danger', 'icon' => 'fas fa-ban', 'label' => 'Blocked', 'value' => (int)($summary['blocked_companies'] ?? 0), 'title' => 'Blocked companies.'],
+    ['key' => 'sa_trial', 'filter' => 'trial', 'color' => 'purple', 'icon' => 'fas fa-hourglass-half', 'label' => 'Trial', 'value' => (int)($summary['trial_companies'] ?? 0), 'title' => 'Companies on a trial that has not ended yet.'],
+    ['key' => 'sa_online', 'filter' => 'online', 'color' => 'info', 'icon' => 'fas fa-signal', 'label' => 'Online Now', 'value' => (int)($summary['online_companies'] ?? 0), 'title' => 'Companies with a login active in the last ' . ONLINE_PRESENCE_MINUTES . ' minutes.'],
+    ['key' => 'sa_expired', 'filter' => 'expired', 'color' => 'warning', 'icon' => 'fas fa-calendar-times', 'label' => 'Expired', 'value' => (int)($summary['expired_companies'] ?? 0), 'title' => 'Expired subscriptions, and trials past their expiry date.'],
+    ['key' => 'sa_recent', 'filter' => 'recent', 'color' => 'teal', 'icon' => 'fas fa-history', 'label' => 'Login last 3 days', 'value' => (int)($summary['recent_companies'] ?? 0), 'title' => 'Companies that logged in or used the software in the last 3 days.'],
+    ['key' => 'sa_idle3', 'filter' => 'idle3', 'color' => 'orange', 'icon' => 'fas fa-user-times', 'label' => 'Not login last 3 days', 'value' => (int)($summary['idle3_companies'] ?? 0), 'title' => 'Companies with no login or use of the software in the last 3 days (or never).'],
+    ['key' => 'sa_idle', 'filter' => 'idle', 'color' => 'secondary', 'icon' => 'fas fa-user-clock', 'label' => 'Not login last 30 days', 'value' => (int)($summary['idle_companies'] ?? 0), 'title' => 'Companies with no login or use of the software in the last 30 days (or never).'],
+];
+function sa_card_html($card)
+{
+    $label = ($card['filter'] === 'online' ? '<span class="sa-live-dot mr-1"></span>' : '') . htmlspecialchars($card['label']);
+    $hint = ' <small class="sa-filter-hint font-weight-normal"></small>';
+    $box_attrs = ' role="button" tabindex="0" aria-pressed="false" data-filter="' . htmlspecialchars($card['filter']) . '" title="' . htmlspecialchars($card['title'] . ' Click to filter the list; click again to show all.') . '"';
+    $color = htmlspecialchars($card['color']);
+    $icon = htmlspecialchars($card['icon']);
+    return '<div class="col-lg-3 col-6 dash-card" data-card="' . htmlspecialchars($card['key']) . '">'
+        . '<div class="dash-card-top"><div class="small-box bg-' . $color . ' sa-filter-card"' . $box_attrs . '><div class="inner"><h3>' . (int)$card['value'] . $hint . '</h3><p>' . $label . '</p></div><div class="icon"><i class="' . $icon . '"></i></div></div></div>'
+        . '<div class="dash-card-bottom"><div class="info-box sa-filter-card"' . $box_attrs . '><span class="info-box-icon bg-' . $color . '"><i class="' . $icon . '"></i></span><div class="info-box-content"><span class="info-box-text">' . $label . '</span><span class="info-box-number">' . (int)$card['value'] . $hint . '</span></div></div></div>'
+        . '</div>';
+}
+// The state a company row is filtered by: active / blocked / trial / expired. A trial past its
+// expiry date counts as expired.
+function sa_subscription_state($row)
+{
+    $state = strtolower(trim((string)($row['subscription_status'] ?? '')));
+    if ($state === '') $state = 'trial';
+    $expires = (string)($row['subscription_expires_at'] ?? '');
+    if ($state === 'trial' && $expires !== '' && substr($expires, 0, 10) < date('Y-m-d')) return 'expired';
+    return in_array($state, ['active', 'blocked', 'trial', 'expired'], true) ? $state : 'trial';
+}
+?>
+<style>
+/* Each card has a large and a small shape; its row decides which one shows. Set here (not only
+   by dashboard_layout.js) so the wrong shape never flashes while the page loads. */
+.dash-card-row[data-row=top] .dash-card-bottom,
+.dash-card-row[data-row=bottom] .dash-card-top,
+.dash-card-row[data-row=tray] .dash-card-top { display: none; }
+.dash-card-tray-wrap { display: none; }
+body.dash-editing .dash-card-tray-wrap { display: block; }
+</style>
+<div class="row dash-card-row" data-row="top"></div>
+<div class="row dash-card-row" data-row="bottom">
+    <?php foreach($sa_cards as $sa_card){ if(($sa_card['row'] ?? 'bottom') === 'bottom') echo sa_card_html($sa_card); } ?>
+    <!-- Reset Layout and Edit (added by dashboard_layout.js) at the right end of the card line. -->
+    <div class="dash-layout-tools">
+        <a href="#" id="dashLayoutReset" class="btn btn-link btn-sm text-muted" title="Cards can be dragged between the rows; this restores the original layout">
+            <i class="fas fa-undo-alt mr-1"></i>Reset Layout
+        </a>
     </div>
 </div>
+<!-- Edit mode only: cards taken off the page. Drag one back into a row, or press its +. -->
+<div class="dash-card-tray-wrap">
+    <div class="dash-card-tray-title">
+        <i class="fas fa-th-large mr-1"></i>Card Tray
+        <small class="text-muted ml-1">Drag a card to the top row (large) or the bottom row (small), or press +. Press &times; on a card to move it back here.</small>
+    </div>
+    <div class="row dash-card-row" data-row="tray">
+        <?php foreach($sa_cards as $sa_card){ if(($sa_card['row'] ?? 'bottom') === 'tray') echo sa_card_html($sa_card); } ?>
+    </div>
+    <div class="dash-card-tray-empty text-muted small">All cards are on the page.</div>
+</div>
+<script>
+// Apply the saved card layout (see assets/js/dashboard_layout.js) as soon as the cards exist,
+// before the page is painted: removed cards never flash in, moved cards never jump.
+(function () {
+    var saved;
+    try { saved = JSON.parse(window.localStorage.getItem(<?= json_encode('you2biz.superadmin.cards.layout.v2'); ?>) || 'null'); } catch (e) { saved = null; }
+    if (!saved) return;
+    var rows = {};
+    Array.prototype.forEach.call(document.querySelectorAll('.dash-card-row[data-row]'), function (row) { rows[row.getAttribute('data-row')] = row; });
+    var card = function (key) { return document.querySelector('.dash-card[data-card="' + String(key).replace(/"/g, '') + '"]'); };
+    ['top', 'bottom'].forEach(function (row) {
+        ((saved.cards || {})[row] || []).forEach(function (key) { var c = card(key); if (c && rows[row]) rows[row].appendChild(c); });
+    });
+    ((saved.hidden || {}).cards || []).forEach(function (key) {
+        var c = card(key);
+        if (!c) return;
+        if (rows.tray) rows.tray.appendChild(c); else c.classList.add('dash-hidden');
+    });
+})();
+</script>
 <style>
+/* Card line: the cards give up a little width so Reset Layout / Edit sit at its right end. */
+.dash-layout-tools{order:99;flex:0 0 100%;max-width:100%;display:flex;align-items:center;justify-content:flex-end;white-space:nowrap;padding:0 7.5px 1rem}
+@media (min-width:992px){
+    .dash-card-row[data-row=bottom] > .dash-card,
+    .dash-card-row[data-row=bottom] > .dash-card-placeholder{flex:0 0 calc((100% - 200px) / 5);max-width:calc((100% - 200px) / 5)}
+    .dash-layout-tools{flex:0 0 200px;max-width:200px;margin-left:auto;padding-left:0}
+    /* Reset Layout / Edit stay on the first line: cards after the 5th go after them (next line). */
+    .dash-card-row[data-row=bottom] > .dash-card:nth-child(n+6 of .dash-card){order:100}
+}
+.small-box .sa-filter-hint{font-size:.75rem;color:rgba(255,255,255,.9)}
+.info-box .sa-filter-hint{color:#6c757d}
 /* Online now: a pulsing green dot. */
 .sa-live-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#28a745;box-shadow:0 0 0 0 rgba(40,167,69,.6);animation:sa-live-pulse 1.6s infinite;vertical-align:middle}
 .sa-live{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:1px 7px;border-radius:10px;background:#e6f6ea;color:#1e7e34;font-size:.68rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;vertical-align:middle}
 @keyframes sa-live-pulse{0%{box-shadow:0 0 0 0 rgba(40,167,69,.6)}70%{box-shadow:0 0 0 7px rgba(40,167,69,0)}100%{box-shadow:0 0 0 0 rgba(40,167,69,0)}}
-.sa-online-filter{cursor:pointer;transition:box-shadow .15s,transform .15s}
-.sa-online-filter:hover,.sa-online-filter:focus{box-shadow:0 0 0 2px #17a2b8;outline:none}
-.sa-online-filter.active{box-shadow:0 0 0 3px #28a745;background:#f0fbf3}
-.sa-online-hint{font-size:.72rem}
+.sa-filter-card{cursor:pointer;transition:box-shadow .15s,transform .15s}
+.sa-filter-card:hover,.sa-filter-card:focus{box-shadow:0 0 0 2px #17a2b8;outline:none}
+.info-box.sa-filter-card.active{box-shadow:0 0 0 3px #28a745;background:#f0fbf3}
+.small-box.sa-filter-card.active{box-shadow:0 0 0 3px #28a745}
+.sa-filter-hint{font-size:.72rem}
+/* Reset filters: an icon button as tall as the drop-downs beside it. */
+.sa-filter-reset{height:calc(1.5em + .5rem + 2px);width:calc(1.5em + .5rem + 2px);padding:0;display:inline-flex;align-items:center;justify-content:center}
+.info-box .info-box-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Login last 3 days / Not login last 30 days: longer names, kept on one line with a smaller font. */
+.info-box.sa-filter-card[data-filter=recent] .info-box-text,.info-box.sa-filter-card[data-filter=idle] .info-box-text,.info-box.sa-filter-card[data-filter=idle3] .info-box-text{font-size:.74rem;letter-spacing:-.02em}
+.small-box.sa-filter-card[data-filter=recent] .inner p,.small-box.sa-filter-card[data-filter=idle] .inner p,.small-box.sa-filter-card[data-filter=idle3] .inner p{font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 <script>
-// Online Now box: click to list only the companies online now; click again to list all.
+// Company list filters: a summary card (Active, Blocked, Trial, Expired, Login last 3 days,
+// Online Now; clicking it again, or Companies, shows all) together with the Company Type /
+// Multi Branch / Bill Reminder / E-shop drop-downs above the list.
 document.addEventListener('DOMContentLoaded', function () {
-    var box = document.getElementById('sa-online-filter');
-    if (!box) return;
-    var onlyOnline = false, filterAdded = false;
-    var toggle = function () {
-        var $ = window.jQuery, table = document.getElementById('example1');
-        if (!$ || !$.fn.DataTable || !table || !$.fn.DataTable.isDataTable(table)) return;
-        if (!filterAdded) {
-            filterAdded = true;
-            $.fn.dataTable.ext.search.push(function (settings, data, index) {
-                if (!onlyOnline || settings.nTable !== table) return true;
-                var row = settings.aoData[index] && settings.aoData[index].nTr;
-                return !!row && row.getAttribute('data-online') === '1';
-            });
-        }
-        onlyOnline = !onlyOnline;
-        box.classList.toggle('active', onlyOnline);
-        box.setAttribute('aria-pressed', onlyOnline ? 'true' : 'false');
-        box.querySelector('.sa-online-hint').textContent = onlyOnline ? '· showing online · click for all' : '· click to show';
+    var $ = window.jQuery, table = document.getElementById('example1');
+    if (!$ || !$.fn.dataTable || !table) return;
+    var boxes = Array.prototype.slice.call(document.querySelectorAll('.sa-filter-card'));
+    var selects = Array.prototype.slice.call(document.querySelectorAll('.sa-list-filter'));
+    var current = 'all';
+
+    $.fn.dataTable.ext.search.push(function (settings, data, index) {
+        if (settings.nTable !== table) return true;
+        var row = settings.aoData[index] && settings.aoData[index].nTr;
+        if (!row) return false;
+        if (current === 'online' && row.getAttribute('data-online') !== '1') return false;
+        if (current === 'recent' && row.getAttribute('data-recent') !== '1') return false;
+        if (current === 'idle' && row.getAttribute('data-idle') !== '1') return false;
+        if (current === 'idle3' && row.getAttribute('data-idle3') !== '1') return false;
+        if (['all', 'online', 'recent', 'idle', 'idle3'].indexOf(current) === -1 && row.getAttribute('data-sub') !== current) return false;
+        return selects.every(function (select) {
+            return select.value === '' || row.getAttribute(select.getAttribute('data-attr')) === select.value;
+        });
+    });
+
+    var redraw = function (scroll) {
+        if (!$.fn.DataTable.isDataTable(table)) return;
         $(table).DataTable().page('first').draw();
-        if (onlyOnline) table.scrollIntoView({behavior: 'smooth', block: 'start'});
+        if (scroll) table.scrollIntoView({behavior: 'smooth', block: 'start'});
     };
-    box.addEventListener('click', toggle);
-    box.addEventListener('keydown', function (event) {
-        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
+    var applyCard = function (filter) {
+        // While the cards are being edited, a click does not filter.
+        if (document.body.classList.contains('dash-editing')) return;
+        current = (filter === 'all' || filter === current) ? 'all' : filter;
+        boxes.forEach(function (box) {
+            var on = current !== 'all' && box.getAttribute('data-filter') === current;
+            box.classList.toggle('active', on);
+            box.setAttribute('aria-pressed', on ? 'true' : 'false');
+            var hint = box.querySelector('.sa-filter-hint');
+            if (hint) hint.textContent = on ? '· showing · click for all' : '';
+        });
+        redraw(current !== 'all');
+    };
+    boxes.forEach(function (box) {
+        box.addEventListener('click', function () { applyCard(box.getAttribute('data-filter')); });
+        box.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); applyCard(box.getAttribute('data-filter')); }
+        });
+    });
+    selects.forEach(function (select) {
+        select.addEventListener('change', function () {
+            select.classList.toggle('border-primary', select.value !== '');
+            redraw(false);
+        });
+    });
+    var clear = document.getElementById('sa-filter-clear');
+    if (clear) clear.addEventListener('click', function () {
+        selects.forEach(function (select) { select.value = ''; select.classList.remove('border-primary'); });
+        if (current !== 'all') applyCard('all'); else redraw(false);
     });
 });
 </script>
@@ -1715,6 +1796,31 @@ document.addEventListener('DOMContentLoaded', function () {
     </div>
 
     <div class="card-body">
+        <?php // Company list filters (combined with the summary card filter above). ?>
+        <div class="form-row align-items-end sa-list-filters mb-2">
+            <div class="col-6 col-md-3 mb-2">
+                <label class="small text-muted mb-1" for="sa-filter-type">Company Type</label>
+                <select id="sa-filter-type" class="form-control form-control-sm sa-list-filter" data-attr="data-type">
+                    <option value="">All types</option>
+                    <?php foreach (company_type_options() as $type_key => $type_label) { ?>
+                    <option value="<?= htmlspecialchars($type_key) ?>"><?= htmlspecialchars($type_label) ?></option>
+                    <?php } ?>
+                </select>
+            </div>
+            <?php foreach (['data-mb' => 'Multi Branch', 'data-br' => 'Bill Reminder', 'data-eshop' => 'E-shop'] as $sa_filter_attr => $sa_filter_label) { ?>
+            <div class="col-6 col-md-2 mb-2">
+                <label class="small text-muted mb-1" for="sa-filter-<?= htmlspecialchars(substr($sa_filter_attr, 5)) ?>"><?= htmlspecialchars($sa_filter_label) ?></label>
+                <select id="sa-filter-<?= htmlspecialchars(substr($sa_filter_attr, 5)) ?>" class="form-control form-control-sm sa-list-filter" data-attr="<?= htmlspecialchars($sa_filter_attr) ?>">
+                    <option value="">All</option>
+                    <option value="1">Active</option>
+                    <option value="0">Inactive</option>
+                </select>
+            </div>
+            <?php } ?>
+            <div class="col-auto mb-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary sa-filter-reset" id="sa-filter-clear" title="Reset filters" aria-label="Reset filters"><i class="fas fa-undo-alt"></i></button>
+            </div>
+        </div>
         <table data-no-quick-load id="example1" class="table table-bordered table-hover sa-company-table">
             <thead>
                 <tr>
@@ -1743,7 +1849,9 @@ document.addEventListener('DOMContentLoaded', function () {
                         ['SMS', (int)$row['sms_quota_used'], (int)$row['sms_quota_total'], false],
                     ];
                 ?>
-                    <tr data-online="<?= !empty($row['is_online']) ? '1' : '0'; ?>">
+                    <?php $sa_row_shop = eshop_company_settings($conn, (int)$row['id']); ?>
+                    <tr data-online="<?= !empty($row['is_online']) ? '1' : '0'; ?>" data-recent="<?= !empty($row['is_recent']) ? '1' : '0'; ?>" data-idle="<?= !empty($row['is_idle']) ? '1' : '0'; ?>" data-idle3="<?= !empty($row['is_idle3']) ? '1' : '0'; ?>" data-sub="<?= htmlspecialchars(sa_subscription_state($row)); ?>"
+                        data-type="<?= htmlspecialchars(normalize_company_type($row['company_type'] ?? 'Housing')); ?>" data-mb="<?= !empty($row['multi_branch_enabled']) ? '1' : '0'; ?>" data-br="<?= !empty($row['bill_reminder_enabled']) ? '1' : '0'; ?>" data-eshop="<?= !empty($sa_row_shop['enabled']) ? '1' : '0'; ?>">
                         <td class="sa-company-cell">
                             <div class="sa-company">
                                 <div class="sa-avatar"><?= htmlspecialchars($company_initial !== '' ? $company_initial : '?'); ?></div>
@@ -1806,23 +1914,6 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </div>
                                     </div>
                                 </form>
-                                <?php if (air_ticket_type_allowed($row['company_type'] ?? '')) { ?>
-                                <form method="post" class="form-group mb-0 mt-3">
-                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
-                                    <input type="hidden" name="form_action" value="update_air_ticket">
-                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['air_ticket_csrf']) ?>">
-                                    <label>Dummy Air Ticket</label>
-                                    <div class="input-group input-group-sm">
-                                        <select name="air_ticket_enabled" class="form-control">
-                                            <option value="1" <?= !empty($row['air_ticket_enabled']) ? 'selected' : '' ?>>On</option>
-                                            <option value="0" <?= empty($row['air_ticket_enabled']) ? 'selected' : '' ?>>Off</option>
-                                        </select>
-                                        <div class="input-group-append">
-                                            <button type="submit" class="btn btn-outline-primary" title="Update Dummy Air Ticket"><i class="fas fa-check"></i></button>
-                                        </div>
-                                    </div>
-                                </form>
-                                <?php } ?>
                             </div>
                         </td>
                         <td class="sa-contact">
@@ -2393,7 +2484,24 @@ document.addEventListener('DOMContentLoaded', function () {
 </div>
 
 <?php
+// Summary cards: the dashboard's drag / Edit / Reset Layout (needs jQuery UI).
+$sa_cards_layout_key = 'you2biz.superadmin.cards.layout.v2';
 $page_script = '
+<script>window.dashBsTooltip = $.fn.tooltip; window.dashBsButton = $.fn.button;</script>
+<script src="' . htmlspecialchars(app_path('adminlte/plugins/jquery-ui/jquery-ui.min.js')) . '"></script>
+<script>
+// jQuery UI has its own tooltip / button widgets; keep the Bootstrap ones.
+$.fn.tooltip = window.dashBsTooltip;
+$.fn.button = window.dashBsButton;
+</script>
+<script src="' . htmlspecialchars(app_path('assets/js/dashboard_layout.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/dashboard_layout.js')) . '"></script>
+<script>
+$(function () {
+    if (window.DashboardLayout) {
+        DashboardLayout.init({ storageKey: ' . json_encode($sa_cards_layout_key) . ', resetLink: "#dashLayoutReset", defaultPanelOrder: [] });
+    }
+});
+</script>
 <script>
 $(function () {
     if($("#subscriptionRequestsTable").length){

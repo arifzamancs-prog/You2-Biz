@@ -294,3 +294,158 @@ function barcode_scan_script($map)
 })();
 </script>';
 }
+
+// Barcode Test (My Stock and Products, Inventory & Sales / Fashion Retail): nothing is shown
+// until the scanner is triggered at a label or at a barcode on the screen; then a popup gives
+// the result at once (it closes by itself, or on a click). No click is needed before the scan:
+// the scanner's fast typing is caught anywhere on the page. The result uses the same lookup as the sales screen, so what passes here also
+// scans on the invoice. A short beep says pass (high) or fail (low).
+function barcode_test_panel_html($conn, $user_id)
+{
+    require_once __DIR__ . '/product_category_helper.php';
+    $user_id = (int)$user_id;
+    $products = [];
+    $result = mysqli_query($conn, "SELECT id, product_name, sku, status FROM products WHERE user_id={$user_id}");
+    while($result && $row = mysqli_fetch_assoc($result)){
+        $products[] = $row;
+    }
+    $map = product_barcode_lookup_map($conn, $user_id, $products, product_variant_names_by_product($conn, $user_id));
+    $names = [];
+    foreach($products as $product){
+        $names[(int)$product['id']] = [
+            'name' => (string)$product['product_name'],
+            'code' => (string)($product['sku'] ?? ''),
+            'active' => ($product['status'] ?? 'active') === 'active',
+        ];
+    }
+    $json = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_FORCE_OBJECT;
+
+    return '<div id="barcode-test-result" class="alert shadow" role="status" aria-live="assertive" style="display:none;position:fixed;top:70px;right:20px;z-index:2000;width:420px;max-width:calc(100vw - 40px);cursor:pointer" title="Click to close"></div>
+<script>
+(function(){
+    var map = ' . json_encode($map, $json) . ';
+    var names = ' . json_encode($names, $json) . ';
+    var result = document.getElementById("barcode-test-result");
+    if(!result) return;
+    var hideTimer = null;
+    result.addEventListener("click", function(){ result.style.display = "none"; });
+
+    function beep(ok){
+        try {
+            var Ctx = window.AudioContext || window.webkitAudioContext;
+            if(!Ctx) return;
+            var ctx = beep.ctx || (beep.ctx = new Ctx());
+            var osc = ctx.createOscillator(), gain = ctx.createGain();
+            osc.type = ok ? "sine" : "square";
+            osc.frequency.value = ok ? 1250 : 280;
+            gain.gain.value = 0.08;
+            osc.connect(gain); gain.connect(ctx.destination);
+            osc.start(); osc.stop(ctx.currentTime + (ok ? 0.12 : 0.4));
+        } catch(e) {}
+    }
+
+    function show(kind, title, lines){
+        result.className = "alert shadow alert-" + kind;
+        result.style.display = "block";
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(function(){ result.style.display = "none"; }, 7000);
+        result.textContent = "";
+        var head = document.createElement("div");
+        head.className = "font-weight-bold";
+        head.style.fontSize = "1.15rem";
+        head.textContent = title;
+        result.appendChild(head);
+        lines.forEach(function(line){
+            var div = document.createElement("div");
+            div.textContent = line;
+            result.appendChild(div);
+        });
+        // A short flash so a repeat scan of the same code is noticed too.
+        result.style.transition = "none"; result.style.opacity = ".35";
+        setTimeout(function(){ result.style.transition = "opacity .25s"; result.style.opacity = "1"; }, 30);
+    }
+
+    function addLog(){}
+
+    // info: { scanned: came from the reader (fast keys), ms: how long the reader took,
+    //         noEnter: the reader sent no Enter after the code }.
+    function readerLine(code, info){
+        if(!info.scanned) return "Typed by hand: the reader was not used for this one.";
+        return "Reader: working (read " + code.length + " characters in " + Math.max(1, Math.round(info.ms)) + " ms)";
+    }
+
+    function test(raw, info){
+        info = info || {};
+        var code = String(raw || "").trim();
+        if(!code) return;
+        var reader = readerLine(code, info);
+        var enterWarning = "The reader did not send Enter after the code: turn on its Enter (CR) suffix, or scans will not add products on the invoice.";
+        var via = info.scanned ? "scan" : "typed";
+        var hit = map[code.toUpperCase()];
+        var product = hit ? names[String(hit[0])] : null;
+        if(!hit || !product){
+            beep(false);
+            var failLines = [reader];
+            if(info.noEnter) failLines.push(enterWarning);
+            failLines.push("No product has this barcode or Code, so it will not scan on the invoice.");
+            show("danger", (info.scanned ? "\u2718 Reader works, barcode NOT found: " : "\u2718 Barcode NOT found: ") + code, failLines);
+            addLog(false, code, "not found (" + via + ")");
+            return;
+        }
+        var lines = [reader];
+        if(info.noEnter) lines.push(enterWarning);
+        lines.push("Product: " + product.name + (product.code ? " (Code: " + product.code + ")" : ""));
+        if(hit[1] === null) lines.push("Variant: picked on the invoice (this is the product label)");
+        else if(hit[1] !== "") lines.push("Variant: " + hit[1]);
+        if(hit[2]) lines.push("Serial: " + hit[2]);
+        if(!product.active){
+            beep(false);
+            lines.push("This product is Inactive, so it is not offered on the invoice.");
+            show("warning", "\u26A0 Barcode read, product inactive: " + code, lines);
+            addLog(false, code, product.name + " (inactive, " + via + ")");
+            return;
+        }
+        if(info.noEnter){
+            beep(false);
+            show("warning", "\u26A0 Barcode works, reader needs Enter: " + code, lines);
+            addLog(false, code, product.name + " (no Enter)");
+            return;
+        }
+        beep(true);
+        show("success", (info.scanned ? "\u2714 Reader and barcode work: " : "\u2714 Barcode works: ") + code, lines);
+        addLog(true, code, product.name + (hit[1] ? " - " + hit[1] : "") + " (" + via + ")");
+    }
+
+    // A reader types far faster than a person: under 60 ms a key on average.
+    function fromReader(count, ms){
+        return count >= 2 && ms / Math.max(1, count - 1) < 60;
+    }
+
+    // A reader types very fast (usually ending with Enter): caught anywhere on the page,
+    // unless a box has the focus (that typing belongs to the box). Only a scan shows a result.
+    var buffer = "", first = 0, last = 0, pageTimer = null;
+    document.addEventListener("keydown", function(event){
+        var target = event.target;
+        if(target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+        if(event.ctrlKey || event.altKey || event.metaKey) return;
+        var now = Date.now();
+        if(now - last > 80){ buffer = ""; first = now; }
+        last = now;
+        clearTimeout(pageTimer);
+        if(event.key === "Enter"){
+            if(buffer.length >= 2){ event.preventDefault(); test(buffer, { scanned: true, ms: last - first }); }
+            buffer = "";
+            return;
+        }
+        if(event.key && event.key.length === 1){
+            buffer += event.key;
+            // No Enter after the code: test it once the fast typing stops.
+            pageTimer = setTimeout(function(){
+                if(buffer.length >= 3){ test(buffer, { scanned: true, ms: last - first, noEnter: true }); }
+                buffer = "";
+            }, 350);
+        }
+    }, true);
+})();
+</script>';
+}

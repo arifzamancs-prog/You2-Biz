@@ -8,6 +8,7 @@ require_once '../includes/branch_context_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/project_package_helper.php';
 require_once '../includes/sales_return_helper.php';
+require_once '../includes/paid_wallet_helper.php';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
@@ -107,6 +108,8 @@ if($invoice_ids){
     }
 }
 
+// Wallets the paid amount went into, shown small under Paid (includes/paid_wallet_helper.php).
+$invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids);
 ?>
 
 
@@ -183,13 +186,14 @@ if($invoice_ids){
 
                         <tr>
 
-                            <th class="invoice-list-no">Invoice No</th>
                             <th class="invoice-list-date">Date</th>
+                            <th class="invoice-list-no">Invoice No</th>
                             <th class="invoice-list-products">Product</th>
                             <?php if($show_customer_due_columns){ ?><th>Customer</th><?php } ?>
                             <?php if(!$restaurant_invoice_layout){ ?><th class="invoice-list-amount">Total</th><?php } ?>
                             <th class="invoice-list-amount"><?= $restaurant_invoice_layout ? 'Amount' : 'Paid' ?></th>
                             <?php if($show_customer_due_columns){ ?><th>Due</th><?php } ?>
+                            <th class="invoice-list-wallet">Wallet</th>
                             <th class="invoice-list-status">Status</th>
                             <?php if($show_actions){ ?>
                                 <th class="invoice-list-action">Action</th>
@@ -229,11 +233,12 @@ if($invoice_ids){
 
 
                             <td>
-                                <?php echo $row['invoice_no']; ?>
+                                <?php echo app_date($row['invoice_date']); ?>
                             </td>
 
                             <td>
-                                <?php echo app_date($row['invoice_date']); ?>
+                                <?php // Click the invoice number to open the invoice (replaces the View button). ?>
+                                <a href="view_invoice.php?id=<?= (int)$row['id']; ?>" title="View invoice"><?= htmlspecialchars((string)$row['invoice_no'], ENT_QUOTES, 'UTF-8'); ?></a>
                             </td>
 
                             <td class="invoice-list-products">
@@ -254,10 +259,10 @@ if($invoice_ids){
                             </td><?php } ?>
 
                             <td>
-                                <?php echo number_format(
-                                    isset($cancelled_eshop_invoices[(int)$row['id']]) ? 0 : $row['paid_amount'],
-                                    2
-                                ); ?>
+                                <?php
+                                $list_paid = isset($cancelled_eshop_invoices[(int)$row['id']]) ? 0 : (float)$row['paid_amount'];
+                                echo number_format($list_paid, 2);
+                                ?>
                             </td>
 
                             <?php if($show_customer_due_columns){ ?><td>
@@ -266,6 +271,13 @@ if($invoice_ids){
                                     2
                                 ); ?>
                             </td><?php } ?>
+
+                            <td class="invoice-list-wallet">
+                                <?php // The wallet only matters once money was received. ?>
+                                <?= $list_paid > 0.009 && !empty($invoice_wallets[(int)$row['id']])
+                                    ? paid_wallets_names_html($invoice_wallets[(int)$row['id']])
+                                    : '-'; ?>
+                            </td>
 
                             <td>
 
@@ -323,9 +335,13 @@ if($invoice_ids){
                             <?php if($show_actions){ ?>
                             <td class="invoice-list-action">
 
-                                <a href="view_invoice.php?id=<?php echo $row['id']; ?>"
-                                   class="btn btn-info btn-sm">
-                                    View
+                                <?php // One click: the PDF is saved straight to the Downloads folder. ?>
+                                <a href="download_invoice.php?id=<?= (int)$row['id']; ?>"
+                                   class="btn btn-info btn-sm"
+                                   title="Download invoice PDF"
+                                   aria-label="Download invoice PDF"
+                                   download>
+                                    <i class="fas fa-download"></i>
                                 </a>
                                 <?php if(manager_can_modify()){ ?>
                                 <?php if($can_modify_invoice){ ?>
@@ -404,11 +420,12 @@ if($invoice_ids){
 
 
                     <style>
-                        #example1 .invoice-list-no { min-width: 200px; }
-                        #example1 .invoice-list-products { min-width: 180px; }
+                        #example1 .invoice-list-no { width: 160px; min-width: 150px; }
+                        #example1 .invoice-list-products { min-width: 220px; }
                         #example1 .invoice-list-status { width: 170px; }
-                        #example1 .invoice-list-date { width: 150px; min-width: 130px; white-space: nowrap; }
+                        #example1 .invoice-list-date { width: 105px; min-width: 100px; white-space: nowrap; }
                         #example1 .invoice-list-amount { width: 120px; min-width: 100px; }
+                        #example1 .invoice-list-wallet { min-width: 110px; }
                         #example1 .invoice-list-action { width: 1%; white-space: nowrap; }
                     </style>
 

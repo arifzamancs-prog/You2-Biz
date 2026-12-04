@@ -1032,7 +1032,7 @@ Login - <?= htmlspecialchars($auth_site_title); ?>
             <?php if($login_page_notice = system_notice_active($conn, 'login')){ ?>
                 <div class="alert alert-info auth-system-notice" role="note" style="border:4px double #dc3545;">
                     <strong><i class="fas fa-bullhorn mr-1"></i><?= htmlspecialchars($login_page_notice['title']); ?></strong>
-                    <div class="mt-1"><?= nl2br(htmlspecialchars($login_page_notice['message'])); ?></div>
+                    <div class="mt-1"><?= system_notice_body_html($login_page_notice); ?></div>
                 </div>
             <?php } ?>
 

@@ -8,6 +8,7 @@ require_once '../includes/project_package_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/pending_invoice_stock_helper.php';
 require_once '../includes/variant_split_helper.php';
+require_once '../includes/barcode_helper.php';
 
 $user_id = (int)($_SESSION['user_id'] ?? 0);
 
@@ -145,9 +146,16 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
     mysqli_stmt_bind_param($stock_stmt, 'iiiii', $branch_id, $branch_id, $branch_id, $branch_id, $user_id);
     mysqli_stmt_execute($stock_stmt);
     $stock_result = mysqli_stmt_get_result($stock_stmt);
+    $stock_rows = $stock_result ? mysqli_fetch_all($stock_result, MYSQLI_ASSOC) : [];
+    // Each product's own barcode, as on the Products list (missing ones are created there too).
+    $stock_barcodes = product_barcodes_for_items(
+        $conn,
+        $user_id,
+        array_map(fn($product) => ['product' => $product, 'variant' => '', 'position' => 0], $stock_rows)
+    );
 
     ob_start();
-    if ($stock_result && mysqli_num_rows($stock_result) > 0) { while ($row = mysqli_fetch_assoc($stock_result)) {
+    if ($stock_rows) { foreach ($stock_rows as $row) {
         $variant_stmt = mysqli_prepare($conn, "SELECT variant_name,COALESCE(SUM(remaining_quantity),0) AS quantity FROM stock_batches WHERE user_id=? AND product_id=? AND branch_id=? AND variant_name<>'' GROUP BY variant_name ORDER BY variant_name");
         mysqli_stmt_bind_param($variant_stmt, 'iii', $user_id, $row['id'], $branch_id);
         mysqli_stmt_execute($variant_stmt);
@@ -174,6 +182,8 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
             <?php if ($show_photo) { $stock_photo_url = product_image_url($conn, $row['photo_path'] ?? ''); ?><td><button type="button" class="stock-photo-preview" data-photo-src="<?= htmlspecialchars($stock_photo_url); ?>" data-photo-alt="<?= htmlspecialchars((string)$row['product_name']); ?>" title="View photo" aria-label="View photo of <?= htmlspecialchars((string)$row['product_name']); ?>"><img src="<?= htmlspecialchars($stock_photo_url); ?>" alt="" style="width:38px;height:38px;object-fit:cover;border-radius:3px"></button></td><?php } ?>
             <td><?= htmlspecialchars($row['product_name']); ?><?php if ($variants) { ?><small class="d-block text-muted"><?= implode(' || ', $variants); ?></small><?php } ?></td>
             <td><?= htmlspecialchars($row['sku'] ?? ''); ?></td>
+            <?php $stock_barcode = $stock_barcodes[(int)$row['id']][''] ?? ''; ?>
+            <td class="my-stock-barcode"><?php if ($stock_barcode !== '') { ?><span class="product-barcode-img" role="button" tabindex="0" data-barcode="<?= htmlspecialchars($stock_barcode, ENT_QUOTES, 'UTF-8'); ?>" data-product-id="<?= (int)$row['id']; ?>" data-product-name="<?= htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?>" title="<?= htmlspecialchars($stock_barcode, ENT_QUOTES, 'UTF-8'); ?> (click to print)" aria-label="Print barcode of <?= htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?>"><span class="d-none"><?= htmlspecialchars($stock_barcode); ?></span></span><?php } else { ?>-<?php } ?></td>
             <td><?= variant_split_cell_html(variant_split_candidate($conn, $user_id, (int)$row['id'], $branch_id), number_format((float)$row['on_hand'], 0), $row['product_name'], 'branch'); ?></td>
             <td><?= number_format((float)$row['reserved'], 0); ?></td>
             <td class="text-danger"><?= number_format((float)$row['damaged'], 0); ?><?php if ($damages) { ?><small class="d-block text-muted"><?= implode(' || ', $damages); ?></small><?php } ?></td>
@@ -422,6 +432,9 @@ require_once '../includes/sidebar.php';
 ?>
 <section class="content"><div class="container-fluid">
 
+<?php // Scan a label (or a barcode on the screen) to check that it still finds its product. ?>
+<?= barcode_test_panel_html($conn, $user_id); ?>
+
 <?php if (branch_stock_can_adjust()) { ?>
 <div class="card card-outline card-success">
     <div class="card-header"><h3 class="card-title"><i class="fas fa-plus-square mr-2"></i>Add/Remove Stock — <?= htmlspecialchars($current_branch_label); ?></h3></div>
@@ -435,6 +448,7 @@ require_once '../includes/sidebar.php';
             #adjustTable .adjust-line .variant-label{min-width:70px;font-weight:600;margin-right:8px}
             #adjustTable .adjust-qty{max-width:140px}
             #adjustTable .stock-line{padding:0 .75rem;background:#e9ecef;border:1px solid #ced4da;border-radius:.25rem;max-width:140px}
+            #adjustTable .stock-total{background:#fff;border-style:dashed}
         </style>
         <form id="adjust-form" autocomplete="off">
             <div class="table-responsive">
@@ -471,7 +485,7 @@ require_once '../includes/sidebar.php';
     <div class="card-body">
         <p class="text-muted">Only stock available in the current branch is shown here.</p>
         <div class="table-responsive"><table class="table table-bordered table-striped mb-0" id="my-stock-table">
-            <thead><tr><?php if (my_stock_show_photo($conn, $user_id)) { ?><th>Photo</th><?php } ?><th>Product</th><th>Code</th><th>On Hand</th><th>Reserved</th><th>Damaged</th><th>Available</th><th>Stock Cost</th><th>Sale Value</th></tr></thead>
+            <thead><tr><?php if (my_stock_show_photo($conn, $user_id)) { ?><th>Photo</th><?php } ?><th>Product</th><th>Code</th><th class="my-stock-barcode">Barcode</th><th>On Hand</th><th>Reserved</th><th>Damaged</th><th>Available</th><th>Stock Cost</th><th>Sale Value</th></tr></thead>
             <tbody id="my-stock-body"><?= my_stock_rows_html($conn, $user_id, $branch_id); ?></tbody>
         </table></div>
     </div>
@@ -547,21 +561,28 @@ $page_script = <<<HTML
     }
     // Branch Stock: one box with the product's total (all variants) + entered Qty.
     function updateRowStock(row){
-        const stockLine = row.querySelector('.stock-line');
-        if(!stockLine || stockLine.dataset.base === undefined) return;
-        const base = Number(stockLine.dataset.base || 0);
-        let added = 0;
+        // Entered Qty per variant ('' = a product without variants).
+        const entered = {};
+        let addedAll = 0;
         row.querySelectorAll('.adjust-qty').forEach(function(input){
             // Digits with an optional leading minus (minus removes stock).
             const clean = input.value.replace(/[^0-9-]/g, '').replace(/(?!^)-/g, '');
             if(clean !== input.value) input.value = clean;
-            if(/^-?\d+$/.test(clean)) added += parseInt(clean, 10);
+            const n = /^-?\d+$/.test(clean) ? parseInt(clean, 10) : 0;
+            entered[input.dataset.variant || ''] = n;
+            addedAll += n;
         });
-        stockLine.textContent = fmt(base + added);
-        stockLine.title = added ? fmt(base) + (added > 0 ? ' + ' : ' − ') + fmt(Math.abs(added)) : '';
-        stockLine.classList.toggle('text-success', added > 0);
-        stockLine.classList.toggle('text-danger', added < 0);
-        stockLine.classList.toggle('font-weight-bold', added !== 0);
+        // Each variant's own stock line, and the Total line, show stock + entered Qty.
+        row.querySelectorAll('.stock-line[data-base]').forEach(function(line){
+            const base = Number(line.dataset.base || 0);
+            const added = line.dataset.total === '1' ? addedAll : (entered[line.dataset.variant || ''] || 0);
+            const value = line.querySelector('.stock-value') || line;
+            value.textContent = fmt(base + added);
+            line.title = added ? fmt(base) + (added > 0 ? ' + ' : ' − ') + fmt(Math.abs(added)) : 'Now in stock: ' + fmt(base);
+            line.classList.toggle('text-success', added > 0);
+            line.classList.toggle('text-danger', added < 0);
+            line.classList.toggle('font-weight-bold', added !== 0);
+        });
     }
     // Qty / Variant cell: one Qty box per variant, or a single Qty box.
     function renderLines(row, variants, stock){
@@ -582,10 +603,24 @@ $page_script = <<<HTML
             lines.appendChild(line);
             input.addEventListener('input', function(){ updateRowStock(row); });
         });
+        // Stock column: the stock of each variant beside its Qty box, then the product total.
         const total = names.reduce(function(sum, name){ return sum + Number((stock || {})[name] || 0); }, 0);
-        const stockLine = document.createElement('div'); stockLine.className = 'stock-line';
+        if(variants.length){
+            names.forEach(function(name){
+                const variantLine = document.createElement('div'); variantLine.className = 'stock-line';
+                variantLine.dataset.base = String(Number((stock || {})[name] || 0));
+                variantLine.dataset.variant = name;
+                variantLine.innerHTML = '<span class="stock-value"></span>';
+                variantLine.querySelector('.stock-value').textContent = fmt(variantLine.dataset.base);
+                variantLine.title = 'Now in stock: ' + fmt(variantLine.dataset.base);
+                stockLines.appendChild(variantLine);
+            });
+        }
+        const stockLine = document.createElement('div'); stockLine.className = 'stock-line' + (variants.length ? ' stock-total' : '');
         stockLine.dataset.base = String(total);
-        stockLine.textContent = fmt(total);
+        stockLine.dataset.total = '1';
+        stockLine.innerHTML = (variants.length ? '<small class="text-muted mr-1">Total</small>' : '') + '<span class="stock-value"></span>';
+        stockLine.querySelector('.stock-value').textContent = fmt(total);
         stockLines.appendChild(stockLine);
         const first = lines.querySelector('.adjust-qty');
         if(first) first.focus();
@@ -773,5 +808,14 @@ $page_script = <<<HTML
 })();
 </script>
 HTML;
+// Barcode pictures in My Stock: clicking one opens the barcode print popup (as on Products).
+$my_stock_barcode_config = [
+    'url' => app_path('products/barcode_print.php'),
+    'labelsUrl' => is_admin_user() ? app_path('user_management/barcode_labels.php') : '',
+];
+$page_script .= '<style>#my-stock-table .my-stock-barcode{min-width:150px;white-space:nowrap}</style>
+<script src="' . htmlspecialchars(app_path('adminlte/plugins/jsbarcode/JsBarcode.code128.min.js')) . '"></script>
+<script>window.BARCODE_PRINT = ' . json_encode($my_stock_barcode_config, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>
+<script src="' . htmlspecialchars(app_path('assets/js/barcode_print_popup.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/barcode_print_popup.js')) . '"></script>';
 require_once '../includes/footer.php';
 ?>

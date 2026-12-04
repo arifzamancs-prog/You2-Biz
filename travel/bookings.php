@@ -41,6 +41,9 @@ while ($result && ($row = mysqli_fetch_assoc($result))) {
     $totals['commission'] = ($totals['commission'] ?? 0) + $row['commission_now'];
     $totals['due'] += max(0, $row['due']);
 }
+// Wallets the client payments went into, shown small under Paid.
+require_once __DIR__ . '/../includes/paid_wallet_helper.php';
+$booking_wallets = paid_wallets_for_travel_bookings($conn, $user_id, array_column($rows, 'id'));
 $clients = travel_clients($conn, $user_id);
 $vendors = travel_vendors($conn, $user_id);
 $kinds = travel_service_kinds();
@@ -88,7 +91,7 @@ require_once __DIR__ . '/../includes/sidebar.php';
                         <td class="text-right"><?= travel_money($row['cost']); ?></td>
                         <td class="text-right"><?= travel_money($row['price']); ?></td>
                         <td class="text-right <?= $profit < 0 ? 'text-danger' : 'text-success'; ?>"><?= travel_money($profit); ?></td>
-                        <td class="text-right"><?= travel_money($row['paid']); ?></td>
+                        <td class="text-right"><?= travel_money($row['paid']); ?><?= (float)$row['paid'] > 0.009 ? paid_wallets_html($booking_wallets[(int)$row['id']] ?? []) : ''; ?></td>
                         <td class="text-right <?= $row['due'] > 0 ? 'text-danger font-weight-bold' : ''; ?>"><?= travel_money(max(0, $row['due'])); ?></td>
                         <td class="text-nowrap">
                             <a class="btn btn-xs btn-outline-primary" href="booking_view.php?id=<?= (int)$row['id']; ?>" title="View / Print"><i class="fas fa-print"></i></a>

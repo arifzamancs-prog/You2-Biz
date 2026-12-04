@@ -79,6 +79,11 @@ require_once '../includes/sidebar.php';
 
 ?>
 
+<?php if(in_array(project_package_company_type($conn, (int)$user_id), ['Stock Product', 'Fashion house'], true)){ ?>
+<?php // Scan a label (or a barcode on the screen) to check that it still finds its product. ?>
+<?= barcode_test_panel_html($conn, $user_id); ?>
+<?php } ?>
+
 <div class="card">
 
     <div class="card-header">

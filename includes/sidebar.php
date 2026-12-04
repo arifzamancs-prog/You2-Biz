@@ -469,9 +469,16 @@ if(isset($conn) && $conn instanceof mysqli && !restaurant_catalog_enabled($conn,
 }
 
 $sidebar_settings_user_id = (int)($_SESSION['user_id'] ?? 0);
-// Balance Sheet module (Loans, Fixed Assets, Balance Sheet): Inventory & Sales and Fashion only.
+// Balance Sheet module (Capital, Loans, Fixed Assets, Balance Sheet report): every company type except Car Parking.
 require_once __DIR__ . '/balance_sheet_helper.php';
 $sidebar_balance_sheet = isset($conn) && $conn instanceof mysqli && !is_super_admin_user() && balance_sheet_enabled($conn, $sidebar_settings_user_id);
+// Balance Sheet menu (shown after Wallets): Capital, Loans, Fixed Assets and the Balance Sheet report.
+$sidebar_balance_sheet_items = [
+    ['href' => app_path('moneyin/index.php?type=capital'), 'label' => 'Capital', 'icon' => 'fas fa-user-tie'],
+    ['href' => app_path('accounts/loans.php'), 'label' => 'Loans', 'icon' => 'fas fa-hand-holding-usd'],
+    ['href' => app_path('accounts/fixed_assets.php'), 'label' => 'Fixed Assets', 'icon' => 'fas fa-building'],
+    ['href' => app_path('reports/balance_sheet.php'), 'label' => 'Balance Sheet', 'icon' => 'fas fa-balance-scale'],
+];
 $sidebar_settings_company_type = (isset($conn) && $conn instanceof mysqli)
     ? project_package_company_type($conn, $sidebar_settings_user_id)
     : '';
@@ -584,7 +591,8 @@ if(
                 $dashboard_menu_label = is_manager_user() && manager_has_permission('dashboard')
                     ? 'Branch Dashboard'
                     : 'Dashboard';
-                sidebar_item($sidebar_dashboard_href, $dashboard_menu_label, 'fas fa-home');
+                // Super Admin has no dashboard (dashboard.php sends them to Subscription).
+                if(!is_super_admin_user()) sidebar_item($sidebar_dashboard_href, $dashboard_menu_label, 'fas fa-home');
                 ?>
 
                 <?php if(is_super_admin_user()){ ?>
@@ -635,6 +643,8 @@ if(
                     ?>
                 <?php } ?>
 
+                <?php // Super Admin: only Dashboard, Super Admin, Tools, Help and Logout (no company menus). ?>
+                <?php if(!is_super_admin_user()){ ?>
                 <li class="nav-header">OPERATIONS</li>
                 <?php
                 if(is_admin_user() && !is_super_admin_user()){
@@ -642,7 +652,7 @@ if(
                     if($sidebar_eshop && (int)$sidebar_eshop['enabled']){
                         sidebar_item(app_path('eshop/index.php'), 'E-shop', 'fas fa-store');
                     }
-                    // Turned on per company by Super Admin; company administrator only.
+                    // Dummy Air Ticket: every Travel Agency company (company administrator only).
                     if(company_air_ticket_enabled($conn, (int)$_SESSION['user_id'])){
                         sidebar_item(app_path('air_ticket/index.php'), 'Dummy Air Ticket', 'fas fa-plane-departure');
                     }
@@ -721,8 +731,7 @@ if(
                             ['href' => app_path('wallets/cash_out_history.php'), 'label' => 'Cash Out History'],
                             ['href' => app_path('categories/index.php'), 'label' => 'Expense Categories'],
                         ], $sidebar_balance_sheet ? [
-                            // Money In split: Capital and Other Income.
-                            ['href' => app_path('moneyin/index.php?type=capital'), 'label' => 'Capital', 'icon' => 'fas fa-user-tie'],
+                            // Money In split: Capital (under Balance Sheet) and Other Income.
                             ['href' => app_path('moneyin/index.php?type=other_income'), 'label' => 'Other Income', 'icon' => 'fas fa-donate'],
                         ] : [
                             ['href' => app_path('moneyin/index.php'), 'label' => 'Money In'],
@@ -730,10 +739,8 @@ if(
                             ['href' => app_path('expenses/index.php'), 'label' => 'Expenses'],
                             ['href' => app_path('transfers/index.php'), 'label' => 'Transfers'],
                             ['href' => app_path('transactions/index.php'), 'label' => 'Transactions'],
-                        ], $sidebar_balance_sheet ? [
-                            ['href' => app_path('accounts/loans.php'), 'label' => 'Loans', 'icon' => 'fas fa-hand-holding-usd'],
-                            ['href' => app_path('accounts/fixed_assets.php'), 'label' => 'Fixed Assets', 'icon' => 'fas fa-building'],
-                        ] : []));
+                        ]));
+                        if($sidebar_balance_sheet){ sidebar_tree('Balance Sheet', 'fas fa-balance-scale', $sidebar_balance_sheet_items); }
                     }
                     if(!$sidebar_is_car_parking && !products_module_enabled() && manager_has_permission('projects')){ sidebar_tree($project_package_labels['module'], 'fas fa-project-diagram', [['href'=>app_path('project_package/projects.php'),'label'=>$project_package_labels['project']],['href'=>app_path('project_package/packages.php'),'label'=>$project_package_labels['package_list']]]); }
                     // Fashion Retail hides Customer Manage by default for the
@@ -880,8 +887,7 @@ if(
                             'label' => 'Expense Categories',
                         ],
                     ], $sidebar_balance_sheet ? [
-                        // Money In split: Capital and Other Income.
-                        ['href' => app_path('moneyin/index.php?type=capital'), 'label' => 'Capital', 'icon' => 'fas fa-user-tie'],
+                        // Money In split: Capital (under Balance Sheet) and Other Income.
                         ['href' => app_path('moneyin/index.php?type=other_income'), 'label' => 'Other Income', 'icon' => 'fas fa-donate'],
                     ] : [
                         ['href' => app_path('moneyin/index.php'), 'label' => 'Money In'],
@@ -898,11 +904,12 @@ if(
                             'href' => app_path('transactions/index.php'),
                             'label' => 'Transactions',
                         ],
-                    ], $sidebar_balance_sheet ? [
-                        ['href' => app_path('accounts/loans.php'), 'label' => 'Loans', 'icon' => 'fas fa-hand-holding-usd'],
-                        ['href' => app_path('accounts/fixed_assets.php'), 'label' => 'Fixed Assets', 'icon' => 'fas fa-building'],
-                    ] : [])
+                    ])
                 );
+
+                if($sidebar_balance_sheet){
+                    sidebar_tree('Balance Sheet', 'fas fa-balance-scale', $sidebar_balance_sheet_items);
+                }
 
                 if($sidebar_table_system_enabled){
                     sidebar_tree(
@@ -1092,7 +1099,9 @@ if(
 
                 <?php } ?>
 
-                <?php if($sidebar_is_car_parking ? (is_admin_user() || (is_manager_user() && manager_has_permission('parking_reports'))) : $sidebar_can_see_reports){ ?>
+                <?php } ?>
+
+                <?php if(!is_super_admin_user() && ($sidebar_is_car_parking ? (is_admin_user() || (is_manager_user() && manager_has_permission('parking_reports'))) : $sidebar_can_see_reports)){ ?>
 
                 <li class="nav-header">INSIGHTS</li>
 
@@ -1108,9 +1117,6 @@ if(
                     ['href' => app_path('reports/category_expense.php'), 'label' => 'Expense Report', 'icon' => 'fas fa-receipt'],
                     ['href' => app_path('reports/profit_report.php'), 'label' => 'Profit Report', 'icon' => 'fas fa-coins'],
                 ];
-                if($sidebar_balance_sheet){
-                    $sidebar_report_items[] = ['href' => app_path('reports/balance_sheet.php'), 'label' => 'Balance Sheet', 'icon' => 'fas fa-balance-scale'];
-                }
                 if($sidebar_show_company_service_charge){
                     $sidebar_report_items[] = ['href' => app_path('reports/service_charge.php'), 'label' => 'Service Charge', 'icon' => 'fas fa-file-invoice-dollar'];
                 }
@@ -1135,7 +1141,7 @@ if(
                     if(!is_manager_user() || manager_has_selected_admin_sidebar_permission('profit_cash_out')) $sidebar_admin_items[] = ['href' => app_path('profit_cash_out/index.php'), 'label' => 'Wallet Cash Out', 'icon' => 'fas fa-coins'];
                     if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/theme.php'), 'label' => 'Theme', 'icon' => 'fas fa-palette'];
                     if(is_admin_user() || manager_has_selected_admin_sidebar_permission('sidebar_settings')) $sidebar_admin_items[] = ['href' => app_path('user_management/sidebar_settings.php'), 'label' => 'Sidebar Settings', 'icon' => 'fas fa-sliders-h'];
-                    if($sidebar_admin_items) sidebar_tree('Admin', 'fas fa-user-cog', $sidebar_admin_items);
+                    if($sidebar_admin_items && !is_super_admin_user()) sidebar_tree('Admin', 'fas fa-user-cog', $sidebar_admin_items);
                     if(is_admin_user() || manager_has_permission('tools')) {
                         $sidebar_tools_items = is_super_admin_user()
                             ? [
