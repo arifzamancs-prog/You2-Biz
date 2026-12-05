@@ -404,7 +404,7 @@ require_once '../includes/sidebar.php';
                 <div class="row" id="variant-opening-fields"></div>
             </div>
 
-            <?php if($product_photos_enabled){ ?><div class="row"><div class="col-md-4"><div class="form-group"><label>Product Photo <small class="text-muted">(Optional)</small></label><div class="mb-2"><img id="product-photo-preview" src="<?= htmlspecialchars(product_image_url($conn, $product['photo_path'] ?? '')); ?>" alt="Product" style="width:70px;height:70px;object-fit:cover;border:1px solid #ddd;border-radius:4px"></div><input type="file" name="product_photo" id="product_photo" accept="image/jpeg,image/png,image/webp" class="form-control"><small id="product-photo-status" class="form-text text-muted"></small></div></div></div><?php } ?>
+            <?php if($product_photos_enabled){ ?><div class="row"><div class="col-md-4"><div class="form-group"><label>Product Photo <small class="text-muted">(Optional)</small></label><div class="d-flex align-items-center"><div class="mr-3 flex-shrink-0"><img id="product-photo-preview" src="<?= htmlspecialchars(product_image_url($conn, $product['photo_path'] ?? '')); ?>" alt="Product" style="width:70px;height:70px;object-fit:cover;border:1px solid #ddd;border-radius:4px"></div><div class="flex-grow-1" style="min-width:0"><input type="file" name="product_photo" id="product_photo" accept="image/jpeg,image/png,image/webp" class="form-control"></div></div><small id="product-photo-status" class="form-text text-muted"></small></div></div></div><?php } ?>
 
             <div class="row">
 
@@ -618,4 +618,7 @@ category.addEventListener('change',syncCategoryFields);syncCategoryFields();
 })();
 </script>
 <?php } ?>
+<?php // Product Photo: drag & drop a photo onto the box, or choose it as before. ?>
+<script src="<?= htmlspecialchars(app_path('assets/js/file_drop.js') . '?v=' . @filemtime(__DIR__ . '/../assets/js/file_drop.js')); ?>"></script>
+<script>if (window.FileDrop) FileDrop.attach(document.getElementById('product_photo'), { text: 'Drag & drop the product photo here, or choose a file', wrongType: 'Use a JPG, PNG or WEBP photo.' });</script>
 <?php require_once '../includes/footer.php'; ?>

@@ -45,6 +45,29 @@ if (empty($_SESSION['product_delete_csrf'])) $_SESSION['product_delete_csrf'] = 
 $can_edit_sale_price = manager_can_modify() && stock_can_manage_warehouse($conn);
 if (empty($_SESSION['product_price_token'])) $_SESSION['product_price_token'] = bin2hex(random_bytes(32));
 
+// Filter: Category and Sub Category (the sub-category list follows the chosen category).
+$filter_category_id = max(0, (int)($_GET['category_id'] ?? 0));
+$filter_sub_category = trim((string)($_GET['sub_category'] ?? ''));
+$filter_categories = [];
+$filter_sub_categories = [];
+$filter_category_result = mysqli_query($conn, "SELECT id, category_name, sub_category FROM product_categories WHERE user_id=" . (int)$user_id . " ORDER BY category_name ASC");
+while ($filter_category_result && ($filter_category = mysqli_fetch_assoc($filter_category_result))) {
+    $filter_categories[(int)$filter_category['id']] = $filter_category['category_name'];
+    $filter_sub_categories[(int)$filter_category['id']] = product_variant_options_from_text($filter_category['sub_category'] ?? '');
+}
+// Sub categories already used on products count too (a category's list may have changed since).
+$filter_used_result = mysqli_query($conn, "SELECT DISTINCT category_id, sub_category FROM products WHERE user_id=" . (int)$user_id . " AND sub_category IS NOT NULL AND sub_category<>''");
+while ($filter_used_result && ($filter_used = mysqli_fetch_assoc($filter_used_result))) {
+    $used_category = (int)$filter_used['category_id'];
+    if (!in_array($filter_used['sub_category'], $filter_sub_categories[$used_category] ?? [], true)) {
+        $filter_sub_categories[$used_category][] = $filter_used['sub_category'];
+    }
+}
+if (!isset($filter_categories[$filter_category_id])) $filter_category_id = 0;
+if ($filter_category_id === 0 || !in_array($filter_sub_category, $filter_sub_categories[$filter_category_id] ?? [], true)) $filter_sub_category = '';
+$filter_sql = ($filter_category_id > 0 ? ' AND p.category_id=' . $filter_category_id : '')
+    . ($filter_sub_category !== '' ? " AND p.sub_category='" . mysqli_real_escape_string($conn, $filter_sub_category) . "'" : '');
+
 $sql = "SELECT
             p.*,
             (SELECT COALESCE(SUM(sb.remaining_quantity),0) FROM stock_batches sb WHERE sb.product_id=p.id AND sb.user_id=p.user_id {$stock_filter}) AS current_stock,
@@ -56,6 +79,7 @@ $sql = "SELECT
         LEFT JOIN product_categories c
             ON c.id = p.category_id
         WHERE p.user_id=?
+        {$filter_sql}
         ORDER BY p.id DESC";
 
 $stmt = mysqli_prepare($conn,$sql);
@@ -128,6 +152,38 @@ require_once '../includes/sidebar.php';
             </div>
             <?php unset($_SESSION['error']); ?>
         <?php } ?>
+
+        <?php // Placed by the script below on the table's top line, between "Show entries" and "Search". ?>
+        <form method="get" class="form-inline flex-nowrap" id="product-filter">
+            <label for="filter_category" class="mr-1 mb-0 font-weight-normal">Category</label>
+            <select id="filter_category" name="category_id" class="custom-select custom-select-sm mr-2" style="max-width:170px">
+                <option value="">All</option>
+                <?php foreach ($filter_categories as $filter_id => $filter_name) { ?>
+                    <option value="<?= (int)$filter_id; ?>" <?= $filter_id === $filter_category_id ? 'selected' : ''; ?>><?= htmlspecialchars($filter_name); ?></option>
+                <?php } ?>
+            </select>
+            <label for="filter_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Category</label>
+            <select id="filter_sub_category" name="sub_category" class="custom-select custom-select-sm mr-2" style="max-width:170px" <?= $filter_category_id === 0 ? 'disabled title="Select a category first"' : ''; ?>>
+                <option value="">All</option>
+                <?php foreach ($filter_sub_categories[$filter_category_id] ?? [] as $filter_sub) { ?>
+                    <option value="<?= htmlspecialchars($filter_sub); ?>" <?= $filter_sub === $filter_sub_category ? 'selected' : ''; ?>><?= htmlspecialchars($filter_sub); ?></option>
+                <?php } ?>
+            </select>
+            <?php if ($filter_category_id > 0) { ?>
+                <a href="index.php" class="btn btn-sm btn-outline-secondary text-nowrap" title="Clear filter"><i class="fas fa-times mr-1"></i><?= count($product_rows); ?> found</a>
+            <?php } ?>
+        </form>
+        <script>
+        // Choosing a category or sub category shows its products at once; a new category
+        // starts with all of its sub categories.
+        (function () {
+            var form = document.getElementById('product-filter');
+            var category = document.getElementById('filter_category');
+            var sub = document.getElementById('filter_sub_category');
+            category.addEventListener('change', function () { sub.value = ''; form.submit(); });
+            sub.addEventListener('change', function () { form.submit(); });
+        })();
+        </script>
 
         <style>
             #product-list .product-name-column{min-width:240px}
@@ -422,9 +478,11 @@ $(function () {
     const table = $('#product-list').DataTable({
         responsive: false, autoWidth: false, order: [], pageLength: 10,
         lengthMenu: [10, 25, 50, 100],
-        dom: '<"row align-items-center mb-3"<"col-md-6"l><"col-md-6"f>>rtip',
+        dom: '<"row align-items-center mb-3"<"col-lg-3 col-md-6"l><"col-lg-6 col-md-12 order-3 order-lg-2 product-filter-slot d-flex justify-content-lg-center mt-2 mt-lg-0"><"col-lg-3 col-md-6 order-2 order-lg-3"f>>rtip',
         columnDefs: [{targets: __NON_SORTABLE_COLUMNS__, orderable: false, searchable: false}]
     });
+    // Category / Sub Category filter on the same line as "Show entries" and "Search".
+    $('#product-filter').appendTo('#product-list_wrapper .product-filter-slot');
     $(document).on('click', '.product-delete', async function(){
         if (!confirm('Delete this product?')) return;
         const button=this; button.disabled=true;

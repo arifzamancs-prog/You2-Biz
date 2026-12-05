@@ -101,7 +101,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
 $branches = mysqli_query($conn, "SELECT id,branch_name,branch_code,is_head_office FROM branches WHERE user_id={$company_id} AND status='active' ORDER BY CASE WHEN branch_name='Main Warehouse' THEN 0 WHEN is_head_office=1 THEN 1 ELSE 2 END, branch_name");
 $stock_location_id = $central ? $warehouse_id : $scope_id;
 $scope_sql = " AND b.id={$stock_location_id}";
-$stock = mysqli_query($conn, "SELECT p.id AS product_id,p.product_name,p.sku,p.photo_path,p.sale_price,b.id AS branch_id,b.branch_name,b.is_head_office,
+$stock = mysqli_query($conn, "SELECT p.id AS product_id,p.product_name,p.sku,p.photo_path,p.sale_price,p.category_id,p.sub_category,b.id AS branch_id,b.branch_name,b.is_head_office,
     COALESCE(SUM(sb.remaining_quantity),0) AS quantity,
     COALESCE(SUM(sb.remaining_quantity*sb.unit_cost),0) AS cost,
     GREATEST(0,
@@ -114,7 +114,7 @@ $stock = mysqli_query($conn, "SELECT p.id AS product_id,p.product_name,p.sku,p.p
     INNER JOIN branches b ON b.user_id=p.user_id
     LEFT JOIN stock_batches sb ON sb.product_id=p.id AND sb.user_id=p.user_id AND sb.branch_id=b.id
     WHERE p.user_id={$company_id} AND c.category_type='stock_product' {$scope_sql}
-    GROUP BY p.id,p.product_name,p.sku,p.photo_path,p.sale_price,p.user_id,b.id,b.branch_name,b.is_head_office
+    GROUP BY p.id,p.product_name,p.sku,p.photo_path,p.sale_price,p.category_id,p.sub_category,p.user_id,b.id,b.branch_name,b.is_head_office
     HAVING quantity<>0 OR reserved<>0
     ORDER BY b.is_head_office DESC,b.branch_name,p.product_name");
 $history_scope = $scope_id > 0 ? " AND d.to_branch_id={$scope_id}" : '';
@@ -209,7 +209,25 @@ require_once '../includes/sidebar.php';
     <div class="card-body">
         <?php if ($message !== '') { ?><div class="alert alert-success"><?= htmlspecialchars($message); ?></div><?php } ?>
         <?php if ($error !== '') { ?><div class="alert alert-danger"><?= htmlspecialchars($error); ?></div><?php } ?>
-        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3"><label class="mb-0">Show <select id="warehouse-stock-length" class="custom-select custom-select-sm mx-1" style="width:auto"><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select> entries</label><div class="d-flex align-items-center"><label for="warehouse-stock-search" class="mb-0 mr-2 font-weight-normal">Search:</label><input type="search" id="warehouse-stock-search" class="form-control form-control-sm" style="width:200px;max-width:100%" aria-label="Search warehouse stock"></div></div>
+<?php
+// Category / Sub Category filter of the stock list (stock categories; sub categories
+// include ones already used on products).
+$warehouse_filter_categories = [];
+$warehouse_filter_subs = [];
+$warehouse_filter_result = mysqli_query($conn, "SELECT id, category_name, sub_category FROM product_categories WHERE user_id=" . (int)$company_id . " AND category_type='stock_product' ORDER BY category_name ASC");
+while ($warehouse_filter_result && ($warehouse_filter_row = mysqli_fetch_assoc($warehouse_filter_result))) {
+    $warehouse_filter_categories[(int)$warehouse_filter_row['id']] = $warehouse_filter_row['category_name'];
+    $warehouse_filter_subs[(int)$warehouse_filter_row['id']] = product_variant_options_from_text($warehouse_filter_row['sub_category'] ?? '');
+}
+$warehouse_filter_used = mysqli_query($conn, "SELECT DISTINCT category_id, sub_category FROM products WHERE user_id=" . (int)$company_id . " AND sub_category IS NOT NULL AND sub_category<>''");
+while ($warehouse_filter_used && ($warehouse_filter_row = mysqli_fetch_assoc($warehouse_filter_used))) {
+    $used_id = (int)$warehouse_filter_row['category_id'];
+    if (isset($warehouse_filter_categories[$used_id]) && !in_array($warehouse_filter_row['sub_category'], $warehouse_filter_subs[$used_id], true)) {
+        $warehouse_filter_subs[$used_id][] = $warehouse_filter_row['sub_category'];
+    }
+}
+?>
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3"><label class="mb-0">Show <select id="warehouse-stock-length" class="custom-select custom-select-sm mx-1" style="width:auto"><option value="10" selected>10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option></select> entries</label><div class="form-inline flex-nowrap my-1" id="warehouse-stock-filter" data-subs="<?= htmlspecialchars(json_encode((object)$warehouse_filter_subs, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>"><label for="warehouse-stock-category" class="mr-1 mb-0 font-weight-normal">Category</label><select id="warehouse-stock-category" class="custom-select custom-select-sm mr-2" style="max-width:170px"><option value="">All</option><?php foreach ($warehouse_filter_categories as $warehouse_filter_id => $warehouse_filter_name) { ?><option value="<?= (int)$warehouse_filter_id; ?>"><?= htmlspecialchars($warehouse_filter_name); ?></option><?php } ?></select><label for="warehouse-stock-sub-category" class="mr-1 mb-0 font-weight-normal">Sub Category</label><select id="warehouse-stock-sub-category" class="custom-select custom-select-sm" style="max-width:170px" disabled title="Select a category first"><option value="">All</option></select></div><div class="d-flex align-items-center"><label for="warehouse-stock-search" class="mb-0 mr-2 font-weight-normal">Search:</label><input type="search" id="warehouse-stock-search" class="form-control form-control-sm" style="width:200px;max-width:100%" aria-label="Search warehouse stock"></div></div>
         <div class="table-responsive"><table class="table table-bordered table-striped" id="warehouse-stock-table">
             <thead><tr><th>Photo</th><th>Product</th><th>Code</th><th>On Hand</th><th>Damaged</th><th>Stock Cost</th><th>Sale Cost</th></tr></thead>
             <tbody><?php while ($row = mysqli_fetch_assoc($stock)) {
@@ -238,7 +256,7 @@ require_once '../includes/sidebar.php';
                 mysqli_stmt_execute($damage_variant_stmt); $damage_variant_result = mysqli_stmt_get_result($damage_variant_stmt);
                 while($damage_variant = mysqli_fetch_assoc($damage_variant_result)) $damage_variant_parts[] = htmlspecialchars($damage_variant['variant_name'] ?: 'Qty') . ': ' . number_format((float)$damage_variant['quantity'], 0);
                 mysqli_stmt_close($damage_variant_stmt);
-            ?><tr data-warehouse-stock-search="<?= htmlspecialchars(strtolower($row['product_name'] . ' ' . ($row['sku'] ?? '') . ' ' . implode(' ', $variant_parts)), ENT_QUOTES, 'UTF-8'); ?>">
+            ?><tr data-warehouse-stock-search="<?= htmlspecialchars(strtolower($row['product_name'] . ' ' . ($row['sku'] ?? '') . ' ' . implode(' ', $variant_parts)), ENT_QUOTES, 'UTF-8'); ?>" data-category="<?= (int)$row['category_id']; ?>" data-sub-category="<?= htmlspecialchars((string)($row['sub_category'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
                 <?php $stock_photo = product_image_url($conn, $row['photo_path'] ?? ''); ?><td><button type="button" class="warehouse-photo-preview" data-photo-src="<?= htmlspecialchars($stock_photo, ENT_QUOTES, 'UTF-8'); ?>" data-photo-alt="<?= htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?>" title="Click to view larger photo"><img src="<?=htmlspecialchars($stock_photo)?>" style="width:38px;height:38px;object-fit:cover;border-radius:3px" alt="<?= htmlspecialchars($row['product_name']); ?>"></button></td><td><?= htmlspecialchars($row['product_name']); ?><?php if($variant_parts){ ?><small class="d-block text-muted"><?= implode(' || ', $variant_parts); ?></small><?php } ?></td><td><?= htmlspecialchars($row['sku'] ?? ''); ?></td>
                 <td><?= $central && (int)$row['branch_id'] === (int)$warehouse_id ? variant_split_cell_html(variant_split_candidate($conn, $company_id, (int)$row['product_id'], (int)$warehouse_id), number_format($row['quantity'],0), $row['product_name'], 'warehouse') : number_format($row['quantity'],0); ?></td><td class="<?= (float)$row['damaged_quantity'] > 0 ? 'text-danger' : '' ?>"><?= number_format((float)$row['damaged_quantity'],0); ?><?php if($damage_variant_parts){ ?><small class="d-block text-muted"><?= implode(' || ', $damage_variant_parts); ?></small><?php } ?></td><td><?= number_format($row['cost'],2); ?></td><td><?= number_format((float)$row['quantity'] * (float)$row['sale_price'],2); ?></td>
             </tr><?php } ?></tbody>
@@ -315,10 +333,18 @@ function bindWarehouseStockSearch() {
     const next = document.getElementById('warehouse-stock-next');
     const info = document.getElementById('warehouse-stock-info');
     if (!input || !length || !previous || !next || !info) return;
+    const category = document.getElementById('warehouse-stock-category');
+    const sub = document.getElementById('warehouse-stock-sub-category');
+    let subsByCategory = {};
+    try { subsByCategory = JSON.parse(document.getElementById('warehouse-stock-filter').dataset.subs || '{}'); } catch (e) {}
     let page = 0;
     function render() {
         const keyword = input.value.trim().toLowerCase();
-        const matches = rows.filter(row => !keyword || row.dataset.warehouseStockSearch.includes(keyword));
+        const categoryValue = category ? category.value : '';
+        const subValue = sub ? sub.value : '';
+        const matches = rows.filter(row => (!keyword || row.dataset.warehouseStockSearch.includes(keyword))
+            && (categoryValue === '' || row.dataset.category === categoryValue)
+            && (subValue === '' || row.dataset.subCategory === subValue));
         const size = Number(length.value) === -1 ? Math.max(1, matches.length) : Number(length.value);
         page = Math.min(page, Math.max(0, Math.ceil(matches.length / size) - 1));
         const start = page * size;
@@ -332,6 +358,17 @@ function bindWarehouseStockSearch() {
     }
     input.addEventListener('input', function () { page = 0; render(); });
     length.addEventListener('change', function () { page = 0; render(); });
+    if (category && sub) {
+        // A new category lists its own sub categories and starts with all of them.
+        category.addEventListener('change', function () {
+            sub.innerHTML = '<option value="">All</option>';
+            (subsByCategory[category.value] || []).forEach(function (name) { const option = document.createElement('option'); option.value = name; option.textContent = name; sub.appendChild(option); });
+            sub.disabled = category.value === '';
+            sub.title = sub.disabled ? 'Select a category first' : '';
+            page = 0; render();
+        });
+        sub.addEventListener('change', function () { page = 0; render(); });
+    }
     previous.addEventListener('click', function () { if (page > 0) { page--; render(); } });
     next.addEventListener('click', function () { page++; render(); });
     render();

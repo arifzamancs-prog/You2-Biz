@@ -750,5 +750,10 @@ category.addEventListener('change',syncVariants); syncVariants();
 <?php } ?>
 <?php
 if($variant_photos_enabled) echo eshop_variant_photo_script('#variant-opening-fields input[type=number]', ['^variant_opening_qty', 'variant_photo']);
+?>
+<?php // Product Photo: drag & drop a photo onto the box, or choose it as before. ?>
+<script src="<?= htmlspecialchars(app_path('assets/js/file_drop.js') . '?v=' . @filemtime(__DIR__ . '/../assets/js/file_drop.js')); ?>"></script>
+<script>if (window.FileDrop) FileDrop.attach(document.getElementById('product_photo'), { text: 'Drag & drop the product photo here, or choose a file', wrongType: 'Use a JPG, PNG or WEBP photo.' });</script>
+<?php
 require_once '../includes/footer.php';
 ?>

@@ -113,7 +113,7 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
 {
     // Only Fashion Retail shows product photos.
     $show_photo = my_stock_show_photo($conn, $user_id);
-    $stock_sql = "SELECT p.id,p.product_name,p.sku,p.photo_path,p.sale_price,
+    $stock_sql = "SELECT p.id,p.product_name,p.sku,p.photo_path,p.sale_price,p.category_id,p.sub_category,
                          COALESCE(SUM(sb.remaining_quantity), 0) AS on_hand,
                          COALESCE(SUM(sb.remaining_quantity * sb.unit_cost), 0) AS stock_cost,
                          (SELECT COALESCE(SUM(ii.quantity), 0)
@@ -139,7 +139,7 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
                   WHERE p.user_id=?
                     AND p.status='active'
                     AND c.category_type='stock_product'
-                  GROUP BY p.id,p.product_name,p.sku,p.photo_path,p.sale_price,p.user_id
+                  GROUP BY p.id,p.product_name,p.sku,p.photo_path,p.sale_price,p.category_id,p.sub_category,p.user_id
                   HAVING on_hand<>0 OR reserved<>0 OR damaged<>0
                   ORDER BY p.product_name ASC";
     $stock_stmt = mysqli_prepare($conn, $stock_sql);
@@ -178,7 +178,7 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
         // they are displayed separately and do not reduce on-hand stock.
         $available = max(0, (float)$row['on_hand'] - (float)$row['reserved']);
     ?>
-        <tr data-stock-search="<?= htmlspecialchars(strtolower($row['product_name'] . ' ' . ($row['sku'] ?? '') . ' ' . implode(' ', $variants)), ENT_QUOTES, 'UTF-8'); ?>">
+        <tr data-stock-search="<?= htmlspecialchars(strtolower($row['product_name'] . ' ' . ($row['sku'] ?? '') . ' ' . implode(' ', $variants)), ENT_QUOTES, 'UTF-8'); ?>" data-category="<?= (int)$row['category_id']; ?>" data-sub-category="<?= htmlspecialchars((string)($row['sub_category'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
             <?php if ($show_photo) { $stock_photo_url = product_image_url($conn, $row['photo_path'] ?? ''); ?><td><button type="button" class="stock-photo-preview" data-photo-src="<?= htmlspecialchars($stock_photo_url); ?>" data-photo-alt="<?= htmlspecialchars((string)$row['product_name']); ?>" title="View photo" aria-label="View photo of <?= htmlspecialchars((string)$row['product_name']); ?>"><img src="<?= htmlspecialchars($stock_photo_url); ?>" alt="" style="width:38px;height:38px;object-fit:cover;border-radius:3px"></button></td><?php } ?>
             <td><?= htmlspecialchars($row['product_name']); ?><?php if ($variants) { ?><small class="d-block text-muted"><?= implode(' || ', $variants); ?></small><?php } ?></td>
             <td><?= htmlspecialchars($row['sku'] ?? ''); ?></td>
@@ -480,6 +480,39 @@ require_once '../includes/sidebar.php';
 </div>
 <?php } ?>
 
+<?php
+// My Stock filter: Category and Sub Category (filtered in the browser, so it stays after a stock save).
+$stock_filter_categories = [];
+$stock_filter_subs = [];
+$stock_filter_result = mysqli_query($conn, "SELECT id, category_name, sub_category FROM product_categories WHERE user_id=" . (int)$user_id . " AND category_type='stock_product' ORDER BY category_name ASC");
+while ($stock_filter_result && ($stock_filter_row = mysqli_fetch_assoc($stock_filter_result))) {
+    $stock_filter_categories[(int)$stock_filter_row['id']] = $stock_filter_row['category_name'];
+    $stock_filter_subs[(int)$stock_filter_row['id']] = product_variant_options_from_text($stock_filter_row['sub_category'] ?? '');
+}
+$stock_filter_used = mysqli_query($conn, "SELECT DISTINCT category_id, sub_category FROM products WHERE user_id=" . (int)$user_id . " AND sub_category IS NOT NULL AND sub_category<>''");
+while ($stock_filter_used && ($stock_filter_row = mysqli_fetch_assoc($stock_filter_used))) {
+    $used_id = (int)$stock_filter_row['category_id'];
+    if (isset($stock_filter_categories[$used_id]) && !in_array($stock_filter_row['sub_category'], $stock_filter_subs[$used_id], true)) {
+        $stock_filter_subs[$used_id][] = $stock_filter_row['sub_category'];
+    }
+}
+?>
+<div id="my-stock-filter-holder" class="d-none">
+    <div class="form-inline flex-nowrap" id="my-stock-filter" data-subs="<?= htmlspecialchars(json_encode((object)$stock_filter_subs, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>">
+        <label for="my_stock_category" class="mr-1 mb-0 font-weight-normal">Category</label>
+        <select id="my_stock_category" class="custom-select custom-select-sm mr-2" style="max-width:170px">
+            <option value="">All</option>
+            <?php foreach ($stock_filter_categories as $stock_filter_id => $stock_filter_name) { ?>
+                <option value="<?= (int)$stock_filter_id; ?>"><?= htmlspecialchars($stock_filter_name); ?></option>
+            <?php } ?>
+        </select>
+        <label for="my_stock_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Category</label>
+        <select id="my_stock_sub_category" class="custom-select custom-select-sm" style="max-width:170px" disabled title="Select a category first">
+            <option value="">All</option>
+        </select>
+    </div>
+</div>
+
 <div class="card card-outline card-primary">
     <div class="card-header"><h3 class="card-title"><i class="fas fa-boxes mr-2"></i>My Stock — <?= htmlspecialchars($current_branch_label); ?></h3></div>
     <div class="card-body">
@@ -770,15 +803,46 @@ $page_script = <<<HTML
         const table = \$('#my-stock-table').DataTable({
             pageLength: 10,
             lengthMenu: [10, 25, 50, 100],
-            dom: "<'row'<'col-sm-12 col-md-6'l><'col-sm-12 col-md-6'f>>" + "<'row'<'col-sm-12'tr>>" + "<'row'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>",
+            dom: "<'row align-items-center'<'col-lg-3 col-md-6'l><'col-lg-6 col-md-12 order-3 order-lg-2 my-stock-filter-slot d-flex justify-content-lg-center mb-2 mb-lg-0'><'col-lg-3 col-md-6 order-2 order-lg-3'f>>" + "<'row'<'col-sm-12'tr>>" + "<'row'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>",
             order: [],
             autoWidth: false,
             language: {emptyTable: 'No stock is available in this branch.', zeroRecords: 'No matching product was found.'}
         });
         if(stockSearch !== '') table.search(stockSearch).draw();
         table.on('search.dt', function(){ stockSearch = table.search(); });
+        \$('#my-stock-filter').appendTo(\$('#my-stock-table').closest('.dataTables_wrapper').find('.my-stock-filter-slot'));
+        table.draw();
     }
+    // Category / Sub Category filter of My Stock (kept while the table is drawn again).
+    (function(){
+        if(!\$ || !\$.fn.DataTable) return;
+        const box = document.getElementById('my-stock-filter');
+        if(!box) return;
+        const category = document.getElementById('my_stock_category');
+        const sub = document.getElementById('my_stock_sub_category');
+        let subsByCategory = {};
+        try { subsByCategory = JSON.parse(box.dataset.subs || '{}'); } catch (e) {}
+        \$.fn.dataTable.ext.search.push(function(settings, data, dataIndex){
+            if(settings.nTable.id !== 'my-stock-table') return true;
+            const row = settings.aoData[dataIndex].nTr;
+            if(category.value !== '' && row.dataset.category !== category.value) return false;
+            if(sub.value !== '' && row.dataset.subCategory !== sub.value) return false;
+            return true;
+        });
+        const redraw = function(){ if(\$.fn.DataTable.isDataTable('#my-stock-table')) \$('#my-stock-table').DataTable().draw(); };
+        category.addEventListener('change', function(){
+            const list = subsByCategory[category.value] || [];
+            sub.innerHTML = '<option value="">All</option>';
+            list.forEach(function(name){ const option = document.createElement('option'); option.value = name; option.textContent = name; sub.appendChild(option); });
+            sub.disabled = category.value === '';
+            sub.title = sub.disabled ? 'Select a category first' : '';
+            redraw();
+        });
+        sub.addEventListener('change', redraw);
+    })();
     function destroyStockTable(){
+        // The filter lives inside the table's wrapper; keep it out of the way while the table is rebuilt.
+        \$('#my-stock-filter').appendTo('#my-stock-filter-holder');
         if(\$ && \$.fn.DataTable && \$.fn.DataTable.isDataTable('#my-stock-table')){
             \$('#my-stock-table').DataTable().destroy();
         }
