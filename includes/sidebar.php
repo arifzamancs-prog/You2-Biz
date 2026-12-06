@@ -871,6 +871,13 @@ if(
                         'label' => 'Previous Due Entry',
                     ];
                 } else {
+                    // Under Multi Branch only the company admin enters customers' previous dues.
+                    if (is_admin_user()) {
+                        $sidebar_sales_items[] = [
+                            'href' => app_path('sales/opening_due_entry.php'),
+                            'label' => 'Previous Due Entry',
+                        ];
+                    }
                     $sidebar_sales_items[] = [
                         'href' => app_path('sales/receive_stock.php'),
                         'label' => 'Product Send/Receive',
