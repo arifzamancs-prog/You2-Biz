@@ -3,6 +3,7 @@
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/partner_shop_helper.php';
+require_once '../includes/customer_due_allocation_helper.php'; // invoice delete rules for the Del buttons
 
 // One Partner Shop: what was brought from it and given to it, cash both ways, and the balance.
 $user_id = (int)$_SESSION['user_id'];
@@ -22,6 +23,13 @@ $same_branch = (int)$partner['branch_id'] === 0 || (int)$partner['branch_id'] ==
 $can_pay = manager_can_modify() && $same_branch;
 $message = '';
 $message_type = 'danger';
+// Back from a delete page opened on this ledger.
+if (isset($_GET['deleted'])) {
+    $message = 'Deleted.';
+    $message_type = 'success';
+} elseif (trim((string)($_GET['error'] ?? '')) !== '') {
+    $message = trim((string)$_GET['error']);
+}
 if (!empty($_SESSION['partner_success'])) {
     $message = $_SESSION['partner_success'];
     $message_type = 'success';
@@ -106,7 +114,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
             <?php if ($balance['they_owe'] > 0) { ?>
                 <a href="payment_entry.php?customer_id=<?= (int)$partner['customer_id']; ?>" class="btn btn-success btn-sm"><i class="fas fa-hand-holding-usd mr-1"></i>Receive from Partner</a>
             <?php } ?>
-            <a href="create_invoice.php" class="btn btn-outline-primary btn-sm"><i class="fas fa-file-invoice mr-1"></i>Give Products (Invoice)</a>
+            <a href="create_invoice.php" class="btn btn-outline-primary btn-sm"><i class="fas fa-exchange-alt mr-1"></i>Bring/Give Product</a>
         </div>
         <p class="text-muted small mt-2 mb-0">To bring a product: on Create Invoice choose the product, then the <i class="fas fa-store"></i> button beside its Stock. To give products: make an invoice to the customer <strong><?= htmlspecialchars($partner['customer_name']); ?></strong>.</p>
 
@@ -135,28 +143,42 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
 <div class="card">
     <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-book mr-2"></i>Ledger</h3></div>
     <div class="card-body">
-        <table id="partner-ledger" class="table table-bordered table-striped">
+        <?php // Fixed share of each column (adds up to 100%), so the table keeps its shape. ?>
+        <table id="partner-ledger" class="table table-bordered table-striped" style="table-layout:fixed;width:100%">
+            <colgroup><col style="width:10%"><col style="width:8%"><col style="width:15%"><col style="width:27%"><col style="width:10%"><col style="width:10%"><col style="width:13%"><col style="width:7%"></colgroup>
             <thead>
                 <tr>
                     <th class="ledger-date">Date</th>
                     <th style="width:1%">Type</th>
                     <th style="width:1%">Ref No</th>
-                    <th>Details</th>
+                    <th class="ledger-details">Details</th>
                     <th class="amount">You Owe</th>
                     <th class="amount">They Owe</th>
                     <th class="amount">Balance</th>
+                    <th style="width:1%">Action</th>
                 </tr>
             </thead>
             <tbody>
                 <?php foreach ($rows as $row) { ?>
                     <tr>
-                        <td class="ledger-date" data-order="<?= htmlspecialchars($row['date'] . ' ' . $row['sort']); ?>"><?= htmlspecialchars(app_date($row['date'])); ?></td>
+                        <td class="ledger-date" data-order="<?= htmlspecialchars($row['date'] . ' ' . $row['sort']); ?>"><?= htmlspecialchars(app_date($row['date'])); ?><?php $row_time = strtotime((string)$row['sort']); if ($row_time !== false && strlen((string)$row['sort']) > 10) { ?><small class="d-block text-muted"><?= date('h:i A', $row_time); ?></small><?php } ?></td>
                         <td><span class="badge badge-<?= $type_badges[$row['type']] ?? 'secondary'; ?>"><?= htmlspecialchars($row['type']); ?></span></td>
                         <td class="text-nowrap"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>"><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
-                        <td><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
+                        <td class="ledger-details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
                         <td class="amount"><?= abs($row['we_owe']) > 0.004 ? ($row['we_owe'] > 0 ? '+' : '−') . number_format(abs($row['we_owe']), 2) : ''; ?></td>
                         <td class="amount"><?= abs($row['they_owe']) > 0.004 ? ($row['they_owe'] > 0 ? '+' : '−') . number_format(abs($row['they_owe']), 2) : ''; ?></td>
                         <td class="amount <?= $row['net'] > 0.004 ? 'text-success' : ($row['net'] < -0.004 ? 'text-danger' : ''); ?>"><?= abs($row['net']) < 0.005 ? '0.00' : ($row['net'] > 0 ? 'They owe ' : 'You owe ') . number_format(abs($row['net']), 2); ?></td>
+                        <td class="text-center">
+                            <?php
+                            // Del works only from this partner's branch, for those who may change records,
+                            // and when the record itself may be deleted; otherwise the button is greyed out.
+                            $delete_reason = !$can_pay ? 'Delete from this partner\'s own branch.' : (string)($row['delete_reason'] ?? '');
+                            if ($delete_reason === '' && ($row['delete_url'] ?? '') !== '') { ?>
+                                <a href="<?= htmlspecialchars($row['delete_url']); ?>" class="btn btn-danger btn-sm" title="Delete" onclick="return confirm('Delete this <?= htmlspecialchars(strtolower($row['type'])); ?> entry (<?= htmlspecialchars($row['ref']); ?>)? Stock and wallet balances are reversed.');">Del</a>
+                            <?php } else { ?>
+                                <span class="d-inline-block" tabindex="0" title="<?= htmlspecialchars($delete_reason !== '' ? $delete_reason : 'Cannot be deleted.'); ?>"><button type="button" class="btn btn-secondary btn-sm" disabled style="pointer-events:none">Del</button></span>
+                            <?php } ?>
+                        </td>
                     </tr>
                 <?php } ?>
             </tbody>
@@ -197,8 +219,8 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
 </div>
 
 <?php
-$page_script = '<script>$(function(){ if (!$.fn.DataTable) return;
-    $("#partner-ledger").DataTable({order: [[0, "desc"]], autoWidth: false, pageLength: 25, language: {emptyTable: "Nothing with this partner yet."}});
+$page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner-ledger td{white-space:normal;word-break:break-word}#partner-ledger .amount{text-align:right}</style><script>$(function(){ if (!$.fn.DataTable) return;
+    $("#partner-ledger").DataTable({order: [[0, "desc"]], autoWidth: false, pageLength: 25, columnDefs: [{targets: -1, orderable: false, searchable: false}], language: {emptyTable: "Nothing with this partner yet."}});
     $("#partner-profit").DataTable({order: [[0, "desc"]], autoWidth: false, language: {emptyTable: "None of their products has been sold yet."}});
 });</script>';
 require_once '../includes/footer.php';

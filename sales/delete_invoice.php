@@ -2,6 +2,9 @@
 
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
+// Opened from a Partner Ledger delete button: go back to that ledger afterwards.
+require_once '../includes/partner_return_helper.php';
+partner_ledger_return_capture();
 require_once '../includes/branch_context_helper.php';
 require_once '../includes/wallet_helper.php';
 require_once '../includes/wallet_split_helper.php';

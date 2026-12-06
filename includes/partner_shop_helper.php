@@ -194,7 +194,11 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     $user_id = (int)$user_id;
     $supplier_id = (int)$partner['supplier_id'];
     $customer_id = (int)$partner['customer_id'];
+    $partner_id = (int)$partner['id'];
     $rows = [];
+    // Delete buttons use the normal delete pages (with their own checks) and come back here.
+    $delete = static fn($url) => ['delete_url' => $url, 'delete_reason' => ''];
+    $no_delete = static fn($reason) => ['delete_url' => '', 'delete_reason' => $reason];
 
     $items_text = function ($sql) use ($conn) {
         $list = [];
@@ -207,44 +211,58 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
 
     $result = mysqli_query($conn, "SELECT id, purchase_no, purchase_date, total_amount, paid_amount, created_at FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
+        // A purchase whose stock has started to be sold cannot be deleted.
+        $purchase_editable = !function_exists('fifo_inventory_purchase_is_editable') || fifo_inventory_purchase_is_editable($conn, (int)$row['id']);
         $rows[] = [
             'date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Brought',
             'ref' => $row['purchase_no'], 'ref_url' => '',
             'details' => $items_text("SELECT p.product_name, pi.variant_name, pi.quantity FROM purchase_items pi INNER JOIN products p ON p.id=pi.product_id WHERE pi.purchase_id=" . (int)$row['id']),
             'we_owe' => (float)$row['total_amount'], 'they_owe' => 0.0,
-        ];
+        ] + ($purchase_editable
+            ? $delete(app_path('purchases/delete.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id)
+            : $no_delete('Some of these products are already sold, so this purchase cannot be deleted.'));
         // Paid on the purchase itself (not through a due payment).
         $paid_at_purchase = (float)$row['paid_amount'] - (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM supplier_payments WHERE user_id={$user_id} AND purchase_id=" . (int)$row['id']))[0];
         if ($paid_at_purchase > 0.004) {
-            $rows[] = ['date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => $row['purchase_no'], 'ref_url' => '', 'details' => 'Paid with the purchase', 'we_owe' => -$paid_at_purchase, 'they_owe' => 0.0];
+            $rows[] = ['date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => $row['purchase_no'], 'ref_url' => '', 'details' => 'Paid with the purchase', 'we_owe' => -$paid_at_purchase, 'they_owe' => 0.0]
+                + $no_delete('Paid with the purchase: delete the purchase instead.');
         }
     }
 
-    $result = mysqli_query($conn, "SELECT sp.amount, sp.payment_date, sp.created_at, sp.note, p.purchase_no, w.wallet_name FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id}");
+    $result = mysqli_query($conn, "SELECT sp.id, sp.purchase_id, sp.amount, sp.payment_date, sp.created_at, sp.note, p.purchase_no, w.wallet_name FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $details = trim(($row['wallet_name'] ? 'From ' . $row['wallet_name'] : '') . (trim((string)$row['note']) !== '' ? ' — ' . trim((string)$row['note']) : ''), ' —');
-        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => (string)$row['purchase_no'], 'ref_url' => '', 'details' => $details, 'we_owe' => -(float)$row['amount'], 'they_owe' => 0.0];
+        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => (string)$row['purchase_no'], 'ref_url' => '', 'details' => $details, 'we_owe' => -(float)$row['amount'], 'they_owe' => 0.0]
+            + $delete(app_path('suppliers/delete_payment.php') . '?id=' . (int)$row['id'] . '&purchase_id=' . (int)$row['purchase_id'] . '&partner=' . $partner_id);
     }
 
     $result = mysqli_query($conn, "SELECT id, invoice_no, invoice_date, total_amount, created_at FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND accounting_status='posted'");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
+        // The invoice delete rules apply (for example, not once a later payment covers it).
+        $invoice_editable = !function_exists('can_modify_customer_invoice') || can_modify_customer_invoice($conn, $user_id, (int)$row['id'], $customer_id);
         $rows[] = [
             'date' => $row['invoice_date'], 'sort' => $row['created_at'], 'type' => 'Given',
             'ref' => $row['invoice_no'], 'ref_url' => 'view_invoice.php?id=' . (int)$row['id'],
             'details' => $items_text("SELECT p.product_name, ii.variant_name, ii.quantity FROM invoice_items ii INNER JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=" . (int)$row['id']),
             'we_owe' => 0.0, 'they_owe' => (float)$row['total_amount'],
-        ];
+        ] + ($invoice_editable
+            ? $delete(app_path('sales/delete_invoice.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id)
+            : $no_delete(function_exists('customer_invoice_modify_lock_message') ? customer_invoice_modify_lock_message() : 'This invoice cannot be deleted.'));
     }
 
     $result = mysqli_query($conn, "SELECT amount, created_at FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
-        $rows[] = ['date' => substr((string)$row['created_at'], 0, 10), 'sort' => $row['created_at'], 'type' => 'Opening Due', 'ref' => '', 'ref_url' => '', 'details' => 'Opening due', 'we_owe' => 0.0, 'they_owe' => (float)$row['amount']];
+        $rows[] = ['date' => substr((string)$row['created_at'], 0, 10), 'sort' => $row['created_at'], 'type' => 'Opening Due', 'ref' => '', 'ref_url' => '', 'details' => 'Opening due', 'we_owe' => 0.0, 'they_owe' => (float)$row['amount']]
+            + $no_delete('An opening due cannot be deleted here.');
     }
 
     $result = mysqli_query($conn, "SELECT cp.amount, cp.payment_date, cp.created_at, cp.receipt_no, cp.note, i.invoice_no FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $ref = trim((string)($row['receipt_no'] ?? '')) !== '' ? (string)$row['receipt_no'] : (string)($row['invoice_no'] ?? '');
-        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => '', 'details' => trim((string)$row['note']), 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']];
+        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => '', 'details' => trim((string)$row['note']), 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']]
+            + $no_delete(trim((string)($row['receipt_no'] ?? '')) === '' && trim((string)($row['invoice_no'] ?? '')) !== ''
+                ? 'Received with invoice ' . $row['invoice_no'] . ': edit or delete that invoice instead.'
+                : 'A received payment cannot be deleted here.');
     }
 
     usort($rows, function ($a, $b) {
