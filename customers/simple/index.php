@@ -8,6 +8,7 @@ require_once '../includes/customer_helper.php';
 $user_id = $_SESSION['user_id'];
 ensure_contact_code_columns($conn);
 contact_code_fill_missing($conn, 'customer', $user_id);
+ensure_customer_note_column($conn);
 
 $sql = "SELECT *
         FROM customers
@@ -94,10 +95,11 @@ require_once '../includes/sidebar.php';
 
                 <td>
                     <?= htmlspecialchars($row['customer_name']); ?>
+                    <?= contact_note_list_html($row['customer_note'] ?? ''); ?>
                 </td>
 
                 <td>
-                    <?= htmlspecialchars($row['phone']); ?>
+                    <?= htmlspecialchars((string)$row['phone']); ?>
                 </td>
 
                 <td>
@@ -105,7 +107,7 @@ require_once '../includes/sidebar.php';
                 </td>
 
                 <td>
-                    <?= htmlspecialchars($row['email']); ?>
+                    <?= htmlspecialchars((string)$row['email']); ?>
                 </td>
 
                 <td>

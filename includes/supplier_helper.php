@@ -154,22 +154,17 @@ function supplier_code_suggest($conn, $user_id)
     return $next !== '' ? $next : supplier_code_next($conn, $user_id);
 }
 
-// The required Vendor/Supplier ID input with the live availability check.
-// $last_code (create form only) is shown under the box as the last created ID.
+// The required Vendor/Supplier ID input with the live availability check. The next ID is
+// filled in silently; a line only shows while it is typed ("Available", "already exists",
+// "required"). $last_code is no longer shown (kept so older callers still work).
 function supplier_code_field_html($value, $existing_codes, $last_code = null)
 {
     $label = supplier_code_label();
-    $last_hint = $last_code === null ? '' : '<small id="supplier_code_last" class="form-text text-muted">'
-        . (trim((string)$last_code) !== ''
-            ? 'Last created ' . htmlspecialchars($label) . ': <strong>' . htmlspecialchars((string)$last_code) . '</strong>'
-            : 'No ' . htmlspecialchars($label) . ' created yet.')
-        . '</small>';
 
     return '<div class="form-group">'
         . '<label for="supplier_code">' . htmlspecialchars($label) . ' <span class="text-danger">*</span></label>'
         . '<input type="text" name="supplier_code" id="supplier_code" class="form-control" maxlength="60" required value="' . htmlspecialchars((string)$value) . '">'
-        . $last_hint
-        . '<small id="supplier_code_status" class="form-text text-muted">The next ID is filled in; you can change it.</small>'
+        . '<small id="supplier_code_status" class="form-text text-muted"></small>'
         . '</div>'
         . '<script>(function(){'
         . 'var input = document.getElementById("supplier_code"), status = document.getElementById("supplier_code_status");'

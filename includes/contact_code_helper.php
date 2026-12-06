@@ -198,17 +198,12 @@ function contact_code_field_html($type, $value, $existing_codes, $last_code = nu
 {
     $config = contact_code_config($type);
     $id = $config['column'];
-    $last_hint = $last_code === null ? '' : '<small class="form-text text-muted">'
-        . (trim((string)$last_code) !== ''
-            ? 'Last created ' . htmlspecialchars($config['label']) . ': <strong>' . htmlspecialchars((string)$last_code) . '</strong>'
-            : 'No ' . htmlspecialchars($config['label']) . ' created yet.')
-        . '</small>';
-
+    // The next ID is filled in silently; a line only shows while it is typed
+    // ("Available", "already exists" or "required").
     return '<div class="form-group">'
         . '<label>' . htmlspecialchars($config['label']) . ' <span class="text-danger">*</span></label>'
         . '<input type="text" name="' . $id . '" id="' . $id . '" class="form-control" maxlength="60" required value="' . htmlspecialchars((string)$value) . '">'
-        . $last_hint
-        . '<small id="' . $id . '_status" class="form-text text-muted">The next ID is filled in; you can change it.</small>'
+        . '<small id="' . $id . '_status" class="form-text text-muted"></small>'
         . '</div>'
         . '<script>(function(){'
         . 'var input = document.getElementById(' . json_encode($id) . '), status = document.getElementById(' . json_encode($id . '_status') . ');'

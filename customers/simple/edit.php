@@ -4,9 +4,11 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/contact_unique_helper.php';
 require_once '../includes/contact_code_helper.php';
+require_once '../includes/customer_helper.php';
 
 $user_id = $_SESSION['user_id'];
 ensure_contact_code_columns($conn);
+ensure_customer_note_column($conn);
 contact_code_fill_missing($conn, 'customer', $user_id);
 
 $id = isset($_GET['id'])
@@ -39,6 +41,8 @@ if(!$customer){
 
 }
 
+$message = '';
+
 if($_SERVER['REQUEST_METHOD']=='POST'){
 
     $customer_name =
@@ -54,9 +58,13 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     trim($_POST['address']);
 
     $status =
-    $_POST['status'];
+    ($_POST['status'] ?? '') === 'inactive' ? 'inactive' : 'active';
     $customer_code = trim((string)($_POST['customer_code'] ?? ''));
+    $customer_note = customer_note_from_post();
     $duplicate_message = '';
+
+    // A failed update keeps what was typed.
+    $customer = array_merge($customer, compact('customer_name', 'phone', 'email', 'address', 'status', 'customer_note'));
 
     if(($message = contact_code_error($conn, 'customer', $user_id, $customer_code, $id)) !== ''){
     }elseif(
@@ -75,6 +83,7 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
                 phone=?,
                 email=?,
                 address=?,
+                customer_note=?,
                 status=?
             WHERE id=?
             AND user_id=?";
@@ -84,14 +93,19 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         $sql
     );
 
+    $customer_note_value = $customer_note !== '' ? $customer_note : null;
+    // No phone is saved as NULL: the phone must be unique per company, and many customers have none.
+    $phone_value = $phone !== '' ? $phone : null;
+
     mysqli_stmt_bind_param(
         $stmt,
-        "ssssssii",
+        "sssssssii",
         $customer_code,
         $customer_name,
-        $phone,
+        $phone_value,
         $email,
         $address,
+        $customer_note_value,
         $status,
         $id,
         $user_id
@@ -110,9 +124,15 @@ require_once '../includes/sidebar.php';
 
 ?>
 
+<style>
+    /* Compact form: fits on one screen without scrolling. */
+    .customer-form .form-group{margin-bottom:.6rem}
+    .customer-form label{margin-bottom:.2rem}
+</style>
+
 <div class="card">
 
-    <div class="card-header">
+    <div class="card-header py-2">
 
         <h3 class="card-title">
 
@@ -122,100 +142,63 @@ require_once '../includes/sidebar.php';
 
     </div>
 
-    <div class="card-body">
+    <div class="card-body py-3">
 
         <?php if(!empty($message)){ ?>
-            <div class="alert alert-danger">
+            <div class="alert alert-danger py-2">
                 <?= htmlspecialchars($message); ?>
             </div>
         <?php } ?>
 
-        <form method="post">
+        <form method="post" class="customer-form">
 
-            <?= contact_code_field_html('customer', $_POST['customer_code'] ?? ($customer['customer_code'] ?? ''), contact_code_list($conn, 'customer', $user_id, $id)); ?>
+            <div class="row">
 
-            <div class="form-group">
+                <div class="col-md-3">
+                    <?= contact_code_field_html('customer', $_POST['customer_code'] ?? ($customer['customer_code'] ?? ''), contact_code_list($conn, 'customer', $user_id, $id)); ?>
+                </div>
 
-                <label>
-                    Customer Name
-                </label>
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label>Customer Name</label>
+                        <input type="text" name="customer_name" class="form-control" value="<?= htmlspecialchars($customer['customer_name']); ?>" required>
+                    </div>
+                </div>
 
-                <input
-                    type="text"
-                    name="customer_name"
-                    class="form-control"
-                    value="<?= htmlspecialchars($customer['customer_name']); ?>"
-                    required>
+                <div class="col-md-3">
+                    <div class="form-group">
+                        <label>Status</label>
+                        <select name="status" class="form-control">
+                            <option value="active" <?= $customer['status']=='active'?'selected':''; ?>>Active</option>
+                            <option value="inactive" <?= $customer['status']=='inactive'?'selected':''; ?>>Inactive</option>
+                        </select>
+                    </div>
+                </div>
 
-            </div>
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label>Phone</label>
+                        <input type="text" name="phone" class="form-control" value="<?= htmlspecialchars((string)$customer['phone']); ?>">
+                    </div>
+                </div>
 
-            <div class="form-group">
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input type="email" name="email" class="form-control" value="<?= htmlspecialchars((string)$customer['email']); ?>">
+                    </div>
+                </div>
 
-                <label>
-                    Phone
-                </label>
+                <div class="col-12">
+                    <div class="form-group">
+                        <label>Address</label>
+                        <textarea name="address" class="form-control" rows="2"><?= htmlspecialchars((string)$customer['address']); ?></textarea>
+                    </div>
+                </div>
 
-                <input
-                    type="text"
-                    name="phone"
-                    class="form-control"
-                    value="<?= htmlspecialchars($customer['phone']); ?>">
-
-            </div>
-
-            <div class="form-group">
-
-                <label>
-                    Email
-                </label>
-
-                <input
-                    type="email"
-                    name="email"
-                    class="form-control"
-                    value="<?= htmlspecialchars($customer['email']); ?>">
-
-            </div>
-
-            <div class="form-group">
-
-                <label>
-                    Address
-                </label>
-
-                <textarea
-                    name="address"
-                    class="form-control"><?= htmlspecialchars($customer['address']); ?></textarea>
-
-            </div>
-
-            <div class="form-group">
-
-                <label>
-                    Status
-                </label>
-
-                <select
-                    name="status"
-                    class="form-control">
-
-                    <option
-                        value="active"
-                        <?= $customer['status']=='active'?'selected':''; ?>>
-
-                        Active
-
-                    </option>
-
-                    <option
-                        value="inactive"
-                        <?= $customer['status']=='inactive'?'selected':''; ?>>
-
-                        Inactive
-
-                    </option>
-
-                </select>
+                <div class="col-12">
+                    <?= customer_note_field_html($customer['customer_note'] ?? ''); ?>
+                </div>
 
             </div>
 
@@ -226,6 +209,14 @@ require_once '../includes/sidebar.php';
                 Update Customer
 
             </button>
+
+            <a
+                href="index.php"
+                class="btn btn-secondary">
+
+                Back
+
+            </a>
 
         </form>
 

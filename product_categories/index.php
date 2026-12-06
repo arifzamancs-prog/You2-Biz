@@ -83,7 +83,7 @@ require_once '../includes/sidebar.php';
             <tr>
 
                 <th>Category Name</th>
-                <th>Sub Category</th>
+                <th>Sub Cat.</th>
                 <?php if($variants_enabled){ ?><th>Variants</th><?php } ?>
                 <th>Status</th>
                 <th<?= $is_inventory_sales ? ' class="inventory-sales-fit-cell"' : '' ?>>Created</th>

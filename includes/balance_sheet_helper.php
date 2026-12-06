@@ -48,7 +48,8 @@ function balance_sheet_require_access($conn)
 {
     $company_id = (int)($_SESSION['user_id'] ?? 0);
     $allowed = $company_id > 0 && !is_super_admin_user() && balance_sheet_enabled($conn, $company_id)
-        && (is_admin_user() || (function_exists('manager_has_permission') && manager_has_permission('wallets')));
+        // Company accounts: the administrator only, not staff logins.
+        && is_admin_user();
     if (!$allowed) {
         header('Location: ' . app_path('dashboard.php?error=' . rawurlencode('Balance Sheet is not available for this company.')));
         exit;

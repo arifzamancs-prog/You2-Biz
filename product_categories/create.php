@@ -196,7 +196,7 @@ require_once '../includes/sidebar.php';
                 </div>
             <?php } else { ?>
                 <div class="form-group">
-                    <label>Sub Category <small class="text-muted">(Optional)</small></label>
+                    <label>Sub Cat. <small class="text-muted">(Optional)</small></label>
                     <input type="hidden" name="sub_category_options" id="sub_category_options" value="">
                     <div class="input-group">
                         <input type="text" id="sub_category_value" class="form-control" placeholder="Type a sub category">
@@ -273,7 +273,7 @@ require_once '../includes/sidebar.php';
             <thead>
                 <tr>
                     <th>Category Name</th>
-                    <?php if(!$is_restaurant_catalog){ ?><th>Sub Category</th><?php } ?>
+                    <?php if(!$is_restaurant_catalog){ ?><th>Sub Cat.</th><?php } ?>
                     <?php if($variants_enabled && !$is_restaurant_catalog){ ?><th>Variants</th><?php } ?>
                     <th>Status</th>
                     <th>Created</th>

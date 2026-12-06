@@ -81,15 +81,67 @@ function ensure_branch_brand_tables($conn)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
 
+// Brands for branches: only Inventory & Sales and Fashion retail companies with Multi Branch
+// can have them, and Super Admin turns them on per company (off by default).
+function branch_brands_available($conn, $user_id)
+{
+    $user_id = (int)$user_id;
+    if ($user_id <= 0) return false;
+    require_once __DIR__ . '/project_package_helper.php';
+    return in_array(project_package_company_type($conn, $user_id), ['Stock Product', 'Fashion house'], true)
+        && company_multi_branch_enabled($conn, $user_id);
+}
+
 function branch_brands_enabled($conn, $user_id)
 {
+    if (!branch_brands_available($conn, $user_id)) return false;
     ensure_branch_brand_tables($conn);
     $stmt = mysqli_prepare($conn, 'SELECT is_enabled FROM company_branch_brand_settings WHERE user_id=? LIMIT 1');
     if (!$stmt) return false;
+    $user_id = (int)$user_id;
     mysqli_stmt_bind_param($stmt, 'i', $user_id);
     mysqli_stmt_execute($stmt);
     $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
     return (int)($row['is_enabled'] ?? 0) === 1;
+}
+
+// Super Admin's switch (the setting only; availability is checked when it is read).
+function branch_brands_set_enabled($conn, $user_id, $enabled)
+{
+    ensure_branch_brand_tables($conn);
+    $user_id = (int)$user_id;
+    $enabled = $enabled ? 1 : 0;
+    $stmt = mysqli_prepare($conn, 'INSERT INTO company_branch_brand_settings (user_id, is_enabled) VALUES (?, ?) ON DUPLICATE KEY UPDATE is_enabled=VALUES(is_enabled)');
+    mysqli_stmt_bind_param($stmt, 'ii', $user_id, $enabled);
+    return mysqli_stmt_execute($stmt);
+}
+
+function branch_brands_setting_on($conn, $user_id)
+{
+    ensure_branch_brand_tables($conn);
+    $row = mysqli_fetch_row(mysqli_query($conn, 'SELECT is_enabled FROM company_branch_brand_settings WHERE user_id=' . (int)$user_id . ' LIMIT 1'));
+    return (int)($row[0] ?? 0) === 1;
+}
+
+/*
+ * Name and logo printed on a document of this branch when brands are on and the branch has
+ * a brand: ['name' => brand name, 'logo_url' => web URL or '', 'logo_file' => file path or ''].
+ * null keeps the company's own name and logo (Head Office, Main Warehouse, no brand).
+ */
+function branch_brand_print_identity($conn, $user_id, $branch_id)
+{
+    $branch_id = (int)$branch_id;
+    if ($branch_id <= 0 || !branch_brands_enabled($conn, $user_id)) return null;
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT bb.brand_name, bb.logo_path FROM branches b INNER JOIN branch_brands bb ON bb.id=b.brand_id AND bb.user_id=b.user_id AND bb.status='active' WHERE b.id={$branch_id} AND b.user_id=" . (int)$user_id . " LIMIT 1"));
+    if (!$row || trim((string)$row['brand_name']) === '') return null;
+    $logo_path = trim((string)($row['logo_path'] ?? ''));
+    $logo_file = $logo_path !== '' ? dirname(__DIR__) . '/' . $logo_path : '';
+    if ($logo_file !== '' && !is_file($logo_file)) $logo_file = '';
+    return [
+        'name' => (string)$row['brand_name'],
+        'logo_url' => $logo_file !== '' && function_exists('app_path') ? app_path($logo_path) : '',
+        'logo_file' => $logo_file,
+    ];
 }
 
 function ensure_head_office_branch($conn, $user_id)

@@ -12,6 +12,7 @@ require_once __DIR__ . '/eshop_helper.php';
 require_once __DIR__ . '/air_ticket_helper.php';
 require_once __DIR__ . '/travel_agency_helper.php';
 require_once __DIR__ . '/service_warranty_helper.php';
+require_once __DIR__ . '/partner_shop_flag_helper.php';
 require_once __DIR__ . '/restaurant_module_helper.php';
 require_once __DIR__ . '/product_category_helper.php';
 
@@ -182,6 +183,21 @@ if(
     )
 ){
     $sidebar_avatar = app_path('uploads/avatars/') . $sidebar_avatar_file;
+}
+
+// Branch Brands (turned on by Super Admin): in a branch that sells under a brand, the sidebar
+// shows that brand's name and logo instead of the company's (branch staff, or the admin
+// working in that branch).
+$sidebar_brand = null;
+if(!is_super_admin_user() && !empty($_SESSION['user_id']) && isset($conn) && $conn instanceof mysqli){
+    require_once __DIR__ . '/branch_helper.php';
+    if(function_exists('selected_branch_id') && branch_brands_enabled($conn, (int)$_SESSION['user_id'])){
+        $sidebar_brand = branch_brand_print_identity($conn, (int)$_SESSION['user_id'], (int)selected_branch_id($conn, false));
+    }
+}
+if($sidebar_brand){
+    $sidebar_name = $sidebar_brand['name'];
+    if($sidebar_brand['logo_url'] !== '') $sidebar_avatar = $sidebar_brand['logo_url'];
 }
 
 $sidebar_role = is_super_admin_user()
@@ -472,6 +488,9 @@ $sidebar_settings_user_id = (int)($_SESSION['user_id'] ?? 0);
 // Balance Sheet module (Capital, Loans, Fixed Assets, Balance Sheet report): every company type except Car Parking.
 require_once __DIR__ . '/balance_sheet_helper.php';
 $sidebar_balance_sheet = isset($conn) && $conn instanceof mysqli && !is_super_admin_user() && balance_sheet_enabled($conn, $sidebar_settings_user_id);
+// The Balance Sheet menu itself is the company's own accounts (capital, loans, fixed assets):
+// the administrator sees it, staff logins (any branch or brand) do not.
+$sidebar_balance_sheet_menu = $sidebar_balance_sheet && !is_manager_user();
 // Balance Sheet menu (shown after Wallets): Capital, Loans, Fixed Assets and the Balance Sheet report.
 $sidebar_balance_sheet_items = [
     ['href' => app_path('moneyin/index.php?type=capital'), 'label' => 'Capital', 'icon' => 'fas fa-user-tie'],
@@ -740,7 +759,7 @@ if(
                             ['href' => app_path('transfers/index.php'), 'label' => 'Transfers'],
                             ['href' => app_path('transactions/index.php'), 'label' => 'Transactions'],
                         ]));
-                        if($sidebar_balance_sheet){ sidebar_tree('Balance Sheet', 'fas fa-balance-scale', $sidebar_balance_sheet_items); }
+                        if($sidebar_balance_sheet_menu){ sidebar_tree('Balance Sheet', 'fas fa-balance-scale', $sidebar_balance_sheet_items); }
                     }
                     if(!$sidebar_is_car_parking && !products_module_enabled() && manager_has_permission('projects')){ sidebar_tree($project_package_labels['module'], 'fas fa-project-diagram', [['href'=>app_path('project_package/projects.php'),'label'=>$project_package_labels['project']],['href'=>app_path('project_package/packages.php'),'label'=>$project_package_labels['package_list']]]); }
                     // Fashion Retail hides Customer Manage by default for the
@@ -803,6 +822,8 @@ if(
                             }
                             // Registered customers can clear their due from any branch.
                             $stock_sales_items[] = ['href'=>app_path('sales/receive_payment.php'),'label'=>'Due Payment'];
+                            // Inventory & Sales: neighbouring shops products are brought from / given to.
+                            if(partner_shop_enabled($conn, (int)$_SESSION['user_id'])) $stock_sales_items[] = ['href'=>app_path('sales/partner_shops.php'),'label'=>'Partner Shops'];
                             sidebar_tree('Sales', 'fas fa-cash-register', $stock_sales_items);
                             // Inventory & Sales: Service Center and Warranty.
                             if(function_exists('sw_sidebar_menus')) sw_sidebar_menus();
@@ -861,6 +882,7 @@ if(
                     'href' => app_path('sales/receive_payment.php'),
                     'label' => 'Due Payment',
                 ];
+                if(partner_shop_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_sales_items[] = ['href'=>app_path('sales/partner_shops.php'),'label'=>'Partner Shops'];
                 sidebar_tree(
                     'Sales',
                     'fas fa-file-invoice',
@@ -907,7 +929,7 @@ if(
                     ])
                 );
 
-                if($sidebar_balance_sheet){
+                if($sidebar_balance_sheet_menu){
                     sidebar_tree('Balance Sheet', 'fas fa-balance-scale', $sidebar_balance_sheet_items);
                 }
 
@@ -1400,6 +1422,46 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 });
 </script>
+<?php if(is_manager_user()){ ?>
+<script>
+// Staff (branch) login: right after the Dashboard come Sales, then Wallets, then the other menus;
+// Staff Manage sits at the bottom of the group.
+// Runs after the saved sidebar layout, so the admin's hidden menus stay hidden.
+document.addEventListener('DOMContentLoaded', function () {
+    const navigation = document.querySelector('.nav-sidebar');
+    if (!navigation) return;
+    function topItem(labels) {
+        return Array.from(navigation.children).find(function (candidate) {
+            const text = candidate.querySelector(':scope > .nav-link > p');
+            if (!text) return false;
+            const plain = text.cloneNode(true);
+            plain.querySelectorAll('.right, .badge').forEach(function (badge) { badge.remove(); });
+            return labels.indexOf(plain.textContent.trim().replace(/\s+/g, ' ')) !== -1;
+        });
+    }
+    const dashboard = topItem(['Dashboard', 'Branch Dashboard']);
+    const operations = Array.from(navigation.children).find(function (item) {
+        return item.classList.contains('nav-header') && item.textContent.trim() === 'OPERATIONS';
+    });
+    let previous = operations || dashboard;
+    if (!previous) return;
+    [<?= json_encode(array_values(array_unique(['Sales', 'Sales / Invoice', function_exists('company_menu_label') ? company_menu_label('Sales / Invoice') : 'Sales / Invoice']))); ?>, ['Wallets']].forEach(function (labels) {
+        const item = topItem(labels);
+        if (item && item !== previous) {
+            previous.insertAdjacentElement('afterend', item);
+            previous = item;
+        }
+    });
+    // Staff Manage goes to the bottom of its menu group.
+    const staff = topItem(['Staff Manage']);
+    if (staff) {
+        let end = staff.nextElementSibling;
+        while (end && !end.classList.contains('nav-header') && !end.classList.contains('sidebar-bottom-break')) end = end.nextElementSibling;
+        if (end) end.insertAdjacentElement('beforebegin', staff); else navigation.appendChild(staff);
+    }
+});
+</script>
+<?php } ?>
 
 <?php if (restaurant_module_active()) { ?>
 <script>

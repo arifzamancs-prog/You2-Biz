@@ -3,12 +3,14 @@
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/supplier_helper.php';
+require_once '../includes/contact_note_helper.php';
 require_once '../includes/project_package_helper.php';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 
 $user_id = $_SESSION['user_id'];
+ensure_contact_note_column($conn, 'suppliers', 'supplier_note');
 $is_fashion_retail = project_package_company_type($conn, $user_id) === 'Fashion house';
 $is_restaurant_catalog = project_package_company_type($conn, $user_id) === 'Restaurant & Cafe';
 $supplier_ids_enabled = supplier_uses_auto_code($conn, $user_id);
@@ -128,6 +130,7 @@ mysqli_fetch_assoc($result)
 <?= htmlspecialchars(
 $row['supplier_name']
 ); ?>
+<?= contact_note_list_html($row['supplier_note'] ?? ''); ?>
 
 </td>
 

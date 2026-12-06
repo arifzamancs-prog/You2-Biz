@@ -7,6 +7,7 @@ require_once '../includes/input_validation_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/supplier_helper.php';
 require_once '../includes/project_package_helper.php';
+require_once '../includes/contact_note_helper.php';
 
 $user_id = $_SESSION['user_id'];
 $is_ajax_save = strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest';
@@ -37,6 +38,7 @@ $supplier_name = trim($_POST['supplier_name'] ?? '');
 $phone = trim($_POST['phone'] ?? '');
 $email = trim($_POST['email'] ?? '');
 $address = trim($_POST['address'] ?? '');
+$supplier_note = contact_note_from_post('supplier_note');
 $is_restaurant_catalog = restaurant_catalog_enabled($conn, $user_id);
 $is_fashion_retail = project_package_company_type($conn, $user_id) === 'Fashion house';
 $supplier_ids_enabled = supplier_uses_auto_code($conn, $user_id);
@@ -122,6 +124,16 @@ if($uses_supplier_code){
 }
 
 if(mysqli_stmt_execute($stmt)){
+
+    // The optional Note is saved on the new row.
+    if ($supplier_note !== '') {
+        $new_supplier_id = (int)mysqli_insert_id($conn); // read before any other query
+        ensure_contact_note_column($conn, 'suppliers', 'supplier_note');
+        $note_stmt = mysqli_prepare($conn, 'UPDATE suppliers SET supplier_note=? WHERE id=? AND user_id=?');
+        mysqli_stmt_bind_param($note_stmt, 'sii', $supplier_note, $new_supplier_id, $user_id);
+        mysqli_stmt_execute($note_stmt);
+        mysqli_stmt_close($note_stmt);
+    }
 
     if ($is_ajax_save) {
         supplier_save_response(true, supplier_display_text('Supplier saved successfully.'), [

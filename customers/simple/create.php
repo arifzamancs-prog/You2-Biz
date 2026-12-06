@@ -5,13 +5,15 @@ require_once '../includes/db.php';
 require_once '../includes/contact_unique_helper.php';
 require_once '../includes/input_validation_helper.php';
 require_once '../includes/contact_code_helper.php';
+require_once '../includes/customer_helper.php';
 
 $user_id = $_SESSION['user_id'];
 ensure_contact_code_columns($conn);
+ensure_customer_note_column($conn);
 $customer_code = contact_code_suggest($conn, 'customer', $user_id);
-$last_customer_code = contact_code_last($conn, 'customer', $user_id);
 
 $message = '';
+$form = ['customer_name' => '', 'phone' => '', 'email' => '', 'address' => '', 'status' => 'active', 'customer_note' => ''];
 
 if($_SERVER['REQUEST_METHOD']=='POST'){
 
@@ -19,13 +21,16 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     $phone         = trim($_POST['phone']);
     $email         = trim($_POST['email']);
     $address       = trim($_POST['address']);
-    $status        = $_POST['status'];
+    $status        = ($_POST['status'] ?? '') === 'inactive' ? 'inactive' : 'active';
     $customer_code = trim((string)($_POST['customer_code'] ?? ''));
+    $customer_note = customer_note_from_post();
     $duplicate_message = '';
 
     $customer_name = normalize_person_name($customer_name);
     $phone = normalize_phone_input($phone);
     $email = normalize_email_input($email);
+    // A failed save keeps what was typed.
+    $form = compact('customer_name', 'phone', 'email', 'address', 'status', 'customer_note');
 
     if(($message = contact_code_error($conn, 'customer', $user_id, $customer_code)) !== ''){
     }elseif(($message = validate_person_name($customer_name, 'Customer name')) !== ''){
@@ -48,24 +53,30 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
                 phone,
                 email,
                 address,
+                customer_note,
                 status
             )
             VALUES
             (
-                ?,?,?,?,?,?,?
+                ?,?,?,?,?,?,?,?
             )";
 
     $stmt = mysqli_prepare($conn,$sql);
 
+    $customer_note_value = $customer_note !== '' ? $customer_note : null;
+    // No phone is saved as NULL: the phone must be unique per company, and many customers have none.
+    $phone_value = $phone !== '' ? $phone : null;
+
     mysqli_stmt_bind_param(
         $stmt,
-        "issssss",
+        "isssssss",
         $user_id,
         $customer_code,
         $customer_name,
-        $phone,
+        $phone_value,
         $email,
         $address,
+        $customer_note_value,
         $status
     );
 
@@ -87,9 +98,15 @@ require_once '../includes/sidebar.php';
 
 ?>
 
+<style>
+    /* Compact form: fits on one screen without scrolling. */
+    .customer-form .form-group{margin-bottom:.6rem}
+    .customer-form label{margin-bottom:.2rem}
+</style>
+
 <div class="card">
 
-    <div class="card-header">
+    <div class="card-header py-2">
 
         <h3 class="card-title">
 
@@ -99,11 +116,11 @@ require_once '../includes/sidebar.php';
 
     </div>
 
-    <div class="card-body">
+    <div class="card-body py-3">
 
         <?php if($message){ ?>
 
-            <div class="alert alert-danger">
+            <div class="alert alert-danger py-2">
 
                 <?= htmlspecialchars($message); ?>
 
@@ -111,85 +128,55 @@ require_once '../includes/sidebar.php';
 
         <?php } ?>
 
-        <form method="post">
+        <form method="post" class="customer-form">
 
-            <?= contact_code_field_html('customer', $customer_code, contact_code_list($conn, 'customer', $user_id), $last_customer_code); ?>
+            <div class="row">
 
-            <div class="form-group">
+                <div class="col-md-3">
+                    <?= contact_code_field_html('customer', $customer_code, contact_code_list($conn, 'customer', $user_id)); ?>
+                </div>
 
-                <label>
-                    Customer Name
-                </label>
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label>Customer Name</label>
+                        <input type="text" name="customer_name" class="form-control" minlength="2" pattern=".*[A-Za-z].*" value="<?= htmlspecialchars($form['customer_name']); ?>" required>
+                    </div>
+                </div>
 
-                <input
-                    type="text"
-                    name="customer_name"
-                    class="form-control"
-                    minlength="2"
-                    pattern=".*[A-Za-z].*"
-                    required>
+                <div class="col-md-3">
+                    <div class="form-group">
+                        <label>Status</label>
+                        <select name="status" class="form-control">
+                            <option value="active" <?= $form['status'] === 'active' ? 'selected' : ''; ?>>Active</option>
+                            <option value="inactive" <?= $form['status'] === 'inactive' ? 'selected' : ''; ?>>Inactive</option>
+                        </select>
+                    </div>
+                </div>
 
-            </div>
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label>Phone</label>
+                        <input type="text" name="phone" class="form-control" inputmode="numeric" value="<?= htmlspecialchars($form['phone']); ?>">
+                    </div>
+                </div>
 
-            <div class="form-group">
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input type="email" name="email" class="form-control" value="<?= htmlspecialchars($form['email']); ?>">
+                    </div>
+                </div>
 
-                <label>
-                    Phone
-                </label>
+                <div class="col-12">
+                    <div class="form-group">
+                        <label>Address</label>
+                        <textarea name="address" class="form-control" rows="2"><?= htmlspecialchars($form['address']); ?></textarea>
+                    </div>
+                </div>
 
-                <input
-                    type="text"
-                    name="phone"
-                    class="form-control"
-                    inputmode="numeric">
-
-            </div>
-
-            <div class="form-group">
-
-                <label>
-                    Email
-                </label>
-
-                <input
-                    type="email"
-                    name="email"
-                    class="form-control">
-
-            </div>
-
-            <div class="form-group">
-
-                <label>
-                    Address
-                </label>
-
-                <textarea
-                    name="address"
-                    class="form-control"
-                    rows="3"></textarea>
-
-            </div>
-
-            <div class="form-group">
-
-                <label>
-                    Status
-                </label>
-
-                <select
-                    name="status"
-                    class="form-control">
-
-                    <option value="active">
-                        Active
-                    </option>
-
-                    <option value="inactive">
-                        Inactive
-                    </option>
-
-                </select>
+                <div class="col-12">
+                    <?= customer_note_field_html($form['customer_note']); ?>
+                </div>
 
             </div>
 

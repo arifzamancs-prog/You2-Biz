@@ -375,8 +375,8 @@ require_once '../includes/sidebar.php';
 
                 <div class="col-md-6">
                     <div class="form-group">
-                        <label>Sub Category</label>
-                        <select name="sub_category" id="sub_category" class="form-control" data-current="<?= htmlspecialchars($product['sub_category'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"><option value="">Select sub category</option></select>
+                        <label>Sub Cat.</label>
+                        <select name="sub_category" id="sub_category" class="form-control" data-current="<?= htmlspecialchars($product['sub_category'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"><option value="">Select Sub Cat.</option></select>
                     </div>
                 </div>
 
@@ -556,7 +556,7 @@ function syncCategoryFields(){
   const hasSubCategories=subCategories.length>0;
   const current=subCategory.dataset.current||'';
   if(current&&!subCategories.includes(current)) subCategories.unshift(current);
-  subCategory.innerHTML='<option value="">'+(subCategories.length?'Select sub category':'No sub category')+'</option>';
+  subCategory.innerHTML='<option value="">'+(subCategories.length?'Select Sub Cat.':'No Sub Cat.')+'</option>';
   subCategories.forEach(name=>{const option=document.createElement('option');option.value=name;option.textContent=name;option.selected=name===current;subCategory.appendChild(option);});
   subCategory.disabled=subCategories.length===0;
   subCategory.closest('.form-group').classList.toggle('d-none',!hasSubCategories);

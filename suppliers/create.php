@@ -5,11 +5,12 @@ require_once '../includes/db.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/supplier_helper.php';
 require_once '../includes/project_package_helper.php';
+require_once '../includes/contact_note_helper.php';
 
 // Every company type, Restaurant & Cafe included, uses this form with a required, suggested ID.
 ensure_supplier_code_column($conn);
+ensure_contact_note_column($conn, 'suppliers', 'supplier_note');
 $next_supplier_code = supplier_code_suggest($conn, (int)$_SESSION['user_id']);
-$last_supplier_code = supplier_code_last($conn, (int)$_SESSION['user_id']);
 
 $recent_vendors = [];
 $recent_stmt = mysqli_prepare($conn, 'SELECT supplier_code, supplier_name, phone, email FROM suppliers WHERE user_id=?' . restaurant_catalog_scope_sql($conn) . ' ORDER BY id DESC LIMIT 5');
@@ -27,9 +28,15 @@ require_once '../includes/sidebar.php';
 
 ?>
 
+<style>
+    /* Compact form: fits on one screen without scrolling. */
+    .vendor-form .form-group{margin-bottom:.6rem}
+    .vendor-form label{margin-bottom:.2rem}
+</style>
+
 <div class="card">
 
-    <div class="card-header">
+    <div class="card-header py-2">
 
         <h3 class="card-title">
 
@@ -39,11 +46,11 @@ require_once '../includes/sidebar.php';
 
     </div>
 
-<div class="card-body">
+<div class="card-body py-3">
 
         <?php if(isset($_SESSION['error'])){ ?>
 
-            <div class="alert alert-danger">
+            <div class="alert alert-danger py-2">
                 <?= htmlspecialchars($_SESSION['error']); ?>
             </div>
 
@@ -56,62 +63,46 @@ require_once '../includes/sidebar.php';
         <form
             method="post"
             action="save.php"
-            id="vendor-create-form">
+            id="vendor-create-form"
+            class="vendor-form">
 
-            <?= supplier_code_field_html($next_supplier_code, supplier_code_list($conn, (int)$_SESSION['user_id']), $last_supplier_code); ?>
+            <div class="row">
 
-            <div class="form-group">
+                <div class="col-md-3">
+                    <?= supplier_code_field_html($next_supplier_code, supplier_code_list($conn, (int)$_SESSION['user_id'])); ?>
+                </div>
 
-                <label>
-                    <?= supplier_display_text('Supplier'); ?> Name
-                </label>
+                <div class="col-md-9">
+                    <div class="form-group">
+                        <label><?= supplier_display_text('Supplier'); ?> Name</label>
+                        <input type="text" name="supplier_name" class="form-control" minlength="2" pattern=".*[A-Za-z].*" required>
+                    </div>
+                </div>
 
-                <input
-                    type="text"
-                    name="supplier_name"
-                    class="form-control"
-                    minlength="2"
-                    pattern=".*[A-Za-z].*"
-                    required>
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label>Phone</label>
+                        <input type="text" name="phone" class="form-control" inputmode="numeric">
+                    </div>
+                </div>
 
-            </div>
+                <div class="col-md-6">
+                    <div class="form-group">
+                        <label>Email</label>
+                        <input type="email" name="email" class="form-control">
+                    </div>
+                </div>
 
-            <div class="form-group">
+                <div class="col-12">
+                    <div class="form-group">
+                        <label>Address</label>
+                        <textarea name="address" class="form-control" rows="2"></textarea>
+                    </div>
+                </div>
 
-                <label>
-                    Phone
-                </label>
-
-                <input
-                    type="text"
-                    name="phone"
-                    class="form-control"
-                    inputmode="numeric">
-
-            </div>
-
-            <div class="form-group">
-
-                <label>
-                    Email
-                </label>
-
-                <input
-                    type="email"
-                    name="email"
-                    class="form-control">
-
-            </div>
-
-            <div class="form-group">
-
-                <label>
-                    Address
-                </label>
-
-                <textarea
-                    name="address"
-                    class="form-control"></textarea>
+                <div class="col-12">
+                    <?= contact_note_field_html('supplier_note', '', supplier_display_text('Write a note about this supplier')); ?>
+                </div>
 
             </div>
 
@@ -122,6 +113,8 @@ require_once '../includes/sidebar.php';
                 Save <?= supplier_display_text('Supplier'); ?>
 
             </button>
+
+            <a href="index.php" class="btn btn-secondary">Back</a>
 
         </form>
 
@@ -158,14 +151,6 @@ require_once '../includes/sidebar.php';
 </div>
 
 <?php
-$page_script = supplier_display_text('
-<script>
-$(function(){
-    $("input[name=\"supplier_name\"]").attr("title", "Supplier name must contain letters.");
-    $("input[name=\"phone\"]").attr("title", "Phone must contain at least 11 digits.");
-});
-</script>
-');
 require_once '../includes/footer.php';
 ?>
 <script>
@@ -209,15 +194,15 @@ require_once '../includes/footer.php';
                     }
                 }
                 form.reset();
+                // The Note switch goes back to off and hides its box.
+                form.querySelectorAll('.contact-note-toggle').forEach(function(toggle){ toggle.dispatchEvent(new Event('change')); });
                 // Offer the next free ID and block the one just used.
                 const codeInput = document.getElementById('supplier_code');
                 if (codeInput && result.next_supplier_code) {
                     if (window.supplierCodeExisting && result.supplier_code) window.supplierCodeExisting.push(result.supplier_code.toLowerCase());
                     codeInput.value = result.next_supplier_code;
                     const codeStatus = document.getElementById('supplier_code_status');
-                    if (codeStatus) { codeStatus.className = 'form-text text-muted'; codeStatus.textContent = 'The next ID is filled in; you can change it.'; }
-                    const codeLast = document.getElementById('supplier_code_last');
-                    if (codeLast && result.supplier_code) { codeLast.innerHTML = 'Last created ID: <strong></strong>'; codeLast.querySelector('strong').textContent = result.supplier_code; }
+                    if (codeStatus) { codeStatus.className = 'form-text text-muted'; codeStatus.textContent = ''; }
                 }
                 form.querySelector('[name="supplier_code"], [name="supplier_name"]').focus();
             }

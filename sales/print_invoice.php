@@ -4,6 +4,7 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/branch_context_helper.php';
 require_once '../includes/printing_helper.php';
+require_once '../includes/branch_helper.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/super_admin_config.php';
 require_once '../includes/customer_due_allocation_helper.php';
@@ -530,6 +531,11 @@ $screen_page_padding = $custom_printing
 $company_seal_url = current_company_seal_url($conn);
 $paid_seal_url = current_paid_seal_url($conn);
 $company_logo_url = current_print_company_logo_url($conn);
+// Brands (turned on by Super Admin): the branch's brand name and logo replace the company's.
+if($print_brand = branch_brand_print_identity($conn, (int)$user_id, (int)($invoice['branch_id'] ?? 0))){
+    $account_name = $print_brand['name'];
+    if($print_brand['logo_url'] !== '') $company_logo_url = $print_brand['logo_url'];
+}
 $show_company_profile = should_print_company_profile($conn);
 $show_general_company_logo = $general_printing && should_print_company_logo($conn) && $company_logo_url !== '';
 // POS receipt: the logo sits at the very top when logo printing is active.

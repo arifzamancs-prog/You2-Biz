@@ -506,7 +506,7 @@ while ($stock_filter_used && ($stock_filter_row = mysqli_fetch_assoc($stock_filt
                 <option value="<?= (int)$stock_filter_id; ?>"><?= htmlspecialchars($stock_filter_name); ?></option>
             <?php } ?>
         </select>
-        <label for="my_stock_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Category</label>
+        <label for="my_stock_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Cat.</label>
         <select id="my_stock_sub_category" class="custom-select custom-select-sm" style="max-width:170px" disabled title="Select a category first">
             <option value="">All</option>
         </select>

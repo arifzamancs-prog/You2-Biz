@@ -107,22 +107,53 @@ require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 ?>
+<style>
+    /* Compact form: fits on one screen without scrolling. */
+    .staff-form .form-group{margin-bottom:.6rem}
+    .staff-form label{margin-bottom:.2rem}
+</style>
 <div class="card">
-    <div class="card-header"><h3 class="card-title">Edit Staff</h3></div>
-    <div class="card-body">
-        <?php if($has_login_access){ ?><div class="alert alert-info">This staff has login access. Branch can only be changed from Access Management.</div><?php } ?>
-        <?php if($error){ ?><div class="alert alert-danger"><?= htmlspecialchars($error) ?></div><?php } ?>
-        <form method="post" enctype="multipart/form-data">
-            <div class="form-group"><label>Staff ID <span class="text-danger">*</span></label><input class="form-control" name="staff_code" value="<?= htmlspecialchars($_POST['staff_code'] ?? $staff['staff_code'] ?? staff_code_from_id($staff['id'])) ?>" required></div>
-            <?php if(!empty($staff['photo'])){ ?><div class="form-group"><label>Current Photo</label><div><img id="staff-photo-preview" src="../<?= htmlspecialchars($staff['photo']) ?>" alt="Staff Photo" style="width:90px;height:90px;object-fit:cover;border-radius:50%;"></div></div><?php } ?>
-            <div class="form-group"><label>Update Photo</label><input class="form-control" name="photo" type="file" accept="image/jpeg,image/png,image/webp"><?php if(empty($staff['photo'])){ ?><img id="staff-photo-preview" class="d-none mt-2" alt="Selected staff photo" style="width:90px;height:90px;object-fit:cover;border-radius:50%;"><?php } ?></div>
-            <div class="form-group"><label>Name</label><input class="form-control" name="name" value="<?= htmlspecialchars($_POST['name'] ?? $staff['name']) ?>" required></div>
-            <div class="form-group"><label>Email</label><input class="form-control" name="email" type="email" value="<?= htmlspecialchars($staff['email'] ?? '') ?>" placeholder="staff@example.com"></div>
-            <div class="form-group"><label>Phone</label><input class="form-control" name="phone" value="<?= htmlspecialchars($staff['phone']) ?>"></div>
-            <div class="form-group"><label>Address</label><textarea class="form-control" name="address" rows="3"><?= htmlspecialchars($staff['address'] ?? '') ?></textarea></div>
-            <div class="form-group"><label>Designation</label><select class="form-control" name="designation" id="designation" required><option value="">Select Designation</option><?php foreach($designations as $item){ ?><option value="<?= htmlspecialchars($item) ?>" <?= ($staff['designation'] ?? '') === $item ? 'selected' : '' ?>><?= htmlspecialchars($item) ?></option><?php } ?><option value="__new__">+ Add New Designation</option></select><input class="form-control mt-2" name="new_designation" id="new_designation" placeholder="Enter new designation" style="display:none;"></div>
-            <div class="form-group"><label>Branch <span class="text-danger">*</span></label><select class="form-control" name="branch_id" required <?= $has_login_access ? 'disabled' : '' ?>><option value="">Select Branch</option><?php $current_branch_id = (int)($_POST['branch_id'] ?? $staff['branch_id'] ?? 0); while($branch = mysqli_fetch_assoc($branches_result)){ ?><option value="<?= (int)$branch['id'] ?>" <?= $current_branch_id === (int)$branch['id'] ? 'selected' : '' ?>><?= htmlspecialchars($branch['branch_name']) ?></option><?php } ?></select><?php if($has_login_access){ ?><small class="text-muted">Change this branch from Access Management.</small><?php } ?></div>
-            <div class="form-group"><label>Salary (BDT)</label><input class="form-control" name="salary" type="number" min="0" step="0.01" value="<?= htmlspecialchars($_POST['salary'] ?? $staff['salary'] ?? '0.00') ?>" required></div>
+    <div class="card-header py-2"><h3 class="card-title">Edit Staff</h3></div>
+    <div class="card-body py-3">
+        <?php if($has_login_access){ ?><div class="alert alert-info py-2">This staff has login access. Branch can only be changed from Access Management.</div><?php } ?>
+        <?php if($error){ ?><div class="alert alert-danger py-2"><?= htmlspecialchars($error) ?></div><?php } ?>
+        <form method="post" enctype="multipart/form-data" class="staff-form">
+            <div class="row">
+                <div class="col-md-3">
+                    <div class="form-group"><label>Staff ID <span class="text-danger">*</span></label><input class="form-control" name="staff_code" value="<?= htmlspecialchars($_POST['staff_code'] ?? $staff['staff_code'] ?? staff_code_from_id($staff['id'])) ?>" required></div>
+                </div>
+                <div class="col-md-6">
+                    <div class="form-group"><label>Name</label><input class="form-control" name="name" value="<?= htmlspecialchars($_POST['name'] ?? $staff['name']) ?>" required></div>
+                </div>
+                <div class="col-md-3">
+                    <div class="form-group"><label>Branch <span class="text-danger">*</span></label><select class="form-control" name="branch_id" required <?= $has_login_access ? 'disabled' : '' ?>><option value="">Select Branch</option><?php $current_branch_id = (int)($_POST['branch_id'] ?? $staff['branch_id'] ?? 0); while($branch = mysqli_fetch_assoc($branches_result)){ ?><option value="<?= (int)$branch['id'] ?>" <?= $current_branch_id === (int)$branch['id'] ? 'selected' : '' ?>><?= htmlspecialchars($branch['branch_name']) ?></option><?php } ?></select></div>
+                </div>
+                <div class="col-md-4">
+                    <div class="form-group"><label>Designation</label><select class="form-control" name="designation" id="designation" required><option value="">Select Designation</option><?php foreach($designations as $item){ ?><option value="<?= htmlspecialchars($item) ?>" <?= ($staff['designation'] ?? '') === $item ? 'selected' : '' ?>><?= htmlspecialchars($item) ?></option><?php } ?><option value="__new__">+ Add New Designation</option></select><input class="form-control mt-2" name="new_designation" id="new_designation" placeholder="Enter new designation" style="display:none;"></div>
+                </div>
+                <div class="col-md-4">
+                    <div class="form-group"><label>Salary (BDT)</label><input class="form-control" name="salary" type="number" min="0" step="0.01" value="<?= htmlspecialchars($_POST['salary'] ?? $staff['salary'] ?? '0.00') ?>" required></div>
+                </div>
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label><?= !empty($staff['photo']) ? 'Change Photo' : 'Photo' ?></label>
+                        <div class="d-flex align-items-center">
+                            <?php // The current photo (or the newly chosen one) as a small round picture beside the box. ?>
+                            <img id="staff-photo-preview"<?= !empty($staff['photo']) ? ' src="../' . htmlspecialchars($staff['photo']) . '"' : '' ?> class="mr-2<?= empty($staff['photo']) ? ' d-none' : '' ?>" alt="Staff Photo" style="width:38px;height:38px;object-fit:cover;border-radius:50%;flex:0 0 auto">
+                            <input class="form-control" name="photo" type="file" accept="image/jpeg,image/png,image/webp">
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="form-group"><label>Email</label><input class="form-control" name="email" type="email" value="<?= htmlspecialchars($staff['email'] ?? '') ?>" placeholder="staff@example.com"></div>
+                </div>
+                <div class="col-md-6">
+                    <div class="form-group"><label>Phone</label><input class="form-control" name="phone" value="<?= htmlspecialchars((string)($staff['phone'] ?? '')) ?>"></div>
+                </div>
+                <div class="col-12">
+                    <div class="form-group"><label>Address</label><textarea class="form-control" name="address" rows="2"><?= htmlspecialchars($staff['address'] ?? '') ?></textarea></div>
+                </div>
+            </div>
             <button class="btn btn-primary">Update Staff</button>
             <a href="index.php" class="btn btn-secondary">Back</a>
         </form>

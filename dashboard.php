@@ -1117,6 +1117,33 @@ if ($dashboard_stock_cards) {
 $dashboard_cards[] = ['key' => 'month_sale', 'href' => $dashboard_invoice_list_url, 'color' => 'success', 'icon' => 'fas fa-calendar-check', 'label' => 'This Month Sale', 'value' => 'BDT ' . number_format($month_sales_card), 'row' => 'tray'];
 $dashboard_cards[] = ['key' => 'month_expense', 'href' => 'expenses/index.php', 'color' => 'danger', 'icon' => 'fas fa-file-invoice-dollar', 'label' => 'This Month Expense', 'value' => 'BDT ' . number_format($month_expense), 'row' => 'tray'];
 $dashboard_cards[] = ['key' => 'month_purchases', 'href' => 'purchases/index.php', 'color' => 'warning', 'icon' => 'fas fa-cart-arrow-down', 'label' => 'This Month Purchases', 'value' => 'BDT ' . number_format($month_purchases), 'row' => 'tray'];
+// Staff (branch) login, Inventory & Fashion: the default card layout is
+// top: Wallet Balance, Today's Sale, Today's Expense, Products;
+// bottom: This Month Sale, This Month Expense, Low Stock, Customer Due;
+// tray: This Month Purchases, Vendor Due, Today's Purchases. (Reset Layout returns here.)
+if (is_manager_user() && $dashboard_stock_cards) {
+    $dashboard_branch_layout = [
+        'top' => ['wallet_balance', 'today_sale', 'today_expense', 'customers_products'],
+        'bottom' => ['month_sale', 'month_expense', 'low_stock', 'customer_due'],
+        'tray' => ['month_purchases', 'supplier_due', 'today_purchases'],
+    ];
+    $dashboard_cards_by_key = [];
+    foreach ($dashboard_cards as $dashboard_card) $dashboard_cards_by_key[$dashboard_card['key']] = $dashboard_card;
+    $dashboard_ordered_cards = [];
+    foreach ($dashboard_branch_layout as $dashboard_row => $dashboard_keys) {
+        foreach ($dashboard_keys as $dashboard_key) {
+            if (!isset($dashboard_cards_by_key[$dashboard_key])) continue;
+            $dashboard_card = $dashboard_cards_by_key[$dashboard_key];
+            $dashboard_card['row'] = $dashboard_row;
+            // The Products card opens the branch's My Stock.
+            if ($dashboard_key === 'customers_products') $dashboard_card['href'] = 'sales/stock_product.php';
+            $dashboard_ordered_cards[] = $dashboard_card;
+            unset($dashboard_cards_by_key[$dashboard_key]);
+        }
+    }
+    // Any other card keeps its own place after these.
+    $dashboard_cards = array_merge($dashboard_ordered_cards, array_values($dashboard_cards_by_key));
+}
 
 function dashboard_card_html($card)
 {

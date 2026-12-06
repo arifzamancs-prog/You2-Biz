@@ -54,3 +54,22 @@ function customer_has_transactions($conn, $customer_id, $user_id)
 
     return false;
 }
+
+// Customer Note: an optional note kept with the customer (Add / Edit Customer), shown
+// under the name on the Customer list (see contact_note_helper.php).
+require_once __DIR__ . '/contact_note_helper.php';
+
+function ensure_customer_note_column($conn)
+{
+    ensure_contact_note_column($conn, 'customers', 'customer_note');
+}
+
+function customer_note_field_html($note)
+{
+    return contact_note_field_html('customer_note', $note, 'Write a note about this customer');
+}
+
+function customer_note_from_post()
+{
+    return contact_note_from_post('customer_note');
+}

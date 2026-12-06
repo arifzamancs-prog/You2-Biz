@@ -102,6 +102,30 @@ function active_wallets_result($conn, $user_id)
     );
 }
 
+// Wallets of the branch chosen at the top; "All Branches" lists every branch's wallets
+// (grouped by branch). $include_wallet_id keeps an already chosen wallet in the list.
+function active_wallets_for_view_result($conn, $user_id, $include_wallet_id = 0)
+{
+    $user_id = (int)$user_id;
+    $include_wallet_id = (int)$include_wallet_id;
+    $branch_id = function_exists('selected_branch_id') ? (int)selected_branch_id($conn, false) : 0;
+    ensure_default_cash_wallet($conn, $user_id);
+    $scope = $branch_id > 0
+        ? " AND (w.branch_id={$branch_id}" . ($include_wallet_id > 0 ? " OR w.id={$include_wallet_id}" : '') . ")"
+        : '';
+    return mysqli_query(
+        $conn,
+        "SELECT w.id, w.wallet_name, w.balance, w.is_system, w.branch_id,
+                COALESCE(NULLIF(b.branch_name, ''), 'Head Office') AS branch_name
+         FROM wallets w
+         LEFT JOIN branches b ON b.id=w.branch_id AND b.user_id=w.user_id
+         WHERE w.user_id={$user_id}{$scope}
+         AND (b.id IS NOT NULL OR w.branch_id=0" . ($include_wallet_id > 0 ? " OR w.id={$include_wallet_id}" : '') . ")
+         AND (w.status='active'" . ($include_wallet_id > 0 ? " OR w.id={$include_wallet_id}" : '') . ")
+         ORDER BY COALESCE(b.is_head_office, 1) DESC, branch_name ASC, w.is_system DESC, w.wallet_name ASC"
+    );
+}
+
 function debit_wallet($conn, $wallet_id, $user_id, $amount)
 {
     if (!empty($GLOBALS['stock_request_active']) && $amount > 0) stock_require_wallet($conn, $wallet_id, $user_id, stock_customer_branch($conn));

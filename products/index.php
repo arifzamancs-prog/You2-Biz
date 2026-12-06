@@ -162,7 +162,7 @@ require_once '../includes/sidebar.php';
                     <option value="<?= (int)$filter_id; ?>" <?= $filter_id === $filter_category_id ? 'selected' : ''; ?>><?= htmlspecialchars($filter_name); ?></option>
                 <?php } ?>
             </select>
-            <label for="filter_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Category</label>
+            <label for="filter_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Cat.</label>
             <select id="filter_sub_category" name="sub_category" class="custom-select custom-select-sm mr-2" style="max-width:170px" <?= $filter_category_id === 0 ? 'disabled title="Select a category first"' : ''; ?>>
                 <option value="">All</option>
                 <?php foreach ($filter_sub_categories[$filter_category_id] ?? [] as $filter_sub) { ?>
@@ -180,8 +180,9 @@ require_once '../includes/sidebar.php';
             var form = document.getElementById('product-filter');
             var category = document.getElementById('filter_category');
             var sub = document.getElementById('filter_sub_category');
-            category.addEventListener('change', function () { sub.value = ''; form.submit(); });
-            sub.addEventListener('change', function () { form.submit(); });
+            // With product_filter_ajax.js loaded the list changes without a reload instead.
+            category.addEventListener('change', function () { if (form.dataset.ajaxReady === '1') return; sub.value = ''; form.submit(); });
+            sub.addEventListener('change', function () { if (form.dataset.ajaxReady === '1') return; form.submit(); });
         })();
         </script>
 
@@ -471,6 +472,7 @@ $page_script = '<script>window.PRODUCT_PRICE_EDIT = ' . json_encode(['url' => ap
 <script src="' . htmlspecialchars(app_path('assets/js/product_price_edit.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/product_price_edit.js')) . '"></script>
 <script src="' . htmlspecialchars(app_path('adminlte/plugins/jsbarcode/JsBarcode.code128.min.js')) . '"></script>
 <script>window.BARCODE_PRINT = ' . json_encode($barcode_popup_config, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>
+<script src="' . htmlspecialchars(app_path('assets/js/product_filter_ajax.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/product_filter_ajax.js')) . '"></script>
 <script src="' . htmlspecialchars(app_path('assets/js/barcode_print_popup.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/barcode_print_popup.js')) . '"></script>
 ' . str_replace('__NON_SORTABLE_COLUMNS__', $product_list_non_sortable_columns, <<<'SCRIPT'
 <script>
@@ -483,6 +485,7 @@ $(function () {
     });
     // Category / Sub Category filter on the same line as "Show entries" and "Search".
     $('#product-filter').appendTo('#product-list_wrapper .product-filter-slot');
+    if (window.productFilterAjax) window.productFilterAjax('product-filter', 'product-list');
     $(document).on('click', '.product-delete', async function(){
         if (!confirm('Delete this product?')) return;
         const button=this; button.disabled=true;

@@ -3,6 +3,7 @@
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/printing_helper.php';
+require_once '../includes/branch_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
 
 $user_id = (int)$_SESSION['user_id'];
@@ -166,6 +167,11 @@ $screen_page_padding = $pos_printing
         ? ($custom_top_margin . 'in 18mm 22mm')
         : ($general_printing ? ($general_page_padding_top . ' 18mm 22mm') : '22mm 18mm'));
 $company_logo_url = current_print_company_logo_url($conn);
+// Brands (turned on by Super Admin): the branch's brand name and logo replace the company's.
+if($print_brand = branch_brand_print_identity($conn, (int)$user_id, (int)($receipt['branch_id'] ?? 0))){
+    $account_name = $print_brand['name'];
+    if($print_brand['logo_url'] !== '') $company_logo_url = $print_brand['logo_url'];
+}
 $show_general_company_logo = $general_printing && should_print_company_logo($conn) && $company_logo_url !== '';
 
 ?>

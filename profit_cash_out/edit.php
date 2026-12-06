@@ -101,7 +101,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
     $entry['note'] = $note;
 }
 
-$wallets = active_wallets_result($conn, $user_id);
+$wallets = active_wallets_for_view_result($conn, $user_id, (int)$entry['wallet_id']);
 
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
@@ -124,7 +124,7 @@ require_once '../includes/sidebar.php';
                     <option value="">Select Wallet</option>
                     <?php while($wallet = mysqli_fetch_assoc($wallets)){ ?>
                         <option value="<?= (int)$wallet['id']; ?>" <?= (int)$entry['wallet_id'] === (int)$wallet['id'] ? 'selected' : ''; ?>>
-                            <?= htmlspecialchars($wallet['wallet_name']); ?> - BDT <?= number_format((float)$wallet['balance'], 2); ?>
+                            <?= htmlspecialchars($wallet['wallet_name']); ?> — <?= htmlspecialchars($wallet['branch_name']); ?> — BDT <?= number_format((float)$wallet['balance'], 2); ?>
                         </option>
                     <?php } ?>
                 </select>
@@ -146,4 +146,15 @@ require_once '../includes/sidebar.php';
         <a href="index.php" class="btn btn-secondary">Back</a>
     </form>
 </div>
-<?php require_once '../includes/footer.php'; ?>
+<?php
+$page_script = ($page_script ?? '') . <<<'HTML'
+<script>
+// Wallet box: type to find a wallet (all branches' wallets when All Branches is chosen).
+$(function () {
+    var box = $('select[name="wallet_id"]');
+    if (box.length && $.fn.select2) box.select2({theme: 'bootstrap4', width: '100%', placeholder: 'Search wallet or branch'});
+});
+</script>
+HTML;
+require_once '../includes/footer.php';
+?>

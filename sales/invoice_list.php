@@ -423,9 +423,10 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                         #example1 .invoice-list-no { width: 160px; min-width: 150px; }
                         #example1 .invoice-list-products { min-width: 220px; }
                         #example1 .invoice-list-status { width: 170px; }
-                        #example1 .invoice-list-date { width: 105px; min-width: 100px; white-space: nowrap; }
-                        #example1 .invoice-list-amount { width: 120px; min-width: 100px; }
-                        #example1 .invoice-list-wallet { min-width: 110px; }
+                        /* Date, Total, Paid and Wallet only as wide as they need; Product takes the rest. */
+                        #example1 .invoice-list-date { width: 1%; min-width: 95px; white-space: nowrap; }
+                        #example1 .invoice-list-amount { width: 1%; min-width: 80px; white-space: nowrap; }
+                        #example1 .invoice-list-wallet { width: 1%; min-width: 90px; }
                         #example1 .invoice-list-action { width: 1%; white-space: nowrap; }
                     </style>
 

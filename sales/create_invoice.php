@@ -16,6 +16,7 @@ require_once '../includes/branch_context_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/project_package_helper.php';
 require_once '../includes/service_warranty_helper.php';
+require_once '../includes/partner_shop_helper.php';
 invoice_warranty_prepare($conn);
 
 $user_id = $_SESSION['user_id'];
@@ -97,6 +98,11 @@ $products = mysqli_query(
      AND p.status='active'" . restaurant_catalog_scope_sql($conn, 'p', true) . "
      ORDER BY p.product_name"
 );
+
+/* Partner Shop (Inventory & Sales): bring a product that is out of stock from a neighbouring shop. */
+
+$partner_shop_on = partner_shop_enabled($conn, $user_id) && empty($exchange_invoice);
+if($partner_shop_on) ensure_partner_shop_schema($conn, $user_id);
 
 /* Barcode scanner (Inventory & Sales, Fashion Retail): label barcodes and product Codes lead to the product (and variant). */
 
@@ -580,10 +586,18 @@ require_once '../includes/sidebar.php';
 
                     <td class="stock-column">
 
+                        <?php if($partner_shop_on){ ?>
+                        <?php // Out of stock here? Bring it from a Partner Shop (neighbouring shop) and sell it. ?>
+                        <div class="d-flex align-items-center">
+                            <input type="text" class="form-control stock" readonly>
+                            <button type="button" class="btn btn-outline-primary btn-sm ml-1 partner-bring-btn" title="Bring from Partner Shop" aria-label="Bring from Partner Shop"><i class="fas fa-store"></i></button>
+                        </div>
+                        <?php }else{ ?>
                         <input
                             type="text"
                             class="form-control stock"
                             readonly>
+                        <?php } ?>
 
                     </td>
 
@@ -1956,7 +1970,8 @@ document.addEventListener("DOMContentLoaded", function(){
 });
 </script>
 
-' . ($barcode_scan_enabled ? barcode_scan_script($barcode_lookup) : '');
+' . ($barcode_scan_enabled ? barcode_scan_script($barcode_lookup) : '')
+    . ($partner_shop_on ? partner_bring_invoice_script() : '');
 ?>
 <?= invoice_warranty_script($conn, (int)$user_id); ?>
 

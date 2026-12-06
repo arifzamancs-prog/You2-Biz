@@ -401,8 +401,8 @@ require_once '../includes/sidebar.php';
 
                 <div class="col-md-6">
                     <div class="form-group">
-                        <label>Sub Category</label>
-                        <select name="sub_category" id="sub_category" class="form-control" data-selected="<?= htmlspecialchars((string)($form_data['sub_category'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"><option value="">Select sub category</option></select>
+                        <label>Sub Cat.</label>
+                        <select name="sub_category" id="sub_category" class="form-control" data-selected="<?= htmlspecialchars((string)($form_data['sub_category'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"><option value="">Select Sub Cat.</option></select>
                     </div>
                 </div>
 
@@ -629,7 +629,7 @@ const savedVariantQuantities=<?= json_encode($form_data['variant_opening_qty'] ?
 function syncVariants(){
   const option=category.options[category.selectedIndex]; let variants=[];
   let subCategories=[]; try{subCategories=JSON.parse(option.dataset.subCategories||'[]')}catch(e){}
-  subCategory.innerHTML='<option value="">'+(subCategories.length?'Select sub category':'No sub category')+'</option>';
+  subCategory.innerHTML='<option value="">'+(subCategories.length?'Select Sub Cat.':'No Sub Cat.')+'</option>';
   subCategories.forEach(name=>{const item=document.createElement('option');item.value=name;item.textContent=name;if(name===subCategory.dataset.selected)item.selected=true;subCategory.appendChild(item);});
   subCategory.disabled=subCategories.length===0;
   subCategory.closest('.col-md-6').classList.toggle('d-none',subCategories.length===0);

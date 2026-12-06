@@ -4,12 +4,16 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/contact_unique_helper.php';
 require_once '../includes/supplier_helper.php';
+require_once '../includes/contact_note_helper.php';
 
 $user_id = $_SESSION['user_id'];
 
 $id = (int)$_POST['id'];
 $phone = trim($_POST['phone'] ?? '');
 $email = trim($_POST['email'] ?? '');
+$supplier_note = contact_note_from_post('supplier_note');
+$supplier_note_value = $supplier_note !== '' ? $supplier_note : null;
+ensure_contact_note_column($conn, 'suppliers', 'supplier_note');
 $duplicate_message = '';
 $supplier_ids_enabled = supplier_uses_auto_code($conn, $user_id);
 $supplier_code = trim((string)($_POST['supplier_code'] ?? ''));
@@ -40,7 +44,8 @@ $sql = "UPDATE suppliers SET
             supplier_name=?,
             phone=?,
             email=?,
-            address=?
+            address=?,
+            supplier_note=?
 
         WHERE id=?
         AND user_id=?";
@@ -51,12 +56,13 @@ mysqli_stmt_bind_param(
 
     $stmt,
 
-    "ssssii",
+    "sssssii",
 
     $_POST['supplier_name'],
     $phone,
     $email,
     $_POST['address'],
+    $supplier_note_value,
     $id,
     $user_id
 

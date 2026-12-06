@@ -1105,9 +1105,9 @@ document.addEventListener("DOMContentLoaded", function () {
     var serialProducts = ' . json_encode((object)$serial_products) . ';
     var stockSerials = ' . json_encode((object)$stock_serials, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
     // Save is blocked until each serial product line has matching serials, one per piece
-    // (as many as are in stock when fewer).
+    // (as many as are in stock when fewer). Create Invoice: #productTable; Edit Invoice: #edit-invoice-items.
     document.addEventListener("submit", function (e) {
-        var table = e.target.querySelector && e.target.querySelector("#productTable"); if (!table) return;
+        var table = e.target.querySelector && e.target.querySelector("#productTable, #edit-invoice-items"); if (!table) return;
         var used = {}; var problem = ""; var badField = null;
         table.querySelectorAll("tbody tr").forEach(function (row) {
             if (problem) return;

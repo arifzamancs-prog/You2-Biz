@@ -125,49 +125,76 @@ require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 ?>
+<style>
+    /* Compact form: fits on one screen without scrolling. */
+    .staff-form .form-group{margin-bottom:.6rem}
+    .staff-form label{margin-bottom:.2rem}
+</style>
 <div class="card">
-    <div class="card-header"><h3 class="card-title">Create Staff</h3></div>
-    <div class="card-body">
-        <?php if($message !== ''){ ?><div class="alert alert-<?= htmlspecialchars($message_type); ?>"><?= htmlspecialchars($message); ?></div><?php } ?>
-        <form method="post" enctype="multipart/form-data">
-            <div class="form-group">
-                <label>Staff ID <span class="text-danger">*</span></label>
-                <input class="form-control" name="staff_code" id="staff_code" value="<?= htmlspecialchars($staff_code); ?>" required>
-                <small class="text-muted d-block mt-2">
-                    Last created Staff ID:
-                    <?= $last_staff_code !== '' ? '<strong>' . htmlspecialchars($last_staff_code) . '</strong>' : 'No staff ID created yet.'; ?>
-                </small>
-                <small id="staff_code_status" class="d-block mt-1 text-muted"><?= $staff_code !== '' && $last_staff_code !== '' ? 'The next ID is filled in; you can change it.' : 'Type a new Staff ID to check availability.'; ?></small>
+    <div class="card-header py-2"><h3 class="card-title">Create Staff</h3></div>
+    <div class="card-body py-3">
+        <?php if($message !== ''){ ?><div class="alert alert-<?= htmlspecialchars($message_type); ?> py-2"><?= htmlspecialchars($message); ?></div><?php } ?>
+        <form method="post" enctype="multipart/form-data" class="staff-form">
+            <div class="row">
+                <div class="col-md-3">
+                    <div class="form-group">
+                        <label>Staff ID <span class="text-danger">*</span></label>
+                        <input class="form-control" name="staff_code" id="staff_code" value="<?= htmlspecialchars($staff_code); ?>" required>
+                        <?php // Empty until the ID is typed: then "available", "already exists" or "required". ?>
+                        <small id="staff_code_status" class="d-block mt-1 text-muted"></small>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="form-group"><label>Name</label><input class="form-control" name="name" value="<?= htmlspecialchars($_POST['name'] ?? ''); ?>" required></div>
+                </div>
+                <div class="col-md-3">
+                    <div class="form-group">
+                        <label>Branch <span class="text-danger">*</span></label>
+                        <select class="form-control" name="branch_id" required>
+                            <option value="">Select Branch</option>
+                            <?php while($branch = mysqli_fetch_assoc($branches_result)){ ?>
+                                <option value="<?= (int)$branch['id']; ?>" <?= (int)($_POST['branch_id'] ?? 0) === (int)$branch['id'] ? 'selected' : ''; ?>>
+                                    <?= htmlspecialchars($branch['branch_name']); ?>
+                                </option>
+                            <?php } ?>
+                        </select>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Designation</label>
+                        <select class="form-control" name="designation" id="designation" required>
+                            <option value="">Select Designation</option>
+                            <?php foreach($designations as $item){ ?>
+                                <option value="<?= htmlspecialchars($item) ?>" <?= ($_POST['designation'] ?? '') === $item ? 'selected' : ''; ?>><?= htmlspecialchars($item) ?></option>
+                            <?php } ?>
+                            <option value="__new__">+ Add New Designation</option>
+                        </select>
+                        <input class="form-control mt-2" name="new_designation" id="new_designation" placeholder="Enter new designation" style="display:none;">
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="form-group"><label>Salary (BDT)</label><input class="form-control" name="salary" type="number" min="0" step="0.01" value="<?= htmlspecialchars($_POST['salary'] ?? '0.00') ?>" required></div>
+                </div>
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Photo</label>
+                        <div class="d-flex align-items-center">
+                            <img id="staff-photo-preview" class="d-none mr-2" alt="Selected staff photo" style="width:38px;height:38px;object-fit:cover;border-radius:50%;flex:0 0 auto">
+                            <input class="form-control" name="photo" type="file" accept="image/jpeg,image/png,image/webp">
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="form-group"><label>Email</label><input class="form-control" name="email" type="email" placeholder="staff@example.com" value="<?= htmlspecialchars($_POST['email'] ?? ''); ?>"></div>
+                </div>
+                <div class="col-md-6">
+                    <div class="form-group"><label>Phone</label><input class="form-control" name="phone" value="<?= htmlspecialchars($_POST['phone'] ?? ''); ?>"></div>
+                </div>
+                <div class="col-12">
+                    <div class="form-group"><label>Address</label><textarea class="form-control" name="address" rows="2"><?= htmlspecialchars($_POST['address'] ?? ''); ?></textarea></div>
+                </div>
             </div>
-            <div class="form-group"><label>Photo</label><input class="form-control" name="photo" type="file" accept="image/jpeg,image/png,image/webp"><img id="staff-photo-preview" class="d-none mt-2" alt="Selected staff photo" style="width:90px;height:90px;object-fit:cover;border-radius:50%;"></div>
-            <div class="form-group"><label>Name</label><input class="form-control" name="name" value="<?= htmlspecialchars($_POST['name'] ?? ''); ?>" required></div>
-            <div class="form-group"><label>Email</label><input class="form-control" name="email" type="email" placeholder="staff@example.com" value="<?= htmlspecialchars($_POST['email'] ?? ''); ?>"></div>
-            <div class="form-group"><label>Phone</label><input class="form-control" name="phone" value="<?= htmlspecialchars($_POST['phone'] ?? ''); ?>"></div>
-            <div class="form-group"><label>Address</label><textarea class="form-control" name="address" rows="2"><?= htmlspecialchars($_POST['address'] ?? ''); ?></textarea></div>
-            <div class="form-group">
-                <label>Designation</label>
-                <select class="form-control" name="designation" id="designation" required>
-                    <option value="">Select Designation</option>
-                    <?php foreach($designations as $item){ ?>
-                        <option value="<?= htmlspecialchars($item) ?>"><?= htmlspecialchars($item) ?></option>
-                    <?php } ?>
-                    <option value="__new__">+ Add New Designation</option>
-                </select>
-                <input class="form-control mt-2" name="new_designation" id="new_designation" placeholder="Enter new designation" style="display:none;">
-                <small class="text-muted d-block mt-2">Default 4 designations sob company automatic pabe. Custom designation add kora jabe.</small>
-            </div>
-            <div class="form-group">
-                <label>Branch <span class="text-danger">*</span></label>
-                <select class="form-control" name="branch_id" required>
-                    <option value="">Select Branch</option>
-                    <?php while($branch = mysqli_fetch_assoc($branches_result)){ ?>
-                        <option value="<?= (int)$branch['id']; ?>" <?= (int)($_POST['branch_id'] ?? 0) === (int)$branch['id'] ? 'selected' : ''; ?>>
-                            <?= htmlspecialchars($branch['branch_name']); ?>
-                        </option>
-                    <?php } ?>
-                </select>
-            </div>
-            <div class="form-group"><label>Salary (BDT)</label><input class="form-control" name="salary" type="number" min="0" step="0.01" value="<?= htmlspecialchars($_POST['salary'] ?? '0.00') ?>" required></div>
             <button class="btn btn-primary">Save Staff</button>
             <a href="index.php" class="btn btn-secondary">Back</a>
         </form>
@@ -238,7 +265,6 @@ function updateStaffCodeStatus() {
 
 staffCode.addEventListener('input', updateStaffCodeStatus);
 staffCode.addEventListener('blur', updateStaffCodeStatus);
-updateStaffCodeStatus();
 (function(){const input=document.querySelector('input[name="photo"][type="file"]'),preview=document.getElementById('staff-photo-preview');if(!input||!preview)return;const original=preview.getAttribute('src')||'';let objectUrl='';input.addEventListener('change',function(){if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl='';}const file=input.files&&input.files[0];if(file&&/^image\//.test(file.type)){objectUrl=URL.createObjectURL(file);preview.src=objectUrl;preview.classList.remove('d-none');}else if(original){preview.src=original;preview.classList.remove('d-none');}else{preview.removeAttribute('src');preview.classList.add('d-none');}});})();
 </script>
 <?php require_once '../includes/footer.php'; ?>

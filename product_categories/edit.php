@@ -223,7 +223,7 @@ require_once '../includes/sidebar.php';
 
             <?php if (!restaurant_catalog_enabled($conn, $user_id)) { ?>
             <div class="form-group">
-                <label>Sub Category <small class="text-muted">(Optional)</small></label>
+                <label>Sub Cat. <small class="text-muted">(Optional)</small></label>
                 <input type="hidden" name="sub_category_options" id="sub_category_options" value="<?= htmlspecialchars($category['sub_category'] ?? ''); ?>">
                 <div class="input-group">
                     <input type="text" id="sub_category_value" class="form-control" placeholder="Type a sub category">

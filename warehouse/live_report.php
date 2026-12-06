@@ -247,7 +247,7 @@ require_once '../includes/header.php'; require_once '../includes/navbar.php'; re
 <div class="live-print-meta" id="live-print-meta"></div>
 <div class="form-row report-controls">
 <div class="col-md-2"><label for="live-category">Category</label><select id="live-category" class="form-control"><option value="">All categories</option></select></div>
-<div class="col-md-2"><label for="live-sub-category">Sub Category</label><select id="live-sub-category" class="form-control"><option value="">All sub categories</option></select></div>
+<div class="col-md-2"><label for="live-sub-category">Sub Cat.</label><select id="live-sub-category" class="form-control"><option value="">All Sub Cat.</option></select></div>
 <div class="col-md-2"><label for="live-product">Product</label><select id="live-product" class="form-control"><option value="">All products</option></select></div>
 <div class="col-md-2"><label for="live-branch">Branch</label><select id="live-branch" class="form-control"><option value="">All locations</option></select></div>
 <div class="col-md-4"><label for="live-metric">Matrix values</label><select id="live-metric" class="form-control"><option value="on_hand">On Hand</option><option value="pos">Total Stock</option><option value="damaged">Damaged</option><option value="transit">In Transit</option></select></div>

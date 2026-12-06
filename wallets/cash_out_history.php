@@ -43,8 +43,10 @@ require_once '../includes/sidebar.php';
         <h3 class="card-title">Wallet Cash Out History <small class="text-muted">— <?= htmlspecialchars($branch_label) ?></small></h3>
     </div>
     <div class="card-body">
+        <?php // SL, Transaction No., Date, Wallet and Amount only as wide as they need; Note takes the rest. ?>
+        <style>#example1 th:nth-child(-n+5),#example1 td:nth-child(-n+5){white-space:nowrap}#example1 th:nth-child(1){width:7%}#example1 th:nth-child(2){width:1%}#example1 th:nth-child(3){width:12%}#example1 th:nth-child(4){width:18%}#example1 th:nth-child(5){width:16%}#example1 th:nth-child(6){min-width:200px}</style>
         <table id="example1" class="table table-bordered table-striped">
-            <thead><tr><th>SL</th><th>Transaction No.</th><th>Date</th><th>Wallet</th><th>Amount</th><th>Note</th></tr></thead>
+            <thead><tr><th class="co-tight">SL</th><th class="co-tight">Transaction No.</th><th class="co-tight">Date</th><th class="co-tight">Wallet</th><th class="co-tight">Amount</th><th class="co-note">Note</th></tr></thead>
             <tbody>
             <?php $sl = 1; while ($row = mysqli_fetch_assoc($history)) { ?>
                 <tr>

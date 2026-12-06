@@ -7,6 +7,7 @@ require_once '../includes/db.php';
 require_once '../includes/branch_context_helper.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/printing_helper.php';
+require_once '../includes/branch_helper.php';
 require_once '../includes/paid_wallet_helper.php';
 require_once '../includes/print_promo_helper.php';
 require_once '../libraries/fpdf/fpdf.php';
@@ -62,6 +63,12 @@ $company_name = $clean($profile['name'] ?? '') ?: 'Company';
 $company_address = $clean($profile['address'] ?? '');
 $company_phone = $clean($profile['phone'] ?? '');
 $company_email = $clean($profile['email'] ?? '');
+$company_logo_file = '';
+// Brands (turned on by Super Admin): the branch's brand name replaces the company's.
+if ($print_brand = branch_brand_print_identity($conn, $user_id, (int)($invoice['branch_id'] ?? 0))) {
+    $company_name = $clean($print_brand['name']);
+    $company_logo_file = $print_brand['logo_file'];
+}
 if ($branch_contact = printing_branch_contact($conn, (int)($invoice['branch_id'] ?? 0))) {
     $company_address = $branch_contact['address'];
     $company_phone = $branch_contact['phone'];
@@ -117,9 +124,15 @@ $pdf->AddPage();
 $pdf->SetFillColor(20, 121, 232);
 $pdf->Rect(10, 10, 190, 3, 'F');
 $pdf->SetY(18);
+// A brand logo (JPG, PNG or GIF) sits left of the brand name.
+$name_x = 10;
+if ($company_logo_file !== '' && in_array(strtolower(pathinfo($company_logo_file, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png', 'gif'], true)) {
+    try { $pdf->Image($company_logo_file, 10, 16, 0, 12); $name_x = 25; } catch (Throwable $e) {}
+}
+$pdf->SetX($name_x);
 $pdf->SetFont('Arial', 'B', 18);
 $pdf->SetTextColor(33, 37, 41);
-$pdf->Cell(120, 9, $txt($company_name), 0, 0);
+$pdf->Cell(130 - $name_x, 9, $txt($company_name), 0, 0);
 $pdf->SetTextColor(20, 121, 232);
 $pdf->Cell(70, 9, 'INVOICE', 0, 1, 'R');
 

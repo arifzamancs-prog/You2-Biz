@@ -25,6 +25,8 @@ require_once '../includes/air_ticket_helper.php';
 require_once '../includes/stock_module_helper.php';
 require_once '../includes/lead_management_helper.php';
 require_once '../includes/bill_reminder_helper.php';
+require_once '../includes/partner_shop_flag_helper.php';
+require_once '../includes/branch_helper.php';
 
 require_super_admin_user();
 bill_reminder_ensure_columns($conn);
@@ -33,6 +35,7 @@ require_once '../includes/eshop_helper.php';
 ensure_eshop_table($conn);
 if(empty($_SESSION['eshop_csrf'])) $_SESSION['eshop_csrf'] = bin2hex(random_bytes(32));
 ensure_multi_branch_column($conn);
+ensure_partner_shop_flag_column($conn);
 ensure_air_ticket_column($conn);
 ensure_stock_module_feature_column($conn);
 if (empty($_SESSION['multi_branch_csrf'])) {
@@ -589,6 +592,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             super_admin_flash_and_redirect('Unable to update Multi Branch.', 'danger');
         }
         super_admin_flash_and_redirect('Multi Branch is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
+    // Partner Shop: off by default; only an Inventory & Sales company can have it on.
+    if ($form_action === 'update_partner_shop') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['partner_shop_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Partner Shop status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $type_stmt = mysqli_prepare($conn, "SELECT company_type FROM users WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($type_stmt, 'i', $company_id);
+        mysqli_stmt_execute($type_stmt);
+        $type_row = mysqli_fetch_assoc(mysqli_stmt_get_result($type_stmt));
+        if (!$type_row) {
+            super_admin_flash_and_redirect('Company not found.', 'danger');
+        }
+        if ($enabled && normalize_company_type($type_row['company_type'] ?? '') !== 'Stock Product') {
+            super_admin_flash_and_redirect('Partner Shop is only for Inventory & Sales companies.', 'danger');
+        }
+        $stmt = mysqli_prepare($conn, "UPDATE users SET partner_shop_enabled=? WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
+        if (!mysqli_stmt_execute($stmt)) {
+            super_admin_flash_and_redirect('Unable to update Partner Shop.', 'danger');
+        }
+        super_admin_flash_and_redirect('Partner Shop is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
+    // Branch Brands: off by default; only Inventory & Sales / Fashion retail with Multi Branch.
+    if ($form_action === 'update_branch_brands') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['branch_brands_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Brand status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $type_stmt = mysqli_prepare($conn, "SELECT id FROM users WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($type_stmt, 'i', $company_id);
+        mysqli_stmt_execute($type_stmt);
+        if (!mysqli_fetch_assoc(mysqli_stmt_get_result($type_stmt))) {
+            super_admin_flash_and_redirect('Company not found.', 'danger');
+        }
+        if ($enabled && !branch_brands_available($conn, $company_id)) {
+            super_admin_flash_and_redirect('Brands are only for Inventory & Sales or Fashion companies with Multi Branch active.', 'danger');
+        }
+        if (!branch_brands_set_enabled($conn, $company_id, $enabled)) {
+            super_admin_flash_and_redirect('Unable to update Brands.', 'danger');
+        }
+        super_admin_flash_and_redirect('Branch Brands are now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
 
@@ -1333,6 +1389,7 @@ $sql = "SELECT
             u.name,
             u.company_type,
             u.multi_branch_enabled,
+            u.partner_shop_enabled,
             u.air_ticket_enabled,
             u.email,
             u.phone,
@@ -1379,6 +1436,7 @@ $sql = "SELECT
             u.name,
             u.company_type,
             u.multi_branch_enabled,
+            u.partner_shop_enabled,
             u.air_ticket_enabled,
             u.email,
             u.phone,
@@ -1667,14 +1725,16 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 
+<div id="sa-flash-slot">
 <?php if($message){ ?>
     <div class="alert alert-<?= htmlspecialchars($message_type); ?>">
         <?= htmlspecialchars($message); ?>
     </div>
 <?php } ?>
+</div>
 
 <?php if(!empty($waiting_pricing_requests)){ ?>
-    <div class="card">
+    <div class="card" id="sa-requests-card">
         <div class="card-header">
             <h3 class="card-title">Subscription Requests</h3>
         </div>
@@ -1850,7 +1910,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     ];
                 ?>
                     <?php $sa_row_shop = eshop_company_settings($conn, (int)$row['id']); ?>
-                    <tr data-online="<?= !empty($row['is_online']) ? '1' : '0'; ?>" data-recent="<?= !empty($row['is_recent']) ? '1' : '0'; ?>" data-idle="<?= !empty($row['is_idle']) ? '1' : '0'; ?>" data-idle3="<?= !empty($row['is_idle3']) ? '1' : '0'; ?>" data-sub="<?= htmlspecialchars(sa_subscription_state($row)); ?>"
+                    <tr data-company-id="<?= (int)$row['id']; ?>" data-online="<?= !empty($row['is_online']) ? '1' : '0'; ?>" data-recent="<?= !empty($row['is_recent']) ? '1' : '0'; ?>" data-idle="<?= !empty($row['is_idle']) ? '1' : '0'; ?>" data-idle3="<?= !empty($row['is_idle3']) ? '1' : '0'; ?>" data-sub="<?= htmlspecialchars(sa_subscription_state($row)); ?>"
                         data-type="<?= htmlspecialchars(normalize_company_type($row['company_type'] ?? 'Housing')); ?>" data-mb="<?= !empty($row['multi_branch_enabled']) ? '1' : '0'; ?>" data-br="<?= !empty($row['bill_reminder_enabled']) ? '1' : '0'; ?>" data-eshop="<?= !empty($sa_row_shop['enabled']) ? '1' : '0'; ?>">
                         <td class="sa-company-cell">
                             <div class="sa-company">
@@ -1914,6 +1974,42 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </div>
                                     </div>
                                 </form>
+                                <?php if (in_array($company_type, ['Stock Product', 'Fashion house'], true) && !empty($row['multi_branch_enabled'])) { $sa_brands_on = branch_brands_setting_on($conn, (int)$row['id']); ?>
+                                <?php // Branch Brands: shown once Multi Branch is active for an Inventory / Fashion company. ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_branch_brands">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label>Branch Brands</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="branch_brands_enabled" class="form-control">
+                                            <option value="1" <?= $sa_brands_on ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= !$sa_brands_on ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Branch Brands"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <?php } ?>
+                                <?php if ($company_type === 'Stock Product') { ?>
+                                <?php // Partner Shop (neighbouring-shop trading): Inventory & Sales only, off until turned on here. ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_partner_shop">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label>Partner Shop</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="partner_shop_enabled" class="form-control">
+                                            <option value="1" <?= !empty($row['partner_shop_enabled']) ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= empty($row['partner_shop_enabled']) ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Partner Shop"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <?php } ?>
                             </div>
                         </td>
                         <td class="sa-contact">
@@ -2495,6 +2591,7 @@ $.fn.tooltip = window.dashBsTooltip;
 $.fn.button = window.dashBsButton;
 </script>
 <script src="' . htmlspecialchars(app_path('assets/js/dashboard_layout.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/dashboard_layout.js')) . '"></script>
+<script src="' . htmlspecialchars(app_path('assets/js/super_admin_ajax.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/super_admin_ajax.js')) . '"></script>
 <script>
 $(function () {
     if (window.DashboardLayout) {

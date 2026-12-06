@@ -894,12 +894,11 @@ td{
     </section>
 
     <table class="items purchase-items">
-        <colgroup><col style="width:6%"><col style="width:36%"><col style="width:18%"><col style="width:9%"><col style="width:14%"><col style="width:17%"></colgroup>
+        <colgroup><col style="width:6%"><col style="width:38%"><col style="width:16%"><col style="width:20%"><col style="width:20%"></colgroup>
         <thead>
         <tr>
             <th>SL</th>
             <th>Product</th>
-            <th>Category</th>
             <th class="text-right">Qty</th>
             <th class="text-right">Cost</th>
             <th class="text-right">Total</th>
@@ -908,7 +907,7 @@ td{
         <tbody>
         <?php if(empty($items)){ ?>
         <tr>
-            <td colspan="6" class="text-center muted">No purchase items found.</td>
+            <td colspan="5" class="text-center muted">No purchase items found.</td>
         </tr>
         <?php } ?>
 
@@ -916,7 +915,6 @@ td{
         <tr>
             <td><?= $line_no; ?></td>
             <td><?= htmlspecialchars($item['product_name']); ?><?php if(!empty($item['variant_summary'])){ ?><small class="muted product-variants"><?= htmlspecialchars($item['variant_summary']); ?></small><?php } ?></td>
-            <td><?= htmlspecialchars($item['category_name'] ?: '—'); ?><?php if(!empty($item['sub_category'])){ ?><small class="muted"><br><?= htmlspecialchars($item['sub_category']); ?></small><?php } ?></td>
             <td class="text-right"><?= number_format($item['quantity'],0); ?></td>
             <td class="text-right">BDT <?= number_format($item['unit_cost'],2); ?></td>
             <td class="text-right">BDT <?= number_format($item['total_cost'],2); ?></td>

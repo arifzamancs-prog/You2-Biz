@@ -1,0 +1,468 @@
+<?php
+
+/*
+ * Partner Shop (Inventory & Sales): a neighbouring shop the company trades stock with.
+ *
+ * A partner is one Vendor + one Customer record joined in partner_shops:
+ * - Bringing a product from the partner is a due purchase from its vendor record; the stock
+ *   lands in the selling branch, so an invoice sells it at once and FIFO gives the profit.
+ * - Giving a product to the partner is a normal sales invoice to its customer record.
+ * - Cash settles both sides: paying the partner clears its purchases oldest first, and
+ *   receiving from it is the normal customer Due Payment.
+ */
+
+require_once __DIR__ . '/partner_shop_flag_helper.php';
+require_once __DIR__ . '/stock_module_helper.php';
+require_once __DIR__ . '/supplier_helper.php';
+require_once __DIR__ . '/contact_code_helper.php';
+require_once __DIR__ . '/contact_unique_helper.php';
+require_once __DIR__ . '/input_validation_helper.php';
+require_once __DIR__ . '/fifo_inventory_helper.php';
+require_once __DIR__ . '/product_category_helper.php';
+require_once __DIR__ . '/transaction_helper.php';
+require_once __DIR__ . '/wallet_helper.php';
+require_once __DIR__ . '/expense_helper.php';
+require_once __DIR__ . '/product_serial_helper.php';
+require_once __DIR__ . '/customer_opening_due_helper.php';
+
+
+// Runs before any transaction (CREATE / ALTER TABLE would commit it).
+function ensure_partner_shop_schema($conn, $user_id)
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    mysqli_query($conn, "CREATE TABLE IF NOT EXISTS partner_shops (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        branch_id INT NOT NULL DEFAULT 0,
+        supplier_id INT NOT NULL,
+        customer_id INT NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'active',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_partner_supplier (user_id, supplier_id),
+        UNIQUE KEY uq_partner_customer (user_id, customer_id),
+        KEY idx_partner_branch (user_id, branch_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    ensure_supplier_code_column($conn);
+    ensure_contact_code_columns($conn);
+    ensure_fifo_inventory_tables($conn);
+    ensure_expense_support_tables($conn, (int)$user_id);
+    ensure_customer_opening_due_tables($conn);
+    product_serial_schema($conn);
+}
+
+function partner_shop_select_sql()
+{
+    return "SELECT ps.id, ps.branch_id, ps.supplier_id, ps.customer_id, ps.status, ps.created_at,
+                   s.supplier_name AS name, s.supplier_code, s.phone, s.address,
+                   c.customer_name, c.customer_code, b.branch_name
+            FROM partner_shops ps
+            INNER JOIN suppliers s ON s.id=ps.supplier_id AND s.user_id=ps.user_id
+            INNER JOIN customers c ON c.id=ps.customer_id AND c.user_id=ps.user_id
+            LEFT JOIN branches b ON b.id=ps.branch_id AND b.user_id=ps.user_id";
+}
+
+// Partners of one branch (0 = every branch).
+function partner_shop_list($conn, $user_id, $branch_id = 0)
+{
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $sql = partner_shop_select_sql() . " WHERE ps.user_id={$user_id} AND ps.status='active'"
+        . ($branch_id > 0 ? " AND ps.branch_id={$branch_id}" : '')
+        . " ORDER BY s.supplier_name ASC";
+    $result = mysqli_query($conn, $sql);
+    return $result ? mysqli_fetch_all($result, MYSQLI_ASSOC) : [];
+}
+
+function partner_shop_get($conn, $user_id, $partner_id)
+{
+    $user_id = (int)$user_id;
+    $partner_id = (int)$partner_id;
+    $result = mysqli_query($conn, partner_shop_select_sql() . " WHERE ps.user_id={$user_id} AND ps.id={$partner_id} AND ps.status='active' LIMIT 1");
+    return $result ? (mysqli_fetch_assoc($result) ?: null) : null;
+}
+
+/*
+ * New partner. $supplier_id / $customer_id link an existing vendor / customer; 0 creates one
+ * from the name, phone and address. Returns the partner id.
+ */
+function partner_shop_create($conn, $user_id, $branch_id, $name, $phone, $address, $supplier_id = 0, $customer_id = 0)
+{
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $supplier_id = (int)$supplier_id;
+    $customer_id = (int)$customer_id;
+    $name = normalize_person_name((string)$name);
+    $phone = normalize_phone_input((string)$phone);
+    $address = trim((string)$address);
+
+    if ($supplier_id > 0) {
+        $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT id, supplier_name, phone, address FROM suppliers WHERE id={$supplier_id} AND user_id={$user_id} LIMIT 1"));
+        if (!$row) throw new RuntimeException(supplier_display_text('Selected supplier was not found.'));
+        if ($name === '') $name = (string)$row['supplier_name'];
+        if ($phone === '') $phone = (string)($row['phone'] ?? '');
+        if ($address === '') $address = (string)($row['address'] ?? '');
+    }
+    if ($customer_id > 0) {
+        $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT id, customer_name, phone, address FROM customers WHERE id={$customer_id} AND user_id={$user_id} LIMIT 1"));
+        if (!$row) throw new RuntimeException('Selected customer was not found.');
+        if ($name === '') $name = (string)$row['customer_name'];
+        if ($phone === '') $phone = (string)($row['phone'] ?? '');
+        if ($address === '') $address = (string)($row['address'] ?? '');
+    }
+    if (($error = validate_person_name($name, 'Shop name')) !== '') throw new RuntimeException($error);
+    if ($phone !== '' && ($error = validate_phone_input($phone, 'Phone')) !== '') throw new RuntimeException($error);
+
+    foreach (['supplier_id' => $supplier_id, 'customer_id' => $customer_id] as $column => $id) {
+        if ($id > 0 && mysqli_fetch_assoc(mysqli_query($conn, "SELECT id FROM partner_shops WHERE user_id={$user_id} AND {$column}={$id} LIMIT 1"))) {
+            throw new RuntimeException($column === 'supplier_id'
+                ? supplier_display_text('This supplier is already a Partner Shop.')
+                : 'This customer is already a Partner Shop.');
+        }
+    }
+
+    $duplicate_message = '';
+    if ($supplier_id <= 0 && $phone !== '' && contact_has_duplicate_in_table($conn, 'suppliers', supplier_display_text('Supplier'), 'phone', $phone, 0, $duplicate_message, $user_id)) {
+        throw new RuntimeException($duplicate_message . ' ' . supplier_display_text('Choose that supplier under "Use existing" instead.'));
+    }
+    if ($customer_id <= 0 && $phone !== '' && contact_has_duplicate_in_table($conn, 'customers', 'Customer', 'phone', $phone, 0, $duplicate_message, $user_id)) {
+        throw new RuntimeException($duplicate_message . ' Choose that customer under "Use existing" instead.');
+    }
+
+    $phone_value = $phone !== '' ? $phone : null;
+    if ($supplier_id <= 0) {
+        $email = '';
+        $stmt = mysqli_prepare($conn, "INSERT INTO suppliers (user_id, supplier_name, phone, email, address, status) VALUES (?,?,?,?,?,'active')");
+        mysqli_stmt_bind_param($stmt, 'issss', $user_id, $name, $phone_value, $email, $address);
+        if (!mysqli_stmt_execute($stmt)) throw new RuntimeException(supplier_display_text('Supplier could not be created.'));
+        $supplier_id = (int)mysqli_insert_id($conn);
+        supplier_assign_auto_code($conn, $supplier_id, $user_id);
+    }
+    if ($customer_id <= 0) {
+        $code = contact_code_suggest($conn, 'customer', $user_id);
+        $email = '';
+        $stmt = mysqli_prepare($conn, "INSERT INTO customers (user_id, customer_code, customer_name, phone, email, address, status) VALUES (?,?,?,?,?,?,'active')");
+        mysqli_stmt_bind_param($stmt, 'isssss', $user_id, $code, $name, $phone_value, $email, $address);
+        if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('Customer could not be created.');
+        $customer_id = (int)mysqli_insert_id($conn);
+    }
+
+    $stmt = mysqli_prepare($conn, 'INSERT INTO partner_shops (user_id, branch_id, supplier_id, customer_id) VALUES (?,?,?,?)');
+    mysqli_stmt_bind_param($stmt, 'iiii', $user_id, $branch_id, $supplier_id, $customer_id);
+    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('Partner Shop could not be saved.');
+    return (int)mysqli_insert_id($conn);
+}
+
+/*
+ * Both sides of a partner:
+ * brought / paid / we_owe   — products brought from it (purchases) and cash paid to it;
+ * given / received / they_owe — products given to it (posted invoices + opening due) and cash received;
+ * net = they_owe - we_owe (positive: the partner owes the company).
+ */
+function partner_shop_balances($conn, $user_id, array $partner)
+{
+    $user_id = (int)$user_id;
+    $supplier_id = (int)$partner['supplier_id'];
+    $customer_id = (int)$partner['customer_id'];
+    $purchase = mysqli_fetch_assoc(mysqli_query($conn, "SELECT COALESCE(SUM(total_amount),0) total, COALESCE(SUM(due_amount),0) due FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id}"));
+    $brought = round((float)$purchase['total'], 2);
+    $we_owe = round(max(0, (float)$purchase['due']), 2);
+
+    $sales = (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(total_amount),0) FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND accounting_status='posted'"))[0];
+    $sales += (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}"))[0];
+    $received = (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM customer_payments WHERE user_id={$user_id} AND customer_id={$customer_id}"))[0];
+    $they_owe = round($sales - $received, 2);
+
+    return [
+        'brought' => $brought,
+        'paid' => round($brought - $we_owe, 2),
+        'we_owe' => $we_owe,
+        'given' => round($sales, 2),
+        'received' => round($received, 2),
+        'they_owe' => $they_owe,
+        'net' => round($they_owe - $we_owe, 2),
+    ];
+}
+
+/*
+ * Every entry with the partner, oldest first. Each row: date, type, ref, ref_url, details,
+ * we_owe (+ brought / − paid) and they_owe (+ given / − received).
+ */
+function partner_shop_ledger_rows($conn, $user_id, array $partner)
+{
+    $user_id = (int)$user_id;
+    $supplier_id = (int)$partner['supplier_id'];
+    $customer_id = (int)$partner['customer_id'];
+    $rows = [];
+
+    $items_text = function ($sql) use ($conn) {
+        $list = [];
+        $result = mysqli_query($conn, $sql);
+        while ($result && ($item = mysqli_fetch_assoc($result))) {
+            $list[] = $item['product_name'] . ($item['variant_name'] !== '' && $item['variant_name'] !== null ? ' (' . $item['variant_name'] . ')' : '') . ' x ' . rtrim(rtrim(number_format((float)$item['quantity'], 2, '.', ''), '0'), '.');
+        }
+        return implode(', ', $list);
+    };
+
+    $result = mysqli_query($conn, "SELECT id, purchase_no, purchase_date, total_amount, paid_amount, created_at FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id}");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $rows[] = [
+            'date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Brought',
+            'ref' => $row['purchase_no'], 'ref_url' => '',
+            'details' => $items_text("SELECT p.product_name, pi.variant_name, pi.quantity FROM purchase_items pi INNER JOIN products p ON p.id=pi.product_id WHERE pi.purchase_id=" . (int)$row['id']),
+            'we_owe' => (float)$row['total_amount'], 'they_owe' => 0.0,
+        ];
+        // Paid on the purchase itself (not through a due payment).
+        $paid_at_purchase = (float)$row['paid_amount'] - (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM supplier_payments WHERE user_id={$user_id} AND purchase_id=" . (int)$row['id']))[0];
+        if ($paid_at_purchase > 0.004) {
+            $rows[] = ['date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => $row['purchase_no'], 'ref_url' => '', 'details' => 'Paid with the purchase', 'we_owe' => -$paid_at_purchase, 'they_owe' => 0.0];
+        }
+    }
+
+    $result = mysqli_query($conn, "SELECT sp.amount, sp.payment_date, sp.created_at, sp.note, p.purchase_no, w.wallet_name FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id}");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $details = trim(($row['wallet_name'] ? 'From ' . $row['wallet_name'] : '') . (trim((string)$row['note']) !== '' ? ' — ' . trim((string)$row['note']) : ''), ' —');
+        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => (string)$row['purchase_no'], 'ref_url' => '', 'details' => $details, 'we_owe' => -(float)$row['amount'], 'they_owe' => 0.0];
+    }
+
+    $result = mysqli_query($conn, "SELECT id, invoice_no, invoice_date, total_amount, created_at FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND accounting_status='posted'");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $rows[] = [
+            'date' => $row['invoice_date'], 'sort' => $row['created_at'], 'type' => 'Given',
+            'ref' => $row['invoice_no'], 'ref_url' => 'view_invoice.php?id=' . (int)$row['id'],
+            'details' => $items_text("SELECT p.product_name, ii.variant_name, ii.quantity FROM invoice_items ii INNER JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=" . (int)$row['id']),
+            'we_owe' => 0.0, 'they_owe' => (float)$row['total_amount'],
+        ];
+    }
+
+    $result = mysqli_query($conn, "SELECT amount, created_at FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $rows[] = ['date' => substr((string)$row['created_at'], 0, 10), 'sort' => $row['created_at'], 'type' => 'Opening Due', 'ref' => '', 'ref_url' => '', 'details' => 'Opening due', 'we_owe' => 0.0, 'they_owe' => (float)$row['amount']];
+    }
+
+    $result = mysqli_query($conn, "SELECT cp.amount, cp.payment_date, cp.created_at, cp.receipt_no, cp.note, i.invoice_no FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id}");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $ref = trim((string)($row['receipt_no'] ?? '')) !== '' ? (string)$row['receipt_no'] : (string)($row['invoice_no'] ?? '');
+        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => '', 'details' => trim((string)$row['note']), 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']];
+    }
+
+    usort($rows, function ($a, $b) {
+        return [$a['date'], $a['sort']] <=> [$b['date'], $b['sort']];
+    });
+    $we = 0.0;
+    $they = 0.0;
+    foreach ($rows as &$row) {
+        $we += $row['we_owe'];
+        $they += $row['they_owe'];
+        $row['net'] = round($they - $we, 2);
+    }
+    unset($row);
+    return $rows;
+}
+
+// Products brought from the partner that are already sold: sale value, cost and profit.
+function partner_shop_profit_rows($conn, $user_id, array $partner)
+{
+    $user_id = (int)$user_id;
+    $supplier_id = (int)$partner['supplier_id'];
+    $sql = "SELECT i.invoice_no, i.invoice_date, i.id AS invoice_id, p.product_name, ii.variant_name,
+                   SUM(a.quantity) AS quantity,
+                   SUM(a.total_cost) AS cost,
+                   SUM(CASE WHEN ii.quantity<>0 THEN ii.total_price * a.quantity / ii.quantity ELSE 0 END) AS sale
+            FROM invoice_item_allocations a
+            INNER JOIN stock_batches sb ON sb.id=a.stock_batch_id AND sb.user_id={$user_id} AND sb.source_type='purchase'
+            INNER JOIN purchases pu ON pu.id=sb.source_id AND pu.user_id={$user_id} AND pu.supplier_id={$supplier_id}
+            INNER JOIN invoice_items ii ON ii.id=a.invoice_item_id
+            INNER JOIN invoices i ON i.id=ii.invoice_id AND i.user_id={$user_id} AND i.accounting_status='posted'
+            INNER JOIN products p ON p.id=ii.product_id
+            GROUP BY i.id, i.invoice_no, i.invoice_date, ii.id, p.product_name, ii.variant_name
+            ORDER BY i.invoice_date DESC, i.id DESC";
+    $result = mysqli_query($conn, $sql);
+    $rows = [];
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $row['sale'] = round((float)$row['sale'], 2);
+        $row['cost'] = round((float)$row['cost'], 2);
+        $row['profit'] = round($row['sale'] - $row['cost'], 2);
+        $rows[] = $row;
+    }
+    return $rows;
+}
+
+function partner_shop_purchase_no($conn)
+{
+    for ($attempt = 0; $attempt < 20; $attempt++) {
+        $no = 'PUR-' . date('ymd') . '-' . random_int(1000, 9999);
+        $taken = (int)mysqli_fetch_row(mysqli_query($conn, "SELECT (SELECT COUNT(*) FROM purchases WHERE purchase_no='" . mysqli_real_escape_string($conn, $no) . "') + (SELECT COUNT(*) FROM transactions WHERE txn_no='" . mysqli_real_escape_string($conn, $no) . "')"))[0];
+        if ($taken === 0) return $no;
+    }
+    return 'PUR-' . date('ymd') . '-' . random_int(10000, 99999);
+}
+
+/*
+ * Bring a product from the partner into the selling branch: a due purchase from the partner's
+ * vendor record and a FIFO batch at the agreed cost. The product's own purchase and sale
+ * prices are left unchanged. Call inside a transaction. Returns [purchase_id, purchase_no].
+ */
+function partner_shop_bring($conn, $user_id, $branch_id, array $partner, $product_id, $variant_name, $qty, $unit_cost, $serial_text = '', $note = '')
+{
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $product_id = (int)$product_id;
+    $variant_name = trim((string)$variant_name);
+    $unit_cost = round((float)$unit_cost, 2);
+    if ((string)(int)$qty !== trim((string)$qty) || (int)$qty <= 0) throw new RuntimeException('Quantity must be a whole number of at least 1.');
+    $qty = (int)$qty;
+    if (!is_finite($unit_cost) || $unit_cost <= 0) throw new RuntimeException('Enter the purchase price (cost) agreed with the partner.');
+    if ($branch_id <= 0) throw new RuntimeException('Select a branch first.');
+
+    $product = mysqli_fetch_assoc(mysqli_query($conn, "SELECT p.id, p.product_name FROM products p INNER JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id WHERE p.id={$product_id} AND p.user_id={$user_id} AND p.status='active' AND c.category_type='stock_product' LIMIT 1"));
+    if (!$product) throw new RuntimeException('Select an active stock product.');
+    $variants = product_variant_names($conn, $product_id, $user_id);
+    if ($variants && !in_array($variant_name, $variants, true)) throw new RuntimeException('Select the variant brought from the partner.');
+    if (!$variants) $variant_name = '';
+
+    $total = round($qty * $unit_cost, 2);
+    $purchase_no = partner_shop_purchase_no($conn);
+    $date = date('Y-m-d');
+    $wallet_id = 0;
+    $paid = 0.0;
+    $status = 'due';
+    $notes = trim('Partner Shop: brought for sale' . (trim((string)$note) !== '' ? ' — ' . trim((string)$note) : ''));
+    $supplier_id = (int)$partner['supplier_id'];
+    $stmt = mysqli_prepare($conn, 'INSERT INTO purchases (user_id, branch_id, purchase_no, supplier_id, payment_wallet_id, purchase_date, total_amount, paid_amount, due_amount, payment_status, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+    mysqli_stmt_bind_param($stmt, 'iisiisdddss', $user_id, $branch_id, $purchase_no, $supplier_id, $wallet_id, $date, $total, $paid, $total, $status, $notes);
+    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The purchase could not be saved.');
+    $purchase_id = (int)mysqli_insert_id($conn);
+
+    $stmt = mysqli_prepare($conn, 'INSERT INTO purchase_items (purchase_id, product_id, variant_name, quantity, unit_cost, total_cost) VALUES (?,?,?,?,?,?)');
+    mysqli_stmt_bind_param($stmt, 'iisidd', $purchase_id, $product_id, $variant_name, $qty, $unit_cost, $total);
+    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The purchase item could not be saved.');
+
+    // Product Serial: one serial for each piece brought.
+    if (product_serial_feature_enabled() && product_serial_is_enabled($conn, $user_id, $product_id)) {
+        $serials = product_serial_parse((string)$serial_text);
+        product_serial_check_counts([$variant_name => $serials], [$variant_name => $qty], $product['product_name'] . ' serials');
+        product_serial_add($conn, $user_id, $product_id, $variant_name, $serials, $branch_id, 'purchase', $purchase_id);
+    }
+
+    if (!fifo_inventory_create_batch($conn, $user_id, $product_id, $qty, $unit_cost, 'purchase', $purchase_id, $purchase_no, $date, $branch_id, $variant_name)) {
+        throw new RuntimeException('Stock could not be added.');
+    }
+    mysqli_query($conn, "UPDATE products SET current_stock = current_stock + {$qty} WHERE id={$product_id} AND user_id={$user_id}");
+    $stmt = mysqli_prepare($conn, "INSERT INTO stock_transactions (user_id, product_id, transaction_type, quantity, note, txn_date, reference_no) VALUES (?,?,'stock_in',?,?,?,?)");
+    $stock_note = 'Partner Shop';
+    mysqli_stmt_bind_param($stmt, 'iidsss', $user_id, $product_id, $qty, $stock_note, $date, $purchase_no);
+    mysqli_stmt_execute($stmt);
+
+    return [$purchase_id, $purchase_no];
+}
+
+/*
+ * Pay the partner in cash from one wallet of the branch: its due purchases are cleared oldest
+ * first, each part saved as a normal vendor due payment. Call inside a transaction.
+ */
+function partner_shop_pay($conn, $user_id, $branch_id, array $partner, $amount, $wallet_id, $note = '')
+{
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $wallet_id = (int)$wallet_id;
+    $amount = round((float)$amount, 2);
+    $supplier_id = (int)$partner['supplier_id'];
+    if (!is_finite($amount) || $amount <= 0) throw new RuntimeException('Enter the amount paid.');
+    stock_require_wallet($conn, $wallet_id, $user_id, $branch_id);
+    $wallet = mysqli_fetch_assoc(mysqli_query($conn, "SELECT balance FROM wallets WHERE id={$wallet_id} AND user_id={$user_id} FOR UPDATE"));
+    if ($amount > (float)$wallet['balance'] + 0.004) throw new RuntimeException('Not enough balance in the selected wallet.');
+
+    $result = mysqli_query($conn, "SELECT id, purchase_no, paid_amount, due_amount FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id} AND due_amount>0 ORDER BY purchase_date ASC, id ASC FOR UPDATE");
+    $purchases = $result ? mysqli_fetch_all($result, MYSQLI_ASSOC) : [];
+    $due = round(array_sum(array_map(fn($p) => (float)$p['due_amount'], $purchases)), 2);
+    if ($amount > $due + 0.004) throw new RuntimeException('The amount is more than you owe this partner (BDT ' . number_format($due, 2) . ').');
+
+    $txn_no = generate_short_unique_txn_no($conn, 'SPAY');
+    $note = trim((string)$note);
+    $date = date('Y-m-d');
+    $left = $amount;
+    $line = 0;
+    foreach ($purchases as $purchase) {
+        if ($left <= 0.004) break;
+        $part = round(min($left, (float)$purchase['due_amount']), 2);
+        $left = round($left - $part, 2);
+        $paid_amount = round((float)$purchase['paid_amount'] + $part, 2);
+        $due_amount = round((float)$purchase['due_amount'] - $part, 2);
+        $status = $due_amount <= 0.004 ? 'paid' : 'partial';
+        $purchase_id = (int)$purchase['id'];
+        $stmt = mysqli_prepare($conn, 'UPDATE purchases SET paid_amount=?, due_amount=?, payment_status=? WHERE id=? AND user_id=?');
+        mysqli_stmt_bind_param($stmt, 'ddsii', $paid_amount, $due_amount, $status, $purchase_id, $user_id);
+        mysqli_stmt_execute($stmt);
+
+        $stmt = mysqli_prepare($conn, 'INSERT INTO supplier_payments (branch_id, user_id, supplier_id, purchase_id, wallet_id, amount, payment_date, note) VALUES (?,?,?,?,?,?,?,?)');
+        mysqli_stmt_bind_param($stmt, 'iiiiidss', $branch_id, $user_id, $supplier_id, $purchase_id, $wallet_id, $part, $date, $note);
+        if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The payment could not be saved.');
+        $payment_id = (int)mysqli_insert_id($conn);
+
+        $line++;
+        $line_txn_no = $line === 1 ? $txn_no : $txn_no . '-' . $line;
+        debit_wallet($conn, $wallet_id, $user_id, $part);
+        $text = 'Partner Shop Payment - ' . $purchase['purchase_no'];
+        record_wallet_transaction($conn, $line_txn_no, $user_id, $wallet_id, 'supplier_payment', $payment_id, $part, $text, $date);
+        record_supplier_payment_expense($conn, $user_id, $wallet_id, $part, $date, $text, 'supplier_payment', $payment_id);
+    }
+    return $txn_no;
+}
+
+// Create Invoice: the popup script and the store button beside each line's Stock.
+function partner_bring_invoice_script()
+{
+    $config = ['url' => app_path('sales/partner_bring.php'), 'token' => stock_csrf_token()];
+    $src = app_path('assets/js/partner_bring.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/partner_bring.js');
+    return '<script>window.PARTNER_BRING = ' . json_encode($config, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>
+<script src="' . htmlspecialchars($src) . '"></script>
+<script>
+$(function () {
+    // After bringing, the line shows its new stock (and each variant its own) without
+    // touching the price or quantity already entered.
+    function refreshLineStock(row, productId) {
+        $.ajax({url: "get_product.php", type: "POST", data: {product_id: productId}, dataType: "json", success: function (res) {
+            if (!res.success || String(row.find("select.product").val() || "") !== String(productId)) return;
+            var variantStock = res.product.variant_stock || {};
+            if ((res.product.variants || []).length) {
+                row.data("variant-stock", variantStock);
+                row.find(".variant-choice").each(function () {
+                    var name = $(this).find("input").val();
+                    var count = $(this).find("small");
+                    if (!count.length) count = $("<small>").addClass("text-muted ml-auto").appendTo(this);
+                    count.text(parseFloat(variantStock[name]) || 0);
+                });
+                var ticked = row.find(".product-variant").val();
+                var total = 0;
+                Object.keys(variantStock).forEach(function (name) { total += parseFloat(variantStock[name]) || 0; });
+                row.find(".stock").val(ticked ? (parseFloat(variantStock[ticked]) || 0) : total);
+            } else {
+                row.find(".stock").val(res.product.available_stock);
+            }
+        }});
+    }
+    function notice(text) {
+        if ($.fn.Toasts || $(document).Toasts) {
+            $(document).Toasts("create", {class: "bg-success", title: "Partner Shop", body: $("<div>").text(text).html(), autohide: true, delay: 6000});
+        } else {
+            alert(text);
+        }
+    }
+    $(document).on("click", ".partner-bring-btn", function () {
+        var row = $(this).closest("tr");
+        var productId = row.find("select.product").val();
+        if (!productId) { alert("Select the product first, then bring it from a partner shop."); return; }
+        var stock = parseFloat(row.find(".stock").val());
+        var qty = parseInt(row.find(".qty").val(), 10) || 1;
+        window.PartnerBring.open({
+            productId: productId,
+            variantName: row.find(".product-variant").val() || "",
+            qty: Math.max(1, qty - (isFinite(stock) && stock > 0 ? stock : 0)),
+            onDone: function (result) { refreshLineStock(row, productId); notice(result.message); }
+        });
+    });
+});
+</script>';
+}
