@@ -147,95 +147,37 @@ $wallets = active_wallets_result($conn, $user_id);
 
 ?>
 
-<section class="content-header">
-
+<section class="content pt-3">
 <div class="container-fluid">
-
-<h1>
-Receive Due Payment
-</h1>
-
-</div>
-
-</section>
-
-<section class="content">
-
-<div class="container-fluid">
-
 <div class="card">
+<div class="card-header py-2"><h3 class="card-title"><i class="fas fa-hand-holding-usd mr-2"></i>Receive Due Payment</h3></div>
+<div class="card-body py-3">
+<style>
+    .due-pay-form .form-group{margin-bottom:.6rem}
+    .due-pay-form label{margin-bottom:.2rem}
+    .due-pay-entries{max-height:180px;overflow-y:auto}
+</style>
+<form method="post" action="payment_save.php" class="due-pay-form">
 
-<div class="card-body">
-
-<form
-method="post"
-action="payment_save.php">
-
-<input
-type="hidden"
-name="payment_mode"
-value="<?= htmlspecialchars($mode); ?>">
-
+<input type="hidden" name="payment_mode" value="<?= htmlspecialchars($mode); ?>">
 <?php $return_to_list = ($_GET['return'] ?? '') === 'invoice_list'; ?>
 <?php if($return_to_list){ ?><input type="hidden" name="return_to" value="invoice_list"><?php } ?>
 <?php if($mode === 'customer'){ ?>
-<input
-type="hidden"
-name="customer_id"
-value="<?= (int)$customer_id; ?>">
+<input type="hidden" name="customer_id" value="<?= (int)$customer_id; ?>">
 <?php }else{ ?>
-<input
-type="hidden"
-name="invoice_id"
-value="<?= (int)$invoice_id; ?>">
+<input type="hidden" name="invoice_id" value="<?= (int)$invoice_id; ?>">
 <?php } ?>
 
-<div class="form-group">
-
-<label>
-<?= htmlspecialchars($reference_label); ?>
-</label>
-
-<input
-type="text"
-class="form-control"
-value="<?= htmlspecialchars($reference_value); ?>"
-readonly>
-
-</div>
-
-<div class="form-group">
-
-<label>
-Customer
-</label>
-
-<input
-type="text"
-class="form-control"
-value="<?= htmlspecialchars($customer_name); ?>"
-readonly>
-
-</div>
-
-<div class="form-group">
-
-<label>
-Current Due
-</label>
-
-<input
-type="text"
-class="form-control"
-value="<?= number_format($current_due, 2); ?>"
-readonly>
-
+<div class="row">
+    <div class="col-md-4"><div class="form-group"><label><?= htmlspecialchars($reference_label); ?></label><input type="text" class="form-control" value="<?= htmlspecialchars($reference_value); ?>" readonly></div></div>
+    <div class="col-md-5"><div class="form-group"><label>Customer</label><input type="text" class="form-control" value="<?= htmlspecialchars($customer_name); ?>" readonly></div></div>
+    <div class="col-md-3"><div class="form-group"><label>Current Due</label><input type="text" class="form-control font-weight-bold text-danger" value="<?= number_format($current_due, 2); ?>" readonly></div></div>
 </div>
 
 <?php if($due_entries){ ?>
 <div class="form-group">
-<label>Due Entries (paid oldest first)</label>
-<div class="table-responsive">
+<label>Due Entries <small class="text-muted">(paid oldest first)</small></label>
+<div class="table-responsive due-pay-entries">
 <table class="table table-sm table-bordered mb-0">
 <thead><tr><th>Reference</th><th>Date</th><th>Branch</th><th class="text-right">Due</th></tr></thead>
 <tbody>
@@ -253,94 +195,30 @@ readonly>
 </div>
 <?php } ?>
 
-<div class="form-group">
-
-<label>
-Receive Amount
-</label>
-
-<input
-type="number"
-step="0.01"
-min="0.01"
-name="amount"
-id="amount"
-value="<?= htmlspecialchars(number_format($current_due, 2, '.', '')); ?>"
-max="<?= htmlspecialchars((string)$current_due); ?>"
-class="form-control"
-required>
-
+<div class="row">
+    <div class="col-md-3"><div class="form-group"><label for="amount">Receive Amount</label>
+        <input type="number" step="0.01" min="0.01" name="amount" id="amount" value="<?= htmlspecialchars(number_format($current_due, 2, '.', '')); ?>" max="<?= htmlspecialchars((string)$current_due); ?>" class="form-control" required>
+    </div></div>
+    <div class="col-md-4"><div class="form-group"><label for="receive_wallet_id">Receive To Wallet</label>
+        <select name="receive_wallet_id" id="receive_wallet_id" class="form-control" required>
+        <?php while($wallet=mysqli_fetch_assoc($wallets)){ ?>
+            <option value="<?= (int)$wallet['id']; ?>" <?= $wallet['is_system']==1 ? 'selected' : ''; ?>><?= htmlspecialchars($wallet['wallet_name']); ?></option>
+        <?php } ?>
+        <?= multi_wallet_option_html($conn, $user_id); ?>
+        </select>
+    </div></div>
+    <div class="col-md-5"><div class="form-group"><label>Note</label><input type="text" name="note" maxlength="255" class="form-control" placeholder="Optional"></div></div>
+    <div class="col-12"><?= multi_wallet_panel_html($conn, $user_id, 'receive_wallet_id', '#amount'); ?></div>
 </div>
 
-<div class="form-group">
-
-<label>
-Receive To Wallet
-</label>
-
-<select
-    name="receive_wallet_id"
-    id="receive_wallet_id"
-    class="form-control"
-    required>
-
-<?php while($wallet=mysqli_fetch_assoc($wallets)){ ?>
-
-<option
-value="<?= (int)$wallet['id']; ?>"
-<?= $wallet['is_system']==1 ? 'selected' : ''; ?>>
-<?= htmlspecialchars($wallet['wallet_name']); ?>
-</option>
-
-<?php } ?>
-
-<?= multi_wallet_option_html($conn, $user_id); ?>
-
-</select>
-
-<?= multi_wallet_panel_html($conn, $user_id, 'receive_wallet_id', '#amount'); ?>
-
-</div>
-
-<div class="form-group">
-<label>Note</label>
-<input type="text" name="note" maxlength="255" class="form-control" placeholder="Optional">
-</div>
-
-<button
-type="submit"
-class="btn btn-success">
-
-Save Payment
-
-</button>
-
-<button
-type="submit"
-name="print_receipt"
-value="1"
-class="btn btn-primary">
-
-<i class="fas fa-print"></i> Save &amp; Print Receipt
-
-</button>
-
-<a
-href="<?= $return_to_list ? 'invoice_list.php' : 'receive_payment.php' ?>"
-class="btn btn-secondary">
-
-Back
-
-</a>
+<button type="submit" class="btn btn-success">Save Payment</button>
+<button type="submit" name="print_receipt" value="1" class="btn btn-primary"><i class="fas fa-print"></i> Save &amp; Print Receipt</button>
+<a href="<?= $return_to_list ? 'invoice_list.php' : 'receive_payment.php' ?>" class="btn btn-secondary">Back</a>
 
 </form>
-
 </div>
-
 </div>
-
 </div>
-
 </section>
 
 </div>

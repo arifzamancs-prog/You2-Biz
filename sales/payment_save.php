@@ -19,6 +19,8 @@ $extra_note = trim(mb_substr((string)($_POST['note'] ?? ''), 0, 255));
 $print_receipt = !empty($_POST['print_receipt']);
 // E-shop "Received" opens this from the invoice list and returns there.
 $return_to_list = ($_POST['return_to'] ?? '') === 'invoice_list';
+// Partner Ledger "Receive from Partner" returns to that ledger.
+$return_partner_id = ($_POST['return_to'] ?? '') === 'partner' ? (int)($_POST['partner_id'] ?? 0) : 0;
 $received_invoice_no = '';
 // A registered customer's due is company-wide: it can be cleared from any branch.
 $customer_due_scope = '';
@@ -455,6 +457,13 @@ try{
 
     mysqli_commit($conn);
 
+    if($return_partner_id > 0){
+        header('Location: ' . ($print_receipt
+            ? 'print_money_receipt.php?no=' . urlencode($receipt_no) . '&style=voucher'
+            : 'partner_ledger.php?id=' . $return_partner_id . '&received=' . urlencode($receipt_no)));
+        exit;
+    }
+
     if($return_to_list && !$print_receipt){
         header('Location: invoice_list.php?success=1&received=' . urlencode($received_invoice_no));
         exit;
@@ -468,6 +477,11 @@ try{
 }catch(Throwable $e){
 
     mysqli_rollback($conn);
+
+    if($return_partner_id > 0){
+        header('Location: partner_ledger.php?id=' . $return_partner_id . '&receive_error=' . urlencode($e->getMessage()));
+        exit;
+    }
 
     $_SESSION['error'] = $e->getMessage();
 

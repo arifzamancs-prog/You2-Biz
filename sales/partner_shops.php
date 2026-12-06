@@ -41,6 +41,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'creat
     }
 }
 
+$edit_message = '';
+$edit_form = null;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit') {
+    $edit_partner = partner_shop_get($conn, $user_id, (int)($_POST['id'] ?? 0));
+    $edit_form = [
+        'id' => (int)($_POST['id'] ?? 0),
+        'name' => trim((string)($_POST['name'] ?? '')),
+        'phone' => trim((string)($_POST['phone'] ?? '')),
+        'address' => trim((string)($_POST['address'] ?? '')),
+    ];
+    if (!$can_add) {
+        $edit_message = 'You do not have permission to edit a Partner Shop.';
+    } elseif (!$edit_partner) {
+        $edit_message = 'Partner Shop not found.';
+    } else {
+        mysqli_begin_transaction($conn);
+        try {
+            partner_shop_update($conn, $user_id, $edit_partner, $edit_form['name'], $edit_form['phone'], $edit_form['address']);
+            mysqli_commit($conn);
+            $_SESSION['partner_list_success'] = 'Partner Shop updated.';
+            header('Location: partner_shops.php');
+            exit;
+        } catch (Throwable $e) {
+            mysqli_rollback($conn);
+            $edit_message = $e->getMessage();
+        }
+    }
+}
+$list_success = (string)($_SESSION['partner_list_success'] ?? '');
+unset($_SESSION['partner_list_success']);
+
 $partners = partner_shop_list($conn, $user_id, $branch_id);
 $linked_suppliers = array_map('intval', array_column(partner_shop_list($conn, $user_id), 'supplier_id'));
 $linked_customers = array_map('intval', array_column(partner_shop_list($conn, $user_id), 'customer_id'));
@@ -59,7 +90,9 @@ require_once '../includes/sidebar.php';
 <style>
     .partner-form .form-group{margin-bottom:.6rem}
     .partner-form label{margin-bottom:.2rem}
-    #partner-list .partner-amount{width:1%;white-space:nowrap;text-align:right}
+    #partner-list{table-layout:fixed;width:100%}
+    #partner-list th,#partner-list td{vertical-align:middle;word-break:break-word}
+    #partner-list .partner-amount{white-space:nowrap;text-align:right}
 </style>
 
 <?php if ($can_add) { ?>
@@ -109,21 +142,25 @@ require_once '../includes/sidebar.php';
 <div class="card">
     <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-handshake mr-2"></i>Partner Shops</h3></div>
     <div class="card-body">
+        <?php if ($list_success !== '') { ?><div class="alert alert-success py-2"><?= htmlspecialchars($list_success); ?></div><?php } ?>
         <table id="partner-list" class="table table-bordered table-striped">
+            <colgroup><col style="width:20%"><col style="width:20%"><col style="width:12%"><col style="width:10%"><col style="width:10%"><col style="width:13%"><col style="width:15%"></colgroup>
             <thead>
                 <tr>
                     <th>Shop</th>
+                    <th>Location</th>
                     <th>Phone</th>
                     <th class="partner-amount">You Owe</th>
                     <th class="partner-amount">They Owe</th>
                     <th class="partner-amount">Balance</th>
-                    <th style="width:1%">Action</th>
+                    <th>Action</th>
                 </tr>
             </thead>
             <tbody>
                 <?php foreach ($partners as $partner) { $balance = partner_shop_balances($conn, $user_id, $partner); ?>
                     <tr>
-                        <td><a href="partner_ledger.php?id=<?= (int)$partner['id']; ?>"><?= htmlspecialchars($partner['name']); ?></a><?php if ($partner['address']) { ?><small class="d-block text-muted"><?= htmlspecialchars($partner['address']); ?></small><?php } ?></td>
+                        <td><a href="partner_ledger.php?id=<?= (int)$partner['id']; ?>"><?= htmlspecialchars($partner['name']); ?></a></td>
+                        <td><?= htmlspecialchars(trim((string)$partner['address']) !== '' ? $partner['address'] : '-'); ?></td>
                         <td><?= htmlspecialchars((string)($partner['phone'] ?: '-')); ?></td>
                         <td class="partner-amount"><?= number_format($balance['we_owe'], 2); ?></td>
                         <td class="partner-amount"><?= number_format($balance['they_owe'], 2); ?></td>
@@ -132,7 +169,10 @@ require_once '../includes/sidebar.php';
                             <?php } elseif ($balance['net'] > 0) { ?><span class="text-success font-weight-bold">They owe <?= number_format($balance['net'], 2); ?></span>
                             <?php } else { ?><span class="text-danger font-weight-bold">You owe <?= number_format(-$balance['net'], 2); ?></span><?php } ?>
                         </td>
-                        <td class="text-nowrap"><a href="partner_ledger.php?id=<?= (int)$partner['id']; ?>" class="btn btn-info btn-sm"><i class="fas fa-book mr-1"></i>Ledger</a></td>
+                        <td class="text-nowrap">
+                            <a href="partner_ledger.php?id=<?= (int)$partner['id']; ?>" class="btn btn-info btn-sm"><i class="fas fa-book mr-1"></i>Ledger</a>
+                            <?php if ($can_add) { ?><button type="button" class="btn btn-warning btn-sm partner-edit" data-id="<?= (int)$partner['id']; ?>" data-name="<?= htmlspecialchars($partner['name']); ?>" data-phone="<?= htmlspecialchars((string)$partner['phone']); ?>" data-address="<?= htmlspecialchars((string)$partner['address']); ?>"><i class="fas fa-edit mr-1"></i>Edit</button><?php } ?>
+                        </td>
                     </tr>
                 <?php } ?>
             </tbody>
@@ -140,7 +180,30 @@ require_once '../includes/sidebar.php';
     </div>
 </div>
 
+<?php if ($can_add) { ?>
+<div class="modal fade" id="partner-edit-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <form method="post" class="modal-content partner-form" autocomplete="off">
+            <input type="hidden" name="action" value="edit">
+            <input type="hidden" name="id" id="partner_edit_id" value="<?= (int)($edit_form['id'] ?? 0); ?>">
+            <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-edit mr-1"></i>Edit Partner Shop</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <?php if ($edit_message !== '') { ?><div class="alert alert-danger py-2"><?= htmlspecialchars($edit_message); ?></div><?php } ?>
+                <div class="form-group"><label for="partner_edit_name">Shop Name</label><input type="text" name="name" id="partner_edit_name" class="form-control" required value="<?= htmlspecialchars((string)($edit_form['name'] ?? '')); ?>"></div>
+                <div class="form-group"><label for="partner_edit_phone">Phone</label><input type="text" name="phone" id="partner_edit_phone" class="form-control" inputmode="numeric" value="<?= htmlspecialchars((string)($edit_form['phone'] ?? '')); ?>"></div>
+                <div class="form-group"><label for="partner_edit_address">Address</label><input type="text" name="address" id="partner_edit_address" class="form-control" value="<?= htmlspecialchars((string)($edit_form['address'] ?? '')); ?>"></div>
+                <small class="text-muted">Saved on its <?= htmlspecialchars(supplier_display_text('Supplier')); ?> and Customer record too. Old invoices and purchases keep the old name.</small>
+            </div>
+            <div class="modal-footer py-2"><button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button><button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1"></i>Update</button></div>
+        </form>
+    </div>
+</div>
+<?php } ?>
+
 <?php
-$page_script = '<script>$(function(){ if ($.fn.DataTable) $("#partner-list").DataTable({order: [], autoWidth: false, language: {emptyTable: "No Partner Shop yet. Add one above."}}); });</script>';
+$page_script = '<script>$(function(){ if ($.fn.DataTable) $("#partner-list").DataTable({order: [], autoWidth: false, columnDefs: [{targets: -1, orderable: false, searchable: false}], language: {emptyTable: "No Partner Shop yet. Add one above."}});'
+    . ' $(document).on("click", ".partner-edit", function(){ var b = $(this); $("#partner_edit_id").val(b.data("id")); $("#partner_edit_name").val(b.attr("data-name")); $("#partner_edit_phone").val(b.attr("data-phone")); $("#partner_edit_address").val(b.attr("data-address")); $("#partner-edit-modal .alert").remove(); $("#partner-edit-modal").modal("show"); });'
+    . ($edit_message !== '' ? ' $("#partner-edit-modal").modal("show");' : '')
+    . ' });</script>';
 require_once '../includes/footer.php';
 ?>

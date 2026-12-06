@@ -155,6 +155,38 @@ function partner_shop_create($conn, $user_id, $branch_id, $name, $phone, $addres
 }
 
 /*
+ * Edit a partner: its name, phone and address are saved on both its Vendor and its Customer
+ * record (old invoices and purchases keep the name they were made with).
+ */
+function partner_shop_update($conn, $user_id, array $partner, $name, $phone, $address)
+{
+    $user_id = (int)$user_id;
+    $supplier_id = (int)$partner['supplier_id'];
+    $customer_id = (int)$partner['customer_id'];
+    $name = normalize_person_name((string)$name);
+    $phone = normalize_phone_input((string)$phone);
+    $address = trim((string)$address);
+    if (($error = validate_person_name($name, 'Shop name')) !== '') throw new RuntimeException($error);
+    if ($phone !== '' && ($error = validate_phone_input($phone, 'Phone')) !== '') throw new RuntimeException($error);
+
+    $duplicate_message = '';
+    if ($phone !== '' && contact_has_duplicate_in_table($conn, 'suppliers', supplier_display_text('Supplier'), 'phone', $phone, $supplier_id, $duplicate_message, $user_id)) {
+        throw new RuntimeException($duplicate_message);
+    }
+    if ($phone !== '' && contact_has_duplicate_in_table($conn, 'customers', 'Customer', 'phone', $phone, $customer_id, $duplicate_message, $user_id)) {
+        throw new RuntimeException($duplicate_message);
+    }
+
+    $phone_value = $phone !== '' ? $phone : null;
+    $stmt = mysqli_prepare($conn, 'UPDATE suppliers SET supplier_name=?, phone=?, address=? WHERE id=? AND user_id=?');
+    mysqli_stmt_bind_param($stmt, 'sssii', $name, $phone_value, $address, $supplier_id, $user_id);
+    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException(supplier_display_text('Supplier could not be updated.'));
+    $stmt = mysqli_prepare($conn, 'UPDATE customers SET customer_name=?, phone=?, address=? WHERE id=? AND user_id=?');
+    mysqli_stmt_bind_param($stmt, 'sssii', $name, $phone_value, $address, $customer_id, $user_id);
+    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('Customer could not be updated.');
+}
+
+/*
  * Both sides of a partner:
  * brought / paid / we_owe   — products brought from it (purchases) and cash paid to it;
  * given / received / they_owe — products given to it (posted invoices + opening due) and cash received;
@@ -215,7 +247,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         $purchase_editable = !function_exists('fifo_inventory_purchase_is_editable') || fifo_inventory_purchase_is_editable($conn, (int)$row['id']);
         $rows[] = [
             'date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Brought',
-            'ref' => $row['purchase_no'], 'ref_url' => '',
+            'ref' => $row['purchase_no'], 'ref_url' => app_path('purchases/print_purchase.php') . '?id=' . (int)$row['id'],
             'details' => $items_text("SELECT p.product_name, pi.variant_name, pi.quantity FROM purchase_items pi INNER JOIN products p ON p.id=pi.product_id WHERE pi.purchase_id=" . (int)$row['id']),
             'we_owe' => (float)$row['total_amount'], 'they_owe' => 0.0,
         ] + ($purchase_editable
@@ -224,7 +256,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         // Paid on the purchase itself (not through a due payment).
         $paid_at_purchase = (float)$row['paid_amount'] - (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM supplier_payments WHERE user_id={$user_id} AND purchase_id=" . (int)$row['id']))[0];
         if ($paid_at_purchase > 0.004) {
-            $rows[] = ['date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => $row['purchase_no'], 'ref_url' => '', 'details' => 'Paid with the purchase', 'we_owe' => -$paid_at_purchase, 'they_owe' => 0.0]
+            $rows[] = ['date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => $row['purchase_no'], 'ref_url' => app_path('purchases/print_purchase.php') . '?id=' . (int)$row['id'], 'details' => 'Paid with the purchase', 'we_owe' => -$paid_at_purchase, 'they_owe' => 0.0]
                 + $no_delete('Paid with the purchase: delete the purchase instead.');
         }
     }
@@ -232,7 +264,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     $result = mysqli_query($conn, "SELECT sp.id, sp.purchase_id, sp.amount, sp.payment_date, sp.created_at, sp.note, p.purchase_no, w.wallet_name FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $details = trim(($row['wallet_name'] ? 'From ' . $row['wallet_name'] : '') . (trim((string)$row['note']) !== '' ? ' — ' . trim((string)$row['note']) : ''), ' —');
-        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => (string)$row['purchase_no'], 'ref_url' => '', 'details' => $details, 'we_owe' => -(float)$row['amount'], 'they_owe' => 0.0]
+        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => (string)$row['purchase_no'], 'ref_url' => app_path('suppliers/print_payment_voucher.php') . '?id=' . (int)$row['id'], 'details' => $details, 'we_owe' => -(float)$row['amount'], 'they_owe' => 0.0]
             + $delete(app_path('suppliers/delete_payment.php') . '?id=' . (int)$row['id'] . '&purchase_id=' . (int)$row['purchase_id'] . '&partner=' . $partner_id);
     }
 
@@ -242,7 +274,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         $invoice_editable = !function_exists('can_modify_customer_invoice') || can_modify_customer_invoice($conn, $user_id, (int)$row['id'], $customer_id);
         $rows[] = [
             'date' => $row['invoice_date'], 'sort' => $row['created_at'], 'type' => 'Given',
-            'ref' => $row['invoice_no'], 'ref_url' => 'view_invoice.php?id=' . (int)$row['id'],
+            'ref' => $row['invoice_no'], 'ref_url' => app_path('sales/print_invoice.php') . '?id=' . (int)$row['id'],
             'details' => $items_text("SELECT p.product_name, ii.variant_name, ii.quantity FROM invoice_items ii INNER JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=" . (int)$row['id']),
             'we_owe' => 0.0, 'they_owe' => (float)$row['total_amount'],
         ] + ($invoice_editable
@@ -256,10 +288,12 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             + $no_delete('An opening due cannot be deleted here.');
     }
 
-    $result = mysqli_query($conn, "SELECT cp.amount, cp.payment_date, cp.created_at, cp.receipt_no, cp.note, i.invoice_no FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id}");
+    $result = mysqli_query($conn, "SELECT cp.amount, cp.payment_date, cp.created_at, cp.receipt_no, cp.note, i.id AS invoice_id, i.invoice_no FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $ref = trim((string)($row['receipt_no'] ?? '')) !== '' ? (string)$row['receipt_no'] : (string)($row['invoice_no'] ?? '');
-        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => '', 'details' => trim((string)$row['note']), 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']]
+        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => trim((string)($row['receipt_no'] ?? '')) !== ''
+            ? app_path('sales/print_money_receipt.php') . '?no=' . rawurlencode((string)$row['receipt_no']) . '&style=voucher'
+            : ((int)($row['invoice_id'] ?? 0) > 0 ? app_path('sales/print_invoice.php') . '?id=' . (int)$row['invoice_id'] : ''), 'details' => trim((string)$row['note']), 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']]
             + $no_delete(trim((string)($row['receipt_no'] ?? '')) === '' && trim((string)($row['invoice_no'] ?? '')) !== ''
                 ? 'Received with invoice ' . $row['invoice_no'] . ': edit or delete that invoice instead.'
                 : 'A received payment cannot be deleted here.');
@@ -380,8 +414,9 @@ function partner_shop_bring($conn, $user_id, $branch_id, array $partner, $produc
  * Pay the partner in cash from one wallet of the branch: its due purchases are cleared oldest
  * first, each part saved as a normal vendor due payment. Call inside a transaction.
  */
-function partner_shop_pay($conn, $user_id, $branch_id, array $partner, $amount, $wallet_id, $note = '')
+function partner_shop_pay($conn, $user_id, $branch_id, array $partner, $amount, $wallet_id, $note = '', &$payment_ids = [])
 {
+    $payment_ids = [];
     $user_id = (int)$user_id;
     $branch_id = (int)$branch_id;
     $wallet_id = (int)$wallet_id;
@@ -418,6 +453,7 @@ function partner_shop_pay($conn, $user_id, $branch_id, array $partner, $amount, 
         mysqli_stmt_bind_param($stmt, 'iiiiidss', $branch_id, $user_id, $supplier_id, $purchase_id, $wallet_id, $part, $date, $note);
         if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The payment could not be saved.');
         $payment_id = (int)mysqli_insert_id($conn);
+        $payment_ids[] = $payment_id;
 
         $line++;
         $line_txn_no = $line === 1 ? $txn_no : $txn_no . '-' . $line;

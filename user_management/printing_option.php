@@ -46,7 +46,20 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         'paid-seal'
     );
 
-    if(!$company_seal_ok){
+    // Invoice header image (company only): a new upload replaces it; "Remove" clears it.
+    $header_ok = true;
+    $header_error = '';
+    $header_file = null;
+    $header_changed = false;
+    if(!is_super_admin_user()){
+        [$header_ok, $header_file, $header_changed, $header_error] = printing_upload_file('invoice_header_file', print_invoice_header_file($conn), 'invoice-header');
+        if($header_ok && !$header_changed && !empty($_POST['remove_invoice_header'])) $header_file = '';
+    }
+
+    if(!$header_ok){
+        $message = $header_error;
+        $message_type = 'danger';
+    }elseif(!$company_seal_ok){
         $message = $company_seal_error;
         $message_type = 'danger';
     }elseif(!$paid_seal_ok){
@@ -78,6 +91,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
                 save_print_promo_settings($conn, $_POST['print_promo_status'] ?? 'inactive', $_POST['print_promo_message'] ?? '');
                 save_print_vat_settings($conn, $_POST['print_vat_status'] ?? 'inactive', $_POST['print_vat_reg_no'] ?? '');
                 save_print_thanks_text($conn, $_POST['print_thanks_text'] ?? '');
+                if($header_file !== null && save_print_invoice_header_file($conn, $header_file)) $header_changed = false;
             }
 
             if($company_seal_changed || $paid_seal_changed){
@@ -93,6 +107,11 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
             $message_type = 'danger';
         }
     }
+}
+
+// A header uploaded in a save that failed is not kept in the folder.
+if(!empty($header_changed) && !empty($header_file) && is_file(printing_upload_dir_path() . '/' . $header_file)){
+    @unlink(printing_upload_dir_path() . '/' . $header_file);
 }
 
 $current_option = current_printing_option($conn);
@@ -111,6 +130,7 @@ $company_seal_url = current_company_seal_url($conn);
 $paid_seal_url = current_paid_seal_url($conn);
 $company_logo_url = current_print_company_logo_url($conn);
 $print_promo = print_promo_settings($conn);
+$invoice_header_url = is_super_admin_user() ? '' : print_invoice_header_url($conn);
 $print_vat = print_vat_settings($conn);
 
 require_once '../includes/header.php';
@@ -492,6 +512,30 @@ require_once '../includes/sidebar.php';
                                 Inactive
                             </label>
                         </div>
+
+                        <?php if(!is_super_admin_user()){ ?>
+                        <div id="invoice_header_fields" class="border-top pt-3 mt-3" style="<?= $print_company_profile === 'inactive' ? '' : 'display:none'; ?>">
+                            <label class="mb-1" for="invoice_header_file">Invoice Header <small class="text-muted">(your own pad / banner)</small></label>
+                            <div class="text-muted small mb-2">
+                                Printed on the left of the sales invoice, beside the Invoice No and barcode, fitted to that space.
+                                Best size: <strong>1200 &times; 400 px</strong> (3 : 1, wide), PNG or JPG. Any other size is fitted without stretching; you can crop it after choosing.
+                            </div>
+                            <input type="file" name="invoice_header_file" id="invoice_header_file" class="form-control-file mb-2" accept=".png,.jpg,.jpeg,.webp">
+                            <div class="border rounded bg-light p-2 d-flex align-items-center" style="height:120px">
+                                <img id="invoice_header_preview" src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Invoice Header" style="max-width:100%;max-height:100%;object-fit:contain;<?= $invoice_header_url === '' ? 'display:none' : ''; ?>">
+                                <span id="invoice_header_empty" class="text-muted small" style="<?= $invoice_header_url !== '' ? 'display:none' : ''; ?>">No header uploaded yet.</span>
+                            </div>
+                            <div class="mt-2 d-flex align-items-center flex-wrap">
+                                <button type="button" id="invoice_header_recrop" class="btn btn-outline-secondary btn-sm mr-3" style="display:none"><i class="fas fa-crop-alt mr-1"></i>Crop again</button>
+                                <?php if($invoice_header_url !== ''){ ?>
+                                <div class="custom-control custom-checkbox">
+                                    <input type="checkbox" class="custom-control-input" id="remove_invoice_header" name="remove_invoice_header" value="1">
+                                    <label class="custom-control-label" for="remove_invoice_header">Remove header</label>
+                                </div>
+                                <?php } ?>
+                            </div>
+                        </div>
+                        <?php } ?>
                     </div>
 
                     <div class="border rounded p-3 mb-3">
@@ -687,8 +731,18 @@ require_once '../includes/sidebar.php';
 
 <?php
 $page_script = '
+<script src="' . htmlspecialchars(app_path('assets/js/image_cropper.js')) . '"></script>
 <script>
 $(function(){
+    // Invoice Header: shown while Company Profile is Inactive; crop before upload.
+    function toggleInvoiceHeader(){ $("#invoice_header_fields").toggle($("#print_company_profile_inactive").is(":checked")); }
+    $("input[name=\"print_company_profile\"]").on("change", toggleInvoiceHeader);
+    var headerInput = document.getElementById("invoice_header_file");
+    if(headerInput && window.ImageCropper){
+        ImageCropper.attach(headerInput, {preview: document.getElementById("invoice_header_preview"), recropButton: document.getElementById("invoice_header_recrop")});
+        headerInput.addEventListener("change", function(){ if(this.files && this.files.length){ $("#invoice_header_preview").show(); $("#invoice_header_empty").hide(); $("#invoice_header_recrop").show(); } });
+    }
+
     function toggleCustomSizeFields(){
         if($("#printing_custom").is(":checked")){
             $("#custom_size_fields").slideDown(120);

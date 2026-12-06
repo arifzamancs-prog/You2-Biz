@@ -566,6 +566,8 @@ body{
 
 .invoice-title{
     text-align:right;
+    /* Stays on the right even when the company profile is hidden. */
+    margin-left:auto;
 }
 
 .invoice-barcode-wrap{

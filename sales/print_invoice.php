@@ -537,6 +537,8 @@ if($print_brand = branch_brand_print_identity($conn, (int)$user_id, (int)($invoi
     if($print_brand['logo_url'] !== '') $company_logo_url = $print_brand['logo_url'];
 }
 $show_company_profile = should_print_company_profile($conn);
+// Company profile hidden: the company's own header image takes its place (if uploaded).
+$invoice_header_url = $show_company_profile ? '' : print_invoice_header_url($conn);
 $show_general_company_logo = $general_printing && should_print_company_logo($conn) && $company_logo_url !== '';
 // POS receipt: the logo sits at the very top when logo printing is active.
 $show_pos_company_logo = should_print_company_logo($conn) && $company_logo_url !== '';
@@ -958,6 +960,26 @@ body{
 
 .invoice-title{
     text-align:right;
+    /* Stays on the right even when the company profile is hidden. */
+    margin-left:auto;
+    flex:0 0 auto;
+}
+
+/* Header image: fills the space left of the invoice title, never stretched. */
+.invoice-header-image{
+    flex:1 1 auto;
+    min-width:0;
+    display:flex;
+    align-items:center;
+    height:38mm;
+}
+
+.invoice-header-image img{
+    max-width:100%;
+    max-height:100%;
+    object-fit:contain;
+    object-position:left center;
+    display:block;
 }
 
 .invoice-barcode-wrap{
@@ -1247,6 +1269,8 @@ window.addEventListener('load', function () {
                 <div style="display:inline-block;margin-top:6px;padding:2px 10px;border:1px solid #1f2933;border-radius:4px;font-size:12px;color:#1f2933"><strong>VAT Reg. No:</strong> <?= htmlspecialchars(substr($account_vat_text, strlen('VAT Reg. No: '))); ?></div>
             <?php } ?>
         </div>
+        <?php }elseif($invoice_header_url !== ''){ ?>
+        <div class="invoice-header-image"><img src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Invoice Header"></div>
         <?php } ?>
 
         <div class="invoice-title">

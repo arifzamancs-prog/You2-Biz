@@ -30,10 +30,49 @@ if (isset($_GET['deleted'])) {
 } elseif (trim((string)($_GET['error'] ?? '')) !== '') {
     $message = trim((string)$_GET['error']);
 }
+// Back from Receive from Partner: the receipt, or why it was not saved.
+$received_no = trim((string)($_GET['received'] ?? ''));
+$receive_error = trim((string)($_GET['receive_error'] ?? ''));
+// Back from Give Product: the invoice that was made, with its print link.
+$given_invoice = null;
+if ((int)($_GET['given'] ?? 0) > 0) {
+    $given_stmt = mysqli_prepare($conn, 'SELECT id, invoice_no, total_amount FROM invoices WHERE id=? AND user_id=? AND customer_id=? LIMIT 1');
+    $given_id = (int)$_GET['given'];
+    $given_customer = (int)$partner['customer_id'];
+    mysqli_stmt_bind_param($given_stmt, 'iii', $given_id, $user_id, $given_customer);
+    mysqli_stmt_execute($given_stmt);
+    $given_invoice = mysqli_fetch_assoc(mysqli_stmt_get_result($given_stmt)) ?: null;
+}
 if (!empty($_SESSION['partner_success'])) {
     $message = $_SESSION['partner_success'];
     $message_type = 'success';
     unset($_SESSION['partner_success']);
+}
+
+$bring_failed = false;
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'bring') {
+    // Bring Product (Stock In): a due purchase from this partner and a stock batch in this
+    // branch at the agreed cost (as the store button on Create Invoice does).
+    if (!$can_pay) {
+        $message = 'Bring products from this partner in its own branch.';
+    } else {
+        mysqli_begin_transaction($conn);
+        try {
+            [, $purchase_no] = partner_shop_bring(
+                $conn, $user_id, $branch_id, $partner, (int)($_POST['product_id'] ?? 0),
+                $_POST['variant_name'] ?? '', trim((string)($_POST['qty'] ?? '')), $_POST['unit_cost'] ?? 0,
+                $_POST['serials'] ?? '', $_POST['note'] ?? ''
+            );
+            mysqli_commit($conn);
+            $_SESSION['partner_success'] = 'Brought into stock (' . $purchase_no . '). You owe them for it until it is paid.';
+            header('Location: partner_ledger.php?id=' . $partner_id);
+            exit;
+        } catch (Throwable $e) {
+            mysqli_rollback($conn);
+            $message = $e->getMessage();
+            $bring_failed = true;
+        }
+    }
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pay') {
@@ -42,8 +81,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pay')
     } else {
         mysqli_begin_transaction($conn);
         try {
-            $txn_no = partner_shop_pay($conn, $user_id, $branch_id, $partner, $_POST['amount'] ?? 0, (int)($_POST['wallet_id'] ?? 0), $_POST['note'] ?? '');
+            $payment_ids = [];
+            $txn_no = partner_shop_pay($conn, $user_id, $branch_id, $partner, $_POST['amount'] ?? 0, (int)($_POST['wallet_id'] ?? 0), $_POST['note'] ?? '', $payment_ids);
             mysqli_commit($conn);
+            if (!empty($_POST['print_voucher']) && $payment_ids) {
+                // Save & Print: one voucher for the whole payment (it may cover several purchases).
+                header('Location: ' . app_path('suppliers/print_payment_voucher.php') . '?id=' . $payment_ids[0] . '&lines=' . implode(',', $payment_ids));
+                exit;
+            }
             $_SESSION['partner_success'] = 'Payment saved (' . $txn_no . ').';
             header('Location: partner_ledger.php?id=' . $partner_id);
             exit;
@@ -58,6 +103,41 @@ $balance = partner_shop_balances($conn, $user_id, $partner);
 $rows = partner_shop_ledger_rows($conn, $user_id, $partner);
 $profit_rows = partner_shop_profit_rows($conn, $user_id, $partner);
 $profit_total = array_sum(array_column($profit_rows, 'profit'));
+// Products that can be brought: active stock products, with variants and the serial switch.
+$bring_products = [];
+$bring_categories = [];
+if ($can_pay) {
+    // "+ New product": the stock categories, with their variants.
+    $category_result = mysqli_query($conn, "SELECT id, category_name FROM product_categories WHERE user_id={$user_id} AND status='active' AND category_type='stock_product' ORDER BY category_name");
+    while ($category_result && ($category_row = mysqli_fetch_assoc($category_result))) {
+        $bring_categories[] = ['id' => (int)$category_row['id'], 'name' => $category_row['category_name'], 'variants' => array_values(product_category_variant_options($conn, (int)$category_row['id'], $user_id))];
+    }
+    $bring_variants = product_variant_names_by_product($conn, $user_id);
+    // Present stock per product, branch (Main Warehouse included) and variant.
+    $bring_branch_names = [];
+    $branch_result = mysqli_query($conn, "SELECT id, branch_name, branch_code FROM branches WHERE user_id={$user_id} ORDER BY is_head_office DESC, branch_name");
+    while ($branch_result && ($branch_row = mysqli_fetch_assoc($branch_result))) {
+        $bring_branch_names[(int)$branch_row['id']] = $branch_row['branch_name'] . (trim((string)$branch_row['branch_code']) !== '' ? ' [' . $branch_row['branch_code'] . ']' : '');
+    }
+    $bring_stock = [];
+    $stock_result = mysqli_query($conn, "SELECT product_id, branch_id, variant_name, SUM(remaining_quantity) AS qty FROM stock_batches WHERE user_id={$user_id} AND remaining_quantity>0 GROUP BY product_id, branch_id, variant_name");
+    while ($stock_result && ($stock_row = mysqli_fetch_assoc($stock_result))) {
+        $bring_stock[(int)$stock_row['product_id']][(int)$stock_row['branch_id']][(string)$stock_row['variant_name']] = (float)$stock_row['qty'];
+    }
+    $bring_result = mysqli_query($conn, "SELECT p.id, p.product_name, p.sku, p.purchase_price, p.sale_price FROM products p INNER JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id WHERE p.user_id={$user_id} AND p.status='active' AND c.category_type='stock_product' ORDER BY p.product_name");
+    while ($bring_result && ($bring_row = mysqli_fetch_assoc($bring_result))) {
+        $bring_products[] = [
+            'id' => (int)$bring_row['id'],
+            'name' => $bring_row['product_name'] . (trim((string)$bring_row['sku']) !== '' ? ' [' . $bring_row['sku'] . ']' : ''),
+            'cost' => round((float)$bring_row['purchase_price'], 2),
+            'price' => round((float)$bring_row['sale_price'], 2),
+            'variants' => array_values($bring_variants[(int)$bring_row['id']] ?? []),
+            'stock' => (object)array_map(static fn($variants) => (object)$variants, $bring_stock[(int)$bring_row['id']] ?? []),
+            'serial' => product_serial_feature_enabled() && product_serial_is_enabled($conn, $user_id, (int)$bring_row['id']),
+        ];
+    }
+}
+
 $wallets = [];
 $result = mysqli_query($conn, "SELECT id, wallet_name, balance FROM wallets WHERE user_id={$user_id} AND branch_id={$branch_id} AND status='active' ORDER BY wallet_name");
 while ($result && ($wallet = mysqli_fetch_assoc($result))) $wallets[] = $wallet;
@@ -86,6 +166,14 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
     </div>
     <div class="card-body">
         <?php if ($message !== '') { ?><div class="alert alert-<?= $message_type; ?> py-2"><?= htmlspecialchars($message); ?></div><?php } ?>
+        <?php if ($received_no !== '') { ?><div class="alert alert-success py-2 d-flex justify-content-between align-items-center">
+            <span>Received from <?= htmlspecialchars($partner['name']); ?>: receipt <strong><?= htmlspecialchars($received_no); ?></strong>.</span>
+            <a href="print_money_receipt.php?no=<?= rawurlencode($received_no); ?>&amp;style=voucher" target="_blank" class="btn btn-success btn-sm text-nowrap ml-2"><i class="fas fa-print mr-1"></i>Print</a>
+        </div><?php } ?>
+        <?php if ($given_invoice) { ?><div class="alert alert-success py-2 d-flex justify-content-between align-items-center">
+            <span>Given to <?= htmlspecialchars($partner['name']); ?>: invoice <strong><?= htmlspecialchars($given_invoice['invoice_no']); ?></strong> (<?= number_format((float)$given_invoice['total_amount'], 2); ?>). They owe you for it until it is received.</span>
+            <span class="text-nowrap ml-2"><a href="view_invoice.php?id=<?= (int)$given_invoice['id']; ?>" class="btn btn-light btn-sm">View</a> <a href="print_invoice.php?id=<?= (int)$given_invoice['id']; ?>" target="_blank" class="btn btn-success btn-sm"><i class="fas fa-print mr-1"></i>Print</a></span>
+        </div><?php } ?>
 
         <div class="row">
             <div class="col-md-4 mb-2"><div class="partner-stat">
@@ -112,14 +200,296 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                 <button type="button" class="btn btn-danger btn-sm" data-toggle="collapse" data-target="#partner-pay-box"><i class="fas fa-money-bill-wave mr-1"></i>Pay Partner</button>
             <?php } ?>
             <?php if ($balance['they_owe'] > 0) { ?>
-                <a href="payment_entry.php?customer_id=<?= (int)$partner['customer_id']; ?>" class="btn btn-success btn-sm"><i class="fas fa-hand-holding-usd mr-1"></i>Receive from Partner</a>
+                <button type="button" class="btn btn-success btn-sm" data-toggle="collapse" data-target="#partner-receive-box"><i class="fas fa-hand-holding-usd mr-1"></i>Receive from Partner</button>
             <?php } ?>
-            <a href="create_invoice.php" class="btn btn-outline-primary btn-sm"><i class="fas fa-exchange-alt mr-1"></i>Bring/Give Product</a>
+            <?php if ($can_pay) { ?>
+                <button type="button" class="btn btn-warning btn-sm" data-toggle="collapse" data-target="#partner-bring-box"><i class="fas fa-dolly mr-1"></i>Bring Product (Stock In)</button>
+                <button type="button" class="btn btn-info btn-sm" data-toggle="collapse" data-target="#partner-give-box"><i class="fas fa-people-carry mr-1"></i>Give Product</button>
+            <?php } ?>
         </div>
-        <p class="text-muted small mt-2 mb-0">To bring a product: on Create Invoice choose the product, then the <i class="fas fa-store"></i> button beside its Stock. To give products: make an invoice to the customer <strong><?= htmlspecialchars($partner['customer_name']); ?></strong>.</p>
+
+        <?php if ($can_pay) { $bring_post = $bring_failed ? $_POST : []; ?>
+        <div id="partner-bring-box" class="collapse<?= $bring_failed ? ' show' : ''; ?> mt-3">
+            <form method="post" class="border rounded p-3 bg-light" autocomplete="off" id="partner-bring-form">
+                <input type="hidden" name="action" value="bring">
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-dolly mr-1"></i>Bring Product from <?= htmlspecialchars($partner['name']); ?> (Stock In)</h6>
+                <div class="row">
+                    <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1 d-flex justify-content-between" for="bring_product"><span>Product</span><?php if ($bring_categories) { ?><a href="#" id="bring_new_toggle" class="font-weight-normal small"><i class="fas fa-plus mr-1"></i>New product</a><?php } ?></label>
+                        <select name="product_id" id="bring_product" class="form-control" required>
+                            <option value="">Select product</option>
+                            <?php foreach ($bring_products as $bring_product) { ?><option value="<?= $bring_product['id']; ?>" <?= (int)($bring_post['product_id'] ?? 0) === $bring_product['id'] ? 'selected' : ''; ?>><?= htmlspecialchars($bring_product['name']); ?></option><?php } ?>
+                        </select>
+                        <small id="bring_stock" class="form-text font-weight-bold d-none"></small>
+                    </div></div>
+                    <div class="col-12 d-none" id="bring_new_panel">
+                        <div class="border rounded bg-white p-2 mb-2">
+                            <div class="small font-weight-bold mb-1">New product <span class="text-muted font-weight-normal">(not in the list yet: it is added to Products and chosen here)</span></div>
+                            <div class="form-row">
+                                <div class="col-md-3 mb-1"><input type="text" id="bring_new_name" class="form-control form-control-sm" placeholder="Product name" maxlength="255"></div>
+                                <div class="col-md-2 mb-1"><input type="text" id="bring_new_sku" class="form-control form-control-sm" placeholder="Code"></div>
+                                <div class="col-md-2 mb-1"><select id="bring_new_category" class="form-control form-control-sm"><option value="">Select Category</option><?php foreach ($bring_categories as $category) { ?><option value="<?= $category['id']; ?>"><?= htmlspecialchars($category['name']); ?></option><?php } ?></select></div>
+                                <div class="col-md-2 mb-1"><input type="number" step="0.01" min="0" id="bring_new_cost" class="form-control form-control-sm" placeholder="Purchase price"></div>
+                                <div class="col-md-2 mb-1"><input type="number" step="0.01" min="0" id="bring_new_sale" class="form-control form-control-sm" placeholder="Sale price"></div>
+                                <div class="col-md-1 mb-1"><button type="button" id="bring_new_save" class="btn btn-success btn-sm btn-block">Add</button></div>
+                            </div>
+                            <small id="bring_new_error" class="text-danger d-none"></small>
+                        </div>
+                    </div>
+                    <div class="col-md-2 d-none" id="bring_variant_wrap"><div class="form-group mb-2"><label class="mb-1" for="bring_variant">Variant</label>
+                        <select name="variant_name" id="bring_variant" class="form-control" data-selected="<?= htmlspecialchars((string)($bring_post['variant_name'] ?? '')); ?>"></select>
+                    </div></div>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="bring_qty">Quantity</label><input type="number" step="1" min="1" name="qty" id="bring_qty" class="form-control" value="<?= htmlspecialchars((string)($bring_post['qty'] ?? '1')); ?>" required></div></div>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="bring_cost">Cost (each)</label><input type="number" step="0.01" min="0.01" name="unit_cost" id="bring_cost" class="form-control" value="<?= htmlspecialchars((string)($bring_post['unit_cost'] ?? '')); ?>" required></div></div>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1">Total</label><input type="text" id="bring_total" class="form-control" readonly></div></div>
+                    <div class="col-md-6 d-none" id="bring_serial_wrap"><div class="form-group mb-2"><label class="mb-1" for="bring_serials">Serials <small class="text-muted">(one per piece, a line each)</small></label><textarea name="serials" id="bring_serials" class="form-control" rows="2"><?= htmlspecialchars((string)($bring_post['serials'] ?? '')); ?></textarea></div></div>
+                    <div class="col-md-6"><div class="form-group mb-2"><label class="mb-1" for="bring_note">Note</label><input type="text" name="note" id="bring_note" class="form-control" maxlength="255" value="<?= htmlspecialchars((string)($bring_post['note'] ?? '')); ?>"></div></div>
+                </div>
+                <button type="submit" class="btn btn-warning btn-sm"><i class="fas fa-check mr-1"></i>Save Stock In</button>
+                <small class="text-muted ml-2">The product goes into this branch's stock; you owe the partner its cost until it is paid.</small>
+            </form>
+        </div>
+        <script>
+        // Bring Product: variants and serials follow the chosen product; the cost starts at its purchase price.
+        (function () {
+            var products = <?= json_encode(array_column($bring_products, null, 'id'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+            var product = document.getElementById('bring_product'), variant = document.getElementById('bring_variant');
+            var variantWrap = document.getElementById('bring_variant_wrap'), serialWrap = document.getElementById('bring_serial_wrap');
+            var qty = document.getElementById('bring_qty'), cost = document.getElementById('bring_cost'), total = document.getElementById('bring_total');
+            var stockText = document.getElementById('bring_stock');
+            function fmt(n) { return (Math.round(n * 100) / 100).toString(); }
+            var branchNames = <?= json_encode((object)$bring_branch_names, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>, thisBranch = '<?= (int)$branch_id; ?>';
+            function esc(text) { var d = document.createElement('div'); d.textContent = text; return d.innerHTML; }
+            // This branch's stock, the total of all branches (Main Warehouse included) and each branch that has some.
+            function showStock() {
+                var item = products[product.value] || null;
+                if (!item) { stockText.classList.add('d-none'); return; }
+                var only = item.variants.length && variant.value ? variant.value : null;
+                var here = 0, all = 0, parts = [];
+                Object.keys(branchNames).concat(Object.keys(item.stock).filter(function (id) { return !(id in branchNames); })).forEach(function (id) {
+                    var variants = item.stock[id] || {}, qtyAt = 0;
+                    Object.keys(variants).forEach(function (name) { if (only === null || name === only) qtyAt += variants[name]; });
+                    if (id === thisBranch) here = qtyAt;
+                    all += qtyAt;
+                    if (qtyAt > 0) parts.push(esc(branchNames[id] || 'Branch #' + id) + ': ' + fmt(qtyAt));
+                });
+                stockText.innerHTML = '<span class="' + (here > 0 ? 'text-success' : 'text-danger') + '">Present stock' + (only !== null ? ' of ' + esc(only) : '') + ' (this branch): ' + fmt(here) + '</span>'
+                    + ' <span class="text-primary ml-2">All branches: ' + fmt(all) + '</span>';
+                stockText.classList.remove('d-none');
+            }
+            function showTotal() { var t = (parseFloat(qty.value) || 0) * (parseFloat(cost.value) || 0); total.value = t ? t.toFixed(2) : ''; }
+            function choose(keepCost) {
+                var item = products[product.value] || null;
+                var keep = variant.dataset.selected || '';
+                variant.innerHTML = '';
+                (item ? item.variants : []).forEach(function (name) { var o = document.createElement('option'); o.value = name; o.textContent = name; if (name === keep) o.selected = true; variant.appendChild(o); });
+                variant.dataset.selected = '';
+                variantWrap.classList.toggle('d-none', !(item && item.variants.length));
+                variant.required = !!(item && item.variants.length);
+                serialWrap.classList.toggle('d-none', !(item && item.serial));
+                if (item && !keepCost) cost.value = item.cost > 0 ? item.cost.toFixed(2) : '';
+                showStock();
+                showTotal();
+            }
+            product.addEventListener('change', function () { choose(false); });
+            variant.addEventListener('change', showStock);
+            qty.addEventListener('input', showTotal);
+            cost.addEventListener('input', showTotal);
+            choose(cost.value !== '');
+
+            // New product: saved with the normal Add Product page, then added to the list and chosen.
+            var categories = <?= json_encode(array_column($bring_categories, null, 'id'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+            var newToggle = document.getElementById('bring_new_toggle'), newPanel = document.getElementById('bring_new_panel');
+            if (newToggle) {
+                var newError = document.getElementById('bring_new_error'), newSave = document.getElementById('bring_new_save');
+                var field = function (id) { return document.getElementById('bring_new_' + id); };
+                newToggle.addEventListener('click', function (event) {
+                    event.preventDefault();
+                    newPanel.classList.toggle('d-none');
+                    if (!newPanel.classList.contains('d-none')) field('name').focus();
+                });
+                var fail = function (text) { newError.textContent = text; newError.classList.remove('d-none'); };
+                newSave.addEventListener('click', function () {
+                    newError.classList.add('d-none');
+                    var name = field('name').value.trim(), buy = parseFloat(field('cost').value), sale = parseFloat(field('sale').value);
+                    if (!name) return fail('Enter the product name.');
+                    if (!field('category').value) return fail('Select the category.');
+                    if (!(buy > 0)) return fail('Enter the purchase price.');
+                    if (!(sale >= 0)) return fail('Enter the sale price.');
+                    var data = new FormData();
+                    data.append('stock_csrf', <?= json_encode(stock_csrf_token()); ?>);
+                    data.append('product_name', name);
+                    data.append('sku', field('sku').value.trim());
+                    data.append('category_id', field('category').value);
+                    data.append('purchase_price', buy);
+                    data.append('sale_price', sale);
+                    data.append('current_stock', 0);
+                    data.append('minimum_stock', 0);
+                    newSave.disabled = true;
+                    fetch(<?= json_encode(app_path('products/create.php')); ?>, {method: 'POST', body: data, credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}})
+                        .then(function (response) { return response.json(); })
+                        .then(function (result) {
+                            if (!result || !result.ok) return fail(result && result.message ? result.message : 'The product could not be saved.');
+                            var made = result.product, category = categories[field('category').value] || {variants: []};
+                            var label = made.name + (made.sku ? ' [' + made.sku + ']' : '');
+                            products[made.id] = {id: made.id, name: label, cost: buy, variants: category.variants, stock: {}, serial: false};
+                            var option = new Option(label, made.id, true, true);
+                            product.appendChild(option);
+                            product.value = String(made.id);
+                            if (window.jQuery) jQuery(product).trigger('change.select2');
+                            choose(false);
+                            field('name').value = ''; field('cost').value = ''; field('sale').value = '';
+                            field('sku').value = ''; field('category').value = '';
+                            newPanel.classList.add('d-none');
+                            qty.focus();
+                        })
+                        .catch(function () { fail('The product could not be saved. Please try again.'); })
+                        .then(function () { newSave.disabled = false; });
+                });
+            }
+            // Searchable product box (Select2 loads with the footer): type to find, Enter or click to choose.
+            document.addEventListener('DOMContentLoaded', function () {
+                if (!window.jQuery || !jQuery.fn.select2) return;
+                var $product = jQuery(product);
+                $product.select2({theme: 'bootstrap4', width: '100%', placeholder: 'Type to search product'});
+                $product.on('select2:select select2:clear', function () { choose(false); });
+            });
+        })();
+        </script>
+        <?php } ?>
+
+        <?php if ($can_pay) { ?>
+        <div id="partner-give-box" class="collapse mt-3">
+            <form class="border rounded p-3 bg-light" autocomplete="off" id="partner-give-form" data-no-ajax="true">
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-people-carry mr-1"></i>Give Product to <?= htmlspecialchars($partner['name']); ?></h6>
+                <div class="row">
+                    <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1" for="give_product">Product</label>
+                        <select id="give_product" class="form-control">
+                            <option value="">Select product</option>
+                            <?php foreach ($bring_products as $bring_product) { ?><option value="<?= $bring_product['id']; ?>"><?= htmlspecialchars($bring_product['name']); ?></option><?php } ?>
+                        </select>
+                        <small id="give_stock" class="form-text font-weight-bold d-none"></small>
+                    </div></div>
+                    <div class="col-md-2 d-none" id="give_variant_wrap"><div class="form-group mb-2"><label class="mb-1" for="give_variant">Variant</label><select id="give_variant" class="form-control"></select></div></div>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="give_qty">Quantity</label><input type="number" step="1" min="1" id="give_qty" class="form-control" value="1"></div></div>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="give_price">Price (each)</label><input type="number" step="0.01" min="0" id="give_price" class="form-control"></div></div>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1">Total</label><input type="text" id="give_total" class="form-control" readonly></div></div>
+                    <div class="col-md-6 d-none" id="give_serial_wrap"><div class="form-group mb-2"><label class="mb-1" for="give_serials">Serials <small class="text-muted">(one per piece, a line each)</small></label><textarea id="give_serials" class="form-control" rows="2"></textarea></div></div>
+                    <div class="col-md-6"><div class="form-group mb-2"><label class="mb-1" for="give_note">Note</label><input type="text" id="give_note" class="form-control" maxlength="255"></div></div>
+                </div>
+                <button type="submit" class="btn btn-info btn-sm" id="give_save"><i class="fas fa-check mr-1"></i>Save Give</button>
+                <small class="text-muted ml-2">Made as a due invoice to <?= htmlspecialchars($partner['name']); ?> from this branch's stock; they owe you for it until it is received.</small>
+                <div id="give_error" class="alert alert-danger py-2 mt-2 mb-0 d-none"></div>
+            </form>
+        </div>
+        <script>
+        // Give Product: a due invoice to the partner's customer, saved like Create Invoice does.
+        (function () {
+            var products = <?= json_encode(array_column($bring_products, null, 'id'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+            var thisBranch = '<?= (int)$branch_id; ?>';
+            var el = function (id) { return document.getElementById('give_' + id); };
+            var form = document.getElementById('partner-give-form'), product = el('product'), variant = el('variant');
+            var qty = el('qty'), price = el('price'), total = el('total'), stockText = el('stock'), error = el('error'), save = el('save');
+            function fmt(n) { return (Math.round(n * 100) / 100).toString(); }
+            function here(item) {
+                var variants = item.stock[thisBranch] || {}, sum = 0, only = item.variants.length && variant.value ? variant.value : null;
+                Object.keys(variants).forEach(function (name) { if (only === null || name === only) sum += variants[name]; });
+                return sum;
+            }
+            function showStock() {
+                var item = products[product.value] || null;
+                if (!item) { stockText.classList.add('d-none'); return; }
+                var n = here(item);
+                stockText.textContent = 'Present stock' + (item.variants.length && variant.value ? ' of ' + variant.value : '') + ' (this branch): ' + fmt(n);
+                stockText.classList.toggle('text-danger', n <= 0);
+                stockText.classList.toggle('text-success', n > 0);
+                stockText.classList.remove('d-none');
+            }
+            function showTotal() { var t = (parseFloat(qty.value) || 0) * (parseFloat(price.value) || 0); total.value = t ? t.toFixed(2) : ''; }
+            function choose() {
+                var item = products[product.value] || null;
+                variant.innerHTML = '';
+                (item ? item.variants : []).forEach(function (name) { variant.appendChild(new Option(name, name)); });
+                el('variant_wrap').classList.toggle('d-none', !(item && item.variants.length));
+                el('serial_wrap').classList.toggle('d-none', !(item && item.serial));
+                price.value = item && item.price > 0 ? item.price.toFixed(2) : '';
+                showStock();
+                showTotal();
+            }
+            product.addEventListener('change', choose);
+            variant.addEventListener('change', showStock);
+            qty.addEventListener('input', showTotal);
+            price.addEventListener('input', showTotal);
+            document.addEventListener('DOMContentLoaded', function () {
+                if (!window.jQuery || !jQuery.fn.select2) return;
+                jQuery(product).select2({theme: 'bootstrap4', width: '100%', placeholder: 'Type to search product'})
+                    .on('select2:select select2:clear', choose);
+            });
+            function fail(text) { error.textContent = text; error.classList.remove('d-none'); }
+            form.addEventListener('submit', function (event) {
+                event.preventDefault();
+                error.classList.add('d-none');
+                var item = products[product.value] || null, n = parseFloat(qty.value), each = parseFloat(price.value);
+                if (!item) return fail('Select the product.');
+                if (!(n >= 1) || Math.floor(n) !== n) return fail('Quantity must be a whole number of at least 1.');
+                if (!(each >= 0) || price.value === '') return fail('Enter the price.');
+                if (n > here(item)) return fail('Only ' + fmt(here(item)) + ' in this branch\'s stock.');
+                var grand = Math.round(n * each * 100) / 100;
+                var data = new FormData();
+                data.append('stock_csrf', <?= json_encode(stock_csrf_token()); ?>);
+                data.append('ajax', '1');
+                data.append('action', 'print');
+                data.append('customer_id', <?= (int)$partner['customer_id']; ?>);
+                data.append('product_id[0]', item.id);
+                data.append('variant_name[0]', item.variants.length ? variant.value : '');
+                data.append('qty[0]', n);
+                data.append('price[0]', each);
+                data.append('item_serial[0]', item.serial ? el('serials').value : '');
+                data.append('grand_total', grand);
+                data.append('paid_amount', 0);
+                data.append('due_amount', grand);
+                data.append('payment_status', 'due');
+                data.append('receive_wallet_id', 0);
+                data.append('notes', el('note').value.trim() || <?= json_encode('Given to partner ' . $partner['name'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
+                save.disabled = true;
+                fetch('save_invoice.php', {method: 'POST', body: data, credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}})
+                    .then(function (response) { return response.json(); })
+                    .then(function (result) {
+                        if (!result || !result.ok) { save.disabled = false; return fail(result && result.message ? result.message : 'Could not be saved.'); }
+                        window.location.href = 'partner_ledger.php?id=<?= (int)$partner_id; ?>&given=' + result.invoice_id;
+                    })
+                    .catch(function () { save.disabled = false; fail('Could not be saved. Please try again.'); });
+            });
+        })();
+        </script>
+        <?php } ?>
+
+        <?php if ($balance['they_owe'] > 0) { ?>
+        <div id="partner-receive-box" class="collapse<?= $receive_error !== '' ? ' show' : ''; ?> mt-3">
+            <form method="post" action="payment_save.php" class="border rounded p-3 bg-light" autocomplete="off">
+                <input type="hidden" name="payment_mode" value="customer">
+                <input type="hidden" name="customer_id" value="<?= (int)$partner['customer_id']; ?>">
+                <input type="hidden" name="return_to" value="partner">
+                <input type="hidden" name="partner_id" value="<?= (int)$partner_id; ?>">
+                <?php if ($receive_error !== '') { ?><div class="alert alert-danger py-2"><?= htmlspecialchars($receive_error); ?></div><?php } ?>
+                <div class="row">
+                    <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1">Amount</label><input type="number" step="0.01" min="0.01" max="<?= htmlspecialchars(number_format($balance['they_owe'], 2, '.', '')); ?>" name="amount" class="form-control" value="<?= htmlspecialchars(number_format($balance['they_owe'], 2, '.', '')); ?>" required></div></div>
+                    <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1">Receive To Wallet</label>
+                        <select name="receive_wallet_id" class="form-control" required>
+                            <option value="">Select wallet</option>
+                            <?php foreach ($wallets as $wallet) { ?><option value="<?= (int)$wallet['id']; ?>"><?= htmlspecialchars($wallet['wallet_name']); ?> (<?= number_format((float)$wallet['balance'], 2); ?>)</option><?php } ?>
+                        </select>
+                    </div></div>
+                    <div class="col-md-5"><div class="form-group mb-2"><label class="mb-1">Note</label><input type="text" name="note" class="form-control" maxlength="255"></div></div>
+                </div>
+                <button type="submit" class="btn btn-success btn-sm"><i class="fas fa-check mr-1"></i>Save Payment</button>
+                <button type="submit" name="print_receipt" value="1" class="btn btn-primary btn-sm"><i class="fas fa-print mr-1"></i>Save &amp; Print</button>
+                <small class="text-muted ml-2">Clears what this partner owes you, oldest first.</small>
+            </form>
+        </div>
+        <?php } ?>
 
         <?php if ($can_pay && $balance['we_owe'] > 0) { ?>
-        <div id="partner-pay-box" class="collapse<?= $message_type === 'danger' && $message !== '' ? ' show' : ''; ?> mt-3">
+        <div id="partner-pay-box" class="collapse<?= $message_type === 'danger' && $message !== '' && !$bring_failed ? ' show' : ''; ?> mt-3">
             <form method="post" class="border rounded p-3 bg-light" autocomplete="off">
                 <input type="hidden" name="action" value="pay">
                 <div class="row">
@@ -133,6 +503,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                     <div class="col-md-5"><div class="form-group mb-2"><label class="mb-1">Note</label><input type="text" name="note" class="form-control" maxlength="255"></div></div>
                 </div>
                 <button type="submit" class="btn btn-danger btn-sm"><i class="fas fa-check mr-1"></i>Save Payment</button>
+                <button type="submit" name="print_voucher" value="1" class="btn btn-primary btn-sm"><i class="fas fa-print mr-1"></i>Save &amp; Print</button>
                 <small class="text-muted ml-2">Clears what you owe this partner, oldest first.</small>
             </form>
         </div>
@@ -163,7 +534,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                     <tr>
                         <td class="ledger-date" data-order="<?= htmlspecialchars($row['date'] . ' ' . $row['sort']); ?>"><?= htmlspecialchars(app_date($row['date'])); ?><?php $row_time = strtotime((string)$row['sort']); if ($row_time !== false && strlen((string)$row['sort']) > 10) { ?><small class="d-block text-muted"><?= date('h:i A', $row_time); ?></small><?php } ?></td>
                         <td><span class="badge badge-<?= $type_badges[$row['type']] ?? 'secondary'; ?>"><?= htmlspecialchars($row['type']); ?></span></td>
-                        <td class="text-nowrap"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>"><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
+                        <td class="text-nowrap"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>" target="_blank" title="Print"><i class="fas fa-print mr-1 small"></i><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
                         <td class="ledger-details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
                         <td class="amount"><?= abs($row['we_owe']) > 0.004 ? ($row['we_owe'] > 0 ? '+' : '−') . number_format(abs($row['we_owe']), 2) : ''; ?></td>
                         <td class="amount"><?= abs($row['they_owe']) > 0.004 ? ($row['they_owe'] > 0 ? '+' : '−') . number_format(abs($row['they_owe']), 2) : ''; ?></td>
@@ -219,8 +590,19 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
 </div>
 
 <?php
-$page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner-ledger td{white-space:normal;word-break:break-word}#partner-ledger .amount{text-align:right}</style><script>$(function(){ if (!$.fn.DataTable) return;
-    $("#partner-ledger").DataTable({order: [[0, "desc"]], autoWidth: false, pageLength: 25, columnDefs: [{targets: -1, orderable: false, searchable: false}], language: {emptyTable: "Nothing with this partner yet."}});
+$page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner-ledger td{white-space:normal;word-break:break-word}#partner-ledger .amount{text-align:right}</style><script>$(function(){
+    // Pay, Receive, Bring and Give: opening one form closes the others.
+    var partnerBoxes = $("#partner-pay-box, #partner-receive-box, #partner-bring-box, #partner-give-box");
+    partnerBoxes.on("show.bs.collapse", function (event) { if (event.target !== this) return; partnerBoxes.not(this).filter(".show").collapse("hide"); });
+});
+$(function(){ if (!$.fn.DataTable) return;
+    var ledger = $("#partner-ledger").DataTable({order: [[0, "desc"]], autoWidth: false, pageLength: 25, columnDefs: [{targets: -1, orderable: false, searchable: false}], language: {emptyTable: "Nothing with this partner yet."},
+        dom: "<\"row align-items-center\"<\"col-sm-4\"l><\"col-sm-4 text-center ledger-type-slot\"><\"col-sm-4\"f>>rt<\"row\"<\"col-sm-5\"i><\"col-sm-7\"p>>"});
+    // Type filter between Show and Search: only Brought, Paid, Given, Received or Opening Due rows.
+    var typeFilter = $("<select class=\"form-control form-control-sm d-inline-block w-auto\"><option value=\"\">All types</option></select>");
+    ["Brought", "Paid", "Given", "Received", "Opening Due"].forEach(function (type) { typeFilter.append($("<option>").val(type).text(type)); });
+    $(".ledger-type-slot").append($("<label class=\"mb-0\">Type: </label>").append(typeFilter));
+    typeFilter.on("change", function () { var type = this.value; ledger.column(1).search(type ? "^" + $.fn.dataTable.util.escapeRegex(type) + "$" : "", true, false).draw(); });
     $("#partner-profit").DataTable({order: [[0, "desc"]], autoWidth: false, language: {emptyTable: "None of their products has been sold yet."}});
 });</script>';
 require_once '../includes/footer.php';

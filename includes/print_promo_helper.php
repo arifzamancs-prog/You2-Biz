@@ -223,3 +223,56 @@ function save_print_thanks_text($conn, $text)
     mysqli_stmt_bind_param($stmt, 'si', $text, $company_id);
     return mysqli_stmt_execute($stmt);
 }
+
+/*
+ * Invoice header image: printed on the left of the sales invoice, beside the Invoice No and
+ * barcode, when "Company Profile on Sales Print" is Inactive. One per company.
+ */
+function print_invoice_header_ensure_column($conn)
+{
+    static $done = false;
+    if($done) return;
+    $done = true;
+    if(function_exists('schema_once') && !schema_once('print_invoice_header_column')) return;
+    $result = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'print_invoice_header_file'");
+    if($result && mysqli_num_rows($result) === 0){
+        mysqli_query($conn, "ALTER TABLE users ADD COLUMN print_invoice_header_file VARCHAR(255) NOT NULL DEFAULT ''");
+    }
+}
+
+function print_invoice_header_file($conn)
+{
+    $company_id = (int)($_SESSION['user_id'] ?? 0);
+    if($company_id <= 0) return '';
+    print_invoice_header_ensure_column($conn);
+    $result = mysqli_query($conn, "SELECT print_invoice_header_file FROM users WHERE id={$company_id} LIMIT 1");
+    $row = $result ? mysqli_fetch_assoc($result) : null;
+    return basename((string)($row['print_invoice_header_file'] ?? ''));
+}
+
+// URL of the header image, or '' when there is none.
+function print_invoice_header_url($conn)
+{
+    $file = print_invoice_header_file($conn);
+    return $file !== '' && function_exists('printing_file_url') ? printing_file_url($file) : '';
+}
+
+// Saves the header file name. The company keeps only one header: the previous file is
+// deleted from the folder when it is replaced or removed ('' = remove).
+function save_print_invoice_header_file($conn, $filename)
+{
+    $company_id = (int)($_SESSION['user_id'] ?? 0);
+    if($company_id <= 0) return false;
+    print_invoice_header_ensure_column($conn);
+    $filename = basename((string)$filename);
+    $old = print_invoice_header_file($conn);
+    $stmt = mysqli_prepare($conn, 'UPDATE users SET print_invoice_header_file=? WHERE id=?');
+    if(!$stmt) return false;
+    mysqli_stmt_bind_param($stmt, 'si', $filename, $company_id);
+    if(!mysqli_stmt_execute($stmt)) return false;
+    if($old !== '' && $old !== $filename && strpos($old, 'invoice-header-' . $company_id . '-') === 0 && function_exists('printing_upload_dir_path')){
+        $path = printing_upload_dir_path() . '/' . $old;
+        if(is_file($path)) @unlink($path);
+    }
+    return true;
+}

@@ -31,6 +31,7 @@ You2 Biz &copy; <?= date('Y'); ?>
 
 <!-- Select2 -->
 <script src="<?= htmlspecialchars(($app_root_path === '' ? '' : $app_root_path) . '/adminlte/plugins/select2/js/select2.full.min.js'); ?>"></script>
+<script src="<?= htmlspecialchars(($app_root_path === '' ? '' : $app_root_path) . '/assets/js/select2_type_search.js'); ?>"></script>
 
 <!-- Chart.js -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
