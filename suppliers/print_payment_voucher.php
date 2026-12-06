@@ -81,6 +81,12 @@ if($line_ids){
 // Due to this vendor just before this payment, and what is left after it.
 $voucher_previous_due = vendor_due_before($conn, $user_id, (int)$payment['supplier_id'], (string)$payment['created_at'], 0, $payment_id);
 $voucher_remaining_due = max(round($voucher_previous_due - (float)$payment['amount'], 2), 0);
+// Partner Shop: the partner's net balance (both sides) before and after this payment.
+$voucher_partner = partner_for_party($conn, $user_id, (int)$payment['supplier_id']);
+if($voucher_partner){
+    $voucher_net_before = partner_net_before($conn, $user_id, $voucher_partner, (string)$payment['created_at'], 0, $payment_id);
+    $voucher_net_after = round($voucher_net_before + (float)$payment['amount'], 2);
+}
 
 $company_stmt = mysqli_prepare($conn, 'SELECT name, address, phone, email FROM users WHERE id=? LIMIT 1');
 mysqli_stmt_bind_param($company_stmt, 'i', $user_id);
@@ -102,9 +108,15 @@ $voucher_no = 'SPV-' . str_pad((string)$payment_id, 6, '0', STR_PAD_LEFT);
 <section class="grid"><div class="box"><div class="label">Paid To</div><div class="value"><?= htmlspecialchars($payment['supplier_name'] ?: supplier_display_text('Supplier')); ?></div><div class="muted"><?= htmlspecialchars($payment['supplier_phone'] ?: ''); ?></div></div><div class="box"><div class="label">Payment From Wallet</div><div class="value"><?= htmlspecialchars($payment['wallet_name'] ?: '—'); ?></div><div class="label" style="margin-top:15px">Purchase Reference</div><div class="value"><?= htmlspecialchars($payment['purchase_no'] ?: '—'); ?></div></div></section>
 <table class="details"><thead><tr><th>Description</th><th class="right">Amount</th></tr></thead><tbody><?php if(count($voucher_lines) > 1){ foreach($voucher_lines as $voucher_line){ ?><tr><td><?= supplier_display_text('Supplier'); ?> due payment for purchase <?= htmlspecialchars($voucher_line['purchase_no']); ?></td><td class="right"><?= number_format($voucher_line['amount'], 2); ?></td></tr><?php } ?><tr><td><strong>Total Paid</strong></td><td class="right amount">BDT <?= number_format((float)$payment['amount'], 2); ?></td></tr><?php }else{ ?><tr><td><?= supplier_display_text('Supplier'); ?> due payment for purchase <?= htmlspecialchars($payment['purchase_no'] ?: ''); ?></td><td class="right amount">BDT <?= number_format((float)$payment['amount'], 2); ?></td></tr><?php } ?></tbody></table>
 <table class="details" style="width:50%;margin-left:auto;margin-top:14px"><tbody>
+<?php if($voucher_partner){ ?>
+<tr><td>Previous Balance</td><td class="right"><?= htmlspecialchars(partner_net_text($voucher_net_before)); ?></td></tr>
+<tr><td>Paid Now</td><td class="right">BDT <?= number_format((float)$payment['amount'], 2); ?></td></tr>
+<tr><td><strong>Balance</strong></td><td class="right"><strong><?= htmlspecialchars(partner_net_text($voucher_net_after)); ?></strong></td></tr>
+<?php }else{ ?>
 <tr><td>Previous Due</td><td class="right">BDT <?= number_format($voucher_previous_due, 2); ?></td></tr>
 <tr><td>Paid Now</td><td class="right">BDT <?= number_format((float)$payment['amount'], 2); ?></td></tr>
 <tr><td><strong>Remaining Due</strong></td><td class="right"><strong>BDT <?= number_format($voucher_remaining_due, 2); ?></strong></td></tr>
+<?php } ?>
 </tbody></table>
 <?php if(trim((string)$payment['note']) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($payment['note']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer></main>
 </body></html>

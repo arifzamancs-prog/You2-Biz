@@ -117,6 +117,14 @@ $paid_amount = (float)$purchase['paid_amount'];
 $due_amount = (float)$purchase['due_amount'];
 // What was owed this vendor before this purchase (shown as Previous Due, like the sales invoice).
 $vendor_previous_due = vendor_due_before($conn, $user_id, (int)$purchase['supplier_id'], (string)$purchase['created_at'], $purchase_id);
+// Partner Shop vendor: show the partner's net balance (both sides) instead.
+$print_partner = partner_for_party($conn, $user_id, (int)$purchase['supplier_id']);
+$partner_net_before = null;
+if($print_partner){
+    $partner_net_before = partner_net_before($conn, $user_id, $print_partner, (string)$purchase['created_at'], $purchase_id);
+    $partner_net_after = round($partner_net_before - $due_amount, 2);
+    $vendor_previous_due = 0.0;
+}
 $purchase_status = $due_amount <= 0.009 ? 'paid' : ($paid_amount > 0.009 ? 'partial' : 'due');
 $status_class = [
     'paid' => 'status-paid',
@@ -462,10 +470,21 @@ window.addEventListener('load', preparePosPrintPage);
             <td>Paid</td>
             <td class="text-right">BDT <?= number_format($paid_amount,2); ?></td>
         </tr>
+        <?php if($partner_net_before !== null){ ?>
+        <tr>
+            <td>Previous Balance</td>
+            <td class="text-right"><?= htmlspecialchars(partner_net_text($partner_net_before)); ?></td>
+        </tr>
+        <tr class="grand">
+            <td>Balance</td>
+            <td class="text-right"><?= htmlspecialchars(partner_net_text($partner_net_after)); ?></td>
+        </tr>
+        <?php }else{ ?>
         <tr class="grand">
             <td><?= $vendor_previous_due > 0.009 ? 'Total Due' : 'Due'; ?></td>
             <td class="text-right">BDT <?= number_format($vendor_previous_due + $due_amount,2); ?></td>
         </tr>
+        <?php } ?>
     </table>
 
     <?php if(!empty($purchase['notes'])){ ?>
@@ -980,10 +999,21 @@ td{
                 <td>Paid</td>
                 <td class="text-right">BDT <?= number_format($paid_amount,2); ?></td>
             </tr>
+            <?php if($partner_net_before !== null){ ?>
+            <tr>
+                <td>Previous Balance</td>
+                <td class="text-right"><?= htmlspecialchars(partner_net_text($partner_net_before)); ?></td>
+            </tr>
+            <tr class="grand">
+                <td>Balance</td>
+                <td class="text-right"><?= htmlspecialchars(partner_net_text($partner_net_after)); ?></td>
+            </tr>
+            <?php }else{ ?>
             <tr class="grand">
                 <td><?= $vendor_previous_due > 0.009 ? 'Total Due' : 'Due'; ?></td>
                 <td class="text-right">BDT <?= number_format($vendor_previous_due + $due_amount,2); ?></td>
             </tr>
+            <?php } ?>
         </table>
     </section>
 
