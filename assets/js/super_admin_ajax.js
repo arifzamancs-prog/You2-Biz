@@ -112,6 +112,10 @@
         if (form.dataset.noAjax === 'true' || form.closest('.modal')) return;
         if (!form.closest('tr[data-company-id]') && !form.closest('#sa-requests-card')) return;
         if (!window.fetch || !window.DOMParser) return;
+        // A button that sends the form elsewhere or to a new tab (Admin Access) is left to
+        // the browser; posting it here would save the company form instead.
+        var submitter = event.submitter;
+        if (submitter && (submitter.hasAttribute('formaction') || submitter.hasAttribute('formtarget'))) return;
         event.preventDefault();
 
         var data = new FormData(form);
