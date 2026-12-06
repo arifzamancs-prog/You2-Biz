@@ -179,6 +179,18 @@ if(($_GET['style'] ?? '') === 'voucher'){
     $profile_email = $profile['email'] ?? '';
     $received_from = $customer ? contact_name_with_code($customer['customer_name'], $customer['customer_code'] ?? '') : 'Customer';
     $references = implode(', ', array_filter(array_column($lines, 'reference_no')));
+    // Due before this receipt and after it (only for a registered customer).
+    $voucher_previous_due = null;
+    if($customer_id > 0){
+        $first_row = mysqli_fetch_row(mysqli_query($conn, "SELECT MIN(id), MIN(created_at) FROM customer_payments WHERE user_id=" . (int)$user_id . " AND receipt_no='" . mysqli_real_escape_string($conn, $receipt_no) . "'"));
+        $first_id = (int)($first_row[0] ?? 0);
+        $at = mysqli_real_escape_string($conn, (string)($first_row[1] ?? date('Y-m-d H:i:s')));
+        $due_row = mysqli_fetch_row(mysqli_query($conn, "SELECT
+            COALESCE((SELECT SUM(total_amount) FROM invoices WHERE user_id=" . (int)$user_id . " AND customer_id={$customer_id} AND accounting_status='posted' AND created_at<='{$at}'),0)
+            + COALESCE((SELECT SUM(amount) FROM customer_opening_dues WHERE user_id=" . (int)$user_id . " AND customer_id={$customer_id} AND created_at<='{$at}'),0)
+            - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE user_id=" . (int)$user_id . " AND customer_id={$customer_id} AND id<{$first_id}),0)"));
+        $voucher_previous_due = max(round((float)($due_row[0] ?? 0), 2), 0);
+    }
 ?>
 <!doctype html><html><head><meta charset="utf-8"><title>Receipt Voucher <?= htmlspecialchars($receipt_no); ?></title>
 <style>
@@ -191,7 +203,11 @@ if(($_GET['style'] ?? '') === 'voucher'){
 <?php foreach($lines as $line){ ?><tr><td>Due payment received for <?= htmlspecialchars($line['reference_no'] !== '' ? $line['reference_no'] : 'previous due'); ?></td><td class="right"><?= number_format((float)$line['amount'], 2); ?></td></tr><?php } ?>
 <tr><td><strong>Total Received</strong></td><td class="right amount">BDT <?= number_format((float)$receipt['amount'], 2); ?></td></tr>
 </tbody></table>
-<?php if($remaining_due !== null){ ?><div class="muted" style="text-align:right;margin-top:10px">Remaining due: <strong>BDT <?= number_format($remaining_due, 2); ?></strong></div><?php } ?>
+<?php if($voucher_previous_due !== null){ ?><table class="details" style="width:50%;margin-left:auto;margin-top:14px"><tbody>
+<tr><td>Previous Due</td><td class="right">BDT <?= number_format($voucher_previous_due, 2); ?></td></tr>
+<tr><td>Received Now</td><td class="right">BDT <?= number_format((float)$receipt['amount'], 2); ?></td></tr>
+<tr><td><strong>Remaining Due</strong></td><td class="right"><strong>BDT <?= number_format(max($voucher_previous_due - (float)$receipt['amount'], 0), 2); ?></strong></td></tr>
+</tbody></table><?php } ?>
 <?php if(trim((string)($receipt['note'] ?? '')) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($receipt['note']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer></main>
 </body></html>
 <?php

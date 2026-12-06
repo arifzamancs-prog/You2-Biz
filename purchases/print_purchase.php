@@ -6,6 +6,7 @@ require_once '../includes/printing_helper.php';
 require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/supplier_helper.php';
+require_once '../includes/vendor_due_helper.php';
 
 $user_id = (int)$_SESSION['user_id'];
 $purchase_id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
@@ -114,6 +115,8 @@ if(!$contact_visibility['website']) $account_website = '';
 $total_amount = (float)$purchase['total_amount'];
 $paid_amount = (float)$purchase['paid_amount'];
 $due_amount = (float)$purchase['due_amount'];
+// What was owed this vendor before this purchase (shown as Previous Due, like the sales invoice).
+$vendor_previous_due = vendor_due_before($conn, $user_id, (int)$purchase['supplier_id'], (string)$purchase['created_at'], $purchase_id);
 $purchase_status = $due_amount <= 0.009 ? 'paid' : ($paid_amount > 0.009 ? 'partial' : 'due');
 $status_class = [
     'paid' => 'status-paid',
@@ -144,6 +147,8 @@ $screen_page_padding = $custom_printing
 $company_seal_url = current_company_seal_url($conn);
 $company_logo_url = current_print_company_logo_url($conn);
 $show_company_profile = should_print_company_profile($conn);
+// Company profile hidden: the company's own header image takes its place (if uploaded).
+$invoice_header_url = $show_company_profile ? '' : print_invoice_header_url($conn);
 $show_general_company_logo = $general_printing && should_print_company_logo($conn) && $company_logo_url !== '';
 // POS receipt: the logo sits at the very top when logo printing is active.
 $show_pos_company_logo = should_print_company_logo($conn) && $company_logo_url !== '';
@@ -443,13 +448,23 @@ window.addEventListener('load', preparePosPrintPage);
             <td>Total Purchase</td>
             <td class="text-right">BDT <?= number_format($total_amount,2); ?></td>
         </tr>
+        <?php if($vendor_previous_due > 0.009){ ?>
+        <tr>
+            <td>Previous Due</td>
+            <td class="text-right">BDT <?= number_format($vendor_previous_due,2); ?></td>
+        </tr>
+        <tr>
+            <td>Total</td>
+            <td class="text-right">BDT <?= number_format($vendor_previous_due + $total_amount,2); ?></td>
+        </tr>
+        <?php } ?>
         <tr>
             <td>Paid</td>
             <td class="text-right">BDT <?= number_format($paid_amount,2); ?></td>
         </tr>
         <tr class="grand">
-            <td>Due</td>
-            <td class="text-right">BDT <?= number_format($due_amount,2); ?></td>
+            <td><?= $vendor_previous_due > 0.009 ? 'Total Due' : 'Due'; ?></td>
+            <td class="text-right">BDT <?= number_format($vendor_previous_due + $due_amount,2); ?></td>
         </tr>
     </table>
 
@@ -568,6 +583,24 @@ body{
     text-align:right;
     /* Stays on the right even when the company profile is hidden. */
     margin-left:auto;
+    flex:0 0 auto;
+}
+
+/* Header image: fills the space left of the title, never stretched. */
+.invoice-header-image{
+    flex:1 1 auto;
+    min-width:0;
+    display:flex;
+    align-items:center;
+    height:38mm;
+}
+
+.invoice-header-image img{
+    max-width:100%;
+    max-height:100%;
+    object-fit:contain;
+    object-position:left center;
+    display:block;
 }
 
 .invoice-barcode-wrap{
@@ -849,6 +882,8 @@ td{
                 <div style="display:inline-block;margin-top:6px;padding:2px 10px;border:1px solid #1f2933;border-radius:4px;font-size:12px;color:#1f2933"><strong>VAT Reg. No:</strong> <?= htmlspecialchars(substr($account_vat_text, strlen('VAT Reg. No: '))); ?></div>
             <?php } ?>
         </div>
+        <?php }elseif($invoice_header_url !== ''){ ?>
+        <div class="invoice-header-image"><img src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Header"></div>
         <?php } ?>
 
         <div class="invoice-title">
@@ -931,13 +966,23 @@ td{
                 <td>Total Purchase</td>
                 <td class="text-right">BDT <?= number_format($total_amount,2); ?></td>
             </tr>
+            <?php if($vendor_previous_due > 0.009){ ?>
+            <tr>
+                <td>Previous Due</td>
+                <td class="text-right">BDT <?= number_format($vendor_previous_due,2); ?></td>
+            </tr>
+            <tr>
+                <td>Total</td>
+                <td class="text-right">BDT <?= number_format($vendor_previous_due + $total_amount,2); ?></td>
+            </tr>
+            <?php } ?>
             <tr>
                 <td>Paid</td>
                 <td class="text-right">BDT <?= number_format($paid_amount,2); ?></td>
             </tr>
             <tr class="grand">
-                <td>Due</td>
-                <td class="text-right">BDT <?= number_format($due_amount,2); ?></td>
+                <td><?= $vendor_previous_due > 0.009 ? 'Total Due' : 'Due'; ?></td>
+                <td class="text-right">BDT <?= number_format($vendor_previous_due + $due_amount,2); ?></td>
             </tr>
         </table>
     </section>
