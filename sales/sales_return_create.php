@@ -34,7 +34,7 @@ if($block_reason === '' && array_sum(array_column($lines, 'returnable_qty')) <= 
 
 $customer_id = (int)($invoice['customer_id'] ?? 0);
 $customer_due = sales_return_customer_due($conn, $cid, $branch, $customer_id);
-$wallet_rows = sales_refund_query($conn, "SELECT id, wallet_name, balance FROM wallets WHERE user_id=? AND branch_id=? AND status='active' ORDER BY is_system DESC, wallet_name", 'ii', [$cid, $branch])->get_result()->fetch_all(MYSQLI_ASSOC);
+$wallet_rows = sales_refund_query($conn, "SELECT id, wallet_name, balance FROM wallets WHERE user_id=? AND branch_id=? AND status='active' AND is_system<>2 ORDER BY is_system DESC, wallet_name", 'ii', [$cid, $branch])->get_result()->fetch_all(MYSQLI_ASSOC);
 $default_wallet_id = (int)($invoice['receive_wallet_id'] ?? 0);
 $error = $_SESSION['sales_return_error'] ?? '';
 unset($_SESSION['sales_return_error']);

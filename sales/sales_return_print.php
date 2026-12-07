@@ -155,6 +155,9 @@ $show_general_company_seal = $general_printing && should_print_company_seal($con
 <title>Sales Return <?= htmlspecialchars($return['return_no']); ?></title>
 
 <style>
+/* Dark header bars and the Total Due row print exactly as on screen; without this, browsers drop
+   background colours when printing and their white text comes out faded on white paper. */
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 @page{
     size:<?= htmlspecialchars($print_page_size); ?>;
     margin:<?= htmlspecialchars($print_page_margin); ?>;

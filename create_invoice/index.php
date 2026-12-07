@@ -61,6 +61,9 @@ if($invoice_request_id > 0){
 $customer_id = (int)($_POST['customer_id'] ?? $requested_customer_id);
 $project_id = (int)($_POST['project_id'] ?? 0);
 $package_id = (int)($_POST['package_id'] ?? 0);
+// Money comes in here, so the Cheque Payment wallet is offered (refund types cannot use it).
+$GLOBALS['wallet_list_include_cheque'] = true;
+ensure_cheque_tables($conn);
 $cash_wallet_id = ensure_default_cash_wallet($conn, $user_id);
 $wallet_id = (int)($_POST['wallet_id'] ?? $cash_wallet_id);
 // Multi-wallet: the invoice amount is split over this branch's wallets (wallet_id stays 0).
@@ -162,6 +165,17 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         }
     }
 
+    // Cheque Payment wallet: only for money coming in, with the cheque number, date and bank.
+    $booking_uses_cheque = is_cheque_wallet($conn, $wallet_multi ? 0 : $wallet_id)
+        || array_filter(array_keys($wallet_splits), fn($split_wallet_id) => is_cheque_wallet($conn, $split_wallet_id));
+    if($message === '' && $booking_uses_cheque){
+        if(booking_invoice_behavior($conn, $user_id, $type) === 'expense'){
+            $message = 'Cheque Payment can only receive money. Choose another wallet for this payment type.';
+        }elseif(($cheque_error = cheque_details_error(cheque_request_details())) !== ''){
+            $message = $cheque_error;
+        }
+    }
+
     if($message !== ''){
         // Keep the more specific File No. validation message.
     } elseif($customer_id <= 0 || $project_id <= 0 || $package_id <= 0 || ($wallet_id <= 0 && !$wallet_splits) || $type === '' || $normalized_date === '' || $numeric_amount <= 0 || $final_amount <= 0 || ($type_establishes_total && $numeric_total_price <= 0)){
@@ -204,6 +218,10 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
             $saved_id = (int)mysqli_insert_id($conn);
             if($wallet_splits){
                 wallet_splits_save($conn, $user_id, 'booking', $saved_id, $wallet_splits);
+            }
+            // Kept for confirming the invoice (now or later from the list).
+            if($booking_uses_cheque){
+                cheque_save_draft($conn, $user_id, 'booking', $saved_id, cheque_request_details());
             }
             if($is_housing_company){
                 booking_invoice_store_property_options($conn, $user_id, $property_values);
@@ -551,6 +569,8 @@ require_once '../includes/sidebar.php';
                         </select>
                         <?= multi_wallet_panel_html($conn, $user_id, 'wallet_id', '#booking_wallet_total', false, $wallet_multi ? array_map('floatval', (array)($_POST['wallet_split'] ?? [])) : []); ?>
                         <?= booking_wallet_total_html(); ?>
+                        <?php // Cheque Payment: cheque number, date and bank (shown when that wallet is chosen). ?>
+                        <?= cheque_fields_html($conn, $user_id, 'wallet_id'); ?>
                     </div>
                 </div>
 

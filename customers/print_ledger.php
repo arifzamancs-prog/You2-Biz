@@ -492,6 +492,9 @@ if(is_pos_printing($conn)){
 <title>Customer Ledger</title>
 
 <style>
+/* Dark header bars and the Total Due row print exactly as on screen; without this, browsers drop
+   background colours when printing and their white text comes out faded on white paper. */
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 @page{
     size:80mm auto;
     margin:4mm;
@@ -690,6 +693,9 @@ Customer Ledger
 </title>
 
 <style>
+/* Dark header bars and the Total Due row print exactly as on screen; without this, browsers drop
+   background colours when printing and their white text comes out faded on white paper. */
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 
 @page{
     size:A4 portrait;

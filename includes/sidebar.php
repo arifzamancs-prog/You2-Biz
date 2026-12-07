@@ -657,6 +657,11 @@ if(
                                 'label' => 'Notice Publish',
                                 'icon' => 'fas fa-bullhorn',
                             ],
+                            [
+                                'href' => app_path('super_admin/ledger_documents.php'),
+                                'label' => 'Ledger Documents',
+                                'icon' => 'fas fa-paperclip',
+                            ],
                         ]
                     );
                     ?>
@@ -747,6 +752,7 @@ if(
                     if(manager_has_permission('wallets')){
                         sidebar_tree('Wallets', 'fas fa-wallet', array_merge([
                             ['href' => app_path('wallets/index.php'), 'label' => 'Wallet List'],
+                            ['href' => app_path('wallets/cheques.php'), 'label' => 'Cheques'],
                             ['href' => app_path('wallets/cash_out_history.php'), 'label' => 'Cash Out History'],
                             ['href' => app_path('categories/index.php'), 'label' => 'Expense Categories'],
                         ], $sidebar_balance_sheet ? [
@@ -906,6 +912,10 @@ if(
                         [
                             'href' => app_path('wallets/index.php'),
                             'label' => 'Wallet List',
+                        ],
+                        [
+                            'href' => app_path('wallets/cheques.php'),
+                            'label' => 'Cheques',
                         ],
                         [
                             'href' => app_path('wallets/cash_out_history.php'),
@@ -1168,6 +1178,8 @@ if(
                     if(is_admin_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) $sidebar_admin_items[] = ['href' => app_path('user_management/barcode_labels.php'), 'label' => 'Barcode Labels', 'icon' => 'fas fa-barcode'];
                     if(is_admin_user() && project_package_company_type($conn, (int)$_SESSION['user_id']) === 'Stock Product') $sidebar_admin_items[] = ['href' => app_path('user_management/product_management.php'), 'label' => 'Product Management', 'icon' => 'fas fa-boxes'];
                     if(!is_manager_user() || manager_has_selected_admin_sidebar_permission('profit_cash_out')) $sidebar_admin_items[] = ['href' => app_path('profit_cash_out/index.php'), 'label' => 'Wallet Cash Out', 'icon' => 'fas fa-coins'];
+                    // Recycle Bin: deleted records kept 45 days for the admin to restore.
+                    if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/recycle_bin.php'), 'label' => 'Recycle Bin', 'icon' => 'fas fa-trash-restore'];
                     if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/theme.php'), 'label' => 'Theme', 'icon' => 'fas fa-palette'];
                     if(is_admin_user() || manager_has_selected_admin_sidebar_permission('sidebar_settings')) $sidebar_admin_items[] = ['href' => app_path('user_management/sidebar_settings.php'), 'label' => 'Sidebar Settings', 'icon' => 'fas fa-sliders-h'];
                     if($sidebar_admin_items && !is_super_admin_user()) sidebar_tree('Admin', 'fas fa-user-cog', $sidebar_admin_items);

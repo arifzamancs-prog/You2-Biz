@@ -104,6 +104,14 @@ function ensure_branch_accounting_columns($conn, $company_id)
          FROM branches b
          WHERE b.user_id={$company_id} AND b.status='active'"
     );
+    // ... and its Cheque Payment wallet (is_system=2, see cheque_helper.php).
+    mysqli_query(
+        $conn,
+        "INSERT IGNORE INTO wallets (user_id, branch_id, wallet_name, description, balance, status, is_system)
+         SELECT b.user_id, b.id, 'Cheque Payment', 'Cheques received, waiting to be passed', 0, 'active', 2
+         FROM branches b
+         WHERE b.user_id={$company_id} AND b.status='active'"
+    );
 }
 
 function manager_branch_id($conn, $company_id)

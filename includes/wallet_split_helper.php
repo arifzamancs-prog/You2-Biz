@@ -78,7 +78,7 @@ function multi_wallet_active_wallets($conn, $user_id)
 {
     static $cache = [];
     $user_id = (int)$user_id;
-    $key = $user_id . ':' . (int)($GLOBALS['stock_wallet_branch_id'] ?? selected_branch_id($conn, true));
+    $key = $user_id . ':' . (int)($GLOBALS['stock_wallet_branch_id'] ?? selected_branch_id($conn, true)) . ':' . (empty($GLOBALS['wallet_list_include_cheque']) ? 0 : 1);
 
     if(!isset($cache[$key])){
         $cache[$key] = [];

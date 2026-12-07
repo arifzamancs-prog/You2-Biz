@@ -44,6 +44,11 @@ function ensure_partner_shop_schema($conn, $user_id)
         UNIQUE KEY uq_partner_customer (user_id, customer_id),
         KEY idx_partner_branch (user_id, branch_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // Secret key of the partner's public ledger link (no login needed to open it).
+    $share_column = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops LIKE 'share_token'");
+    if ($share_column && mysqli_num_rows($share_column) === 0) {
+        mysqli_query($conn, "ALTER TABLE partner_shops ADD COLUMN share_token CHAR(32) NULL DEFAULT NULL, ADD UNIQUE KEY uq_partner_share_token (share_token)");
+    }
     ensure_supplier_code_column($conn);
     ensure_contact_code_columns($conn);
     ensure_fifo_inventory_tables($conn);
@@ -81,6 +86,45 @@ function partner_shop_get($conn, $user_id, $partner_id)
     $partner_id = (int)$partner_id;
     $result = mysqli_query($conn, partner_shop_select_sql() . " WHERE ps.user_id={$user_id} AND ps.id={$partner_id} AND ps.status='active' LIMIT 1");
     return $result ? (mysqli_fetch_assoc($result) ?: null) : null;
+}
+
+/*
+ * Public ledger link: the partner opens its own ledger (and prints it) without a login.
+ * The link carries a random 32-character key; a new key ($renew) stops the old link.
+ */
+function partner_shop_share_token($conn, $user_id, $partner_id, $renew = false)
+{
+    ensure_partner_shop_schema($conn, $user_id);
+    $user_id = (int)$user_id;
+    $partner_id = (int)$partner_id;
+    $result = mysqli_query($conn, "SELECT share_token FROM partner_shops WHERE id={$partner_id} AND user_id={$user_id} AND status='active' LIMIT 1");
+    $row = $result ? mysqli_fetch_assoc($result) : null;
+    if (!$row) return '';
+    $token = (string)($row['share_token'] ?? '');
+    if (!$renew && preg_match('/\A[a-f0-9]{32}\z/', $token)) return $token;
+    $token = bin2hex(random_bytes(16));
+    $stmt = mysqli_prepare($conn, 'UPDATE partner_shops SET share_token=? WHERE id=? AND user_id=?');
+    mysqli_stmt_bind_param($stmt, 'sii', $token, $partner_id, $user_id);
+    return mysqli_stmt_execute($stmt) ? $token : '';
+}
+
+function partner_shop_share_url($token)
+{
+    return app_url('sales/partner_ledger_share.php?t=' . rawurlencode((string)$token));
+}
+
+// The partner (and its company) a public link points at; null for an unknown or stopped link.
+function partner_shop_by_share_token($conn, $token)
+{
+    $token = (string)$token;
+    if (!preg_match('/\A[a-f0-9]{32}\z/', $token)) return null;
+    $column = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops LIKE 'share_token'");
+    if (!$column || mysqli_num_rows($column) === 0) return null;
+    $stmt = mysqli_prepare($conn, "SELECT id, user_id FROM partner_shops WHERE share_token=? AND status='active' LIMIT 1");
+    mysqli_stmt_bind_param($stmt, 's', $token);
+    mysqli_stmt_execute($stmt);
+    $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+    return $row ? ['id' => (int)$row['id'], 'user_id' => (int)$row['user_id']] : null;
 }
 
 /*

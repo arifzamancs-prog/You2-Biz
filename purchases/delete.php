@@ -9,6 +9,7 @@ require_once '../includes/wallet_helper.php';
 require_once '../includes/wallet_split_helper.php';
 require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/expense_helper.php';
+require_once '../includes/recycle_bin_helper.php';
 
 $user_id = $_SESSION['user_id'];
 ensure_fifo_inventory_tables($conn);
@@ -26,6 +27,7 @@ if($purchase_id <= 0){
 
 // CREATE TABLE must not run inside the transaction.
 ensure_wallet_splits_table($conn);
+ensure_recycle_bin_table($conn);
 
 mysqli_begin_transaction($conn);
 
@@ -34,6 +36,8 @@ try{
 if(($_SESSION['company_type'] ?? '') !== 'Housing' && !fifo_inventory_purchase_is_editable($conn, $purchase_id)){
     throw new Exception("This purchase already affected FIFO stock usage. Delete is not allowed.");
 }
+// Recycle Bin: everything this delete changes is kept so the admin can restore it.
+$recycle = recycle_bin_begin($conn, (int)$user_id, 'purchase', $purchase_id);
 
     /*
 ------------------------------------
@@ -401,6 +405,7 @@ mysqli_stmt_execute($delete_supplier_payments_stmt);
 
     mysqli_stmt_execute($stmt);
 
+    recycle_bin_finish($conn, $recycle);
     mysqli_commit($conn);
 
     header(

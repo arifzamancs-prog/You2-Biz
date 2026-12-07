@@ -47,7 +47,7 @@ function parking_lost_payment_method_from_wallet($wallet_name)
 function parking_lost_wallets_for_branch($conn, $company_id, $branch_id)
 {
     $branch_ids = parking_lost_wallet_branches($conn, $company_id, $branch_id);
-    $result = mysqli_query($conn, "SELECT id, wallet_name FROM wallets WHERE user_id=" . (int)$company_id . " AND COALESCE(branch_id,0) IN ({$branch_ids}) AND status='active' ORDER BY is_system DESC, wallet_name ASC");
+    $result = mysqli_query($conn, "SELECT id, wallet_name FROM wallets WHERE user_id=" . (int)$company_id . " AND COALESCE(branch_id,0) IN ({$branch_ids}) AND status='active' AND is_system<>2 ORDER BY is_system DESC, wallet_name ASC");
     $wallets = [];
     while ($wallet = mysqli_fetch_assoc($result)) {
         $wallet_key = strtolower(trim((string)$wallet['wallet_name']));

@@ -252,7 +252,7 @@ if (isset($_GET['ticket'])) {
 $exit_gate_filter = parking_operator_gate_filter($conn, $company_id, 'exit', 'id');
 $exit_gates = mysqli_query($conn, "SELECT id, gate_name, gate_code FROM parking_gates WHERE company_id={$company_id} AND status='active' AND gate_type IN ('exit','both'){$exit_gate_filter} ORDER BY gate_name ASC");
 $wallet_branches = parking_exit_wallet_branches($conn, $company_id, (int)($ticket['branch_id'] ?? 0));
-$wallets = mysqli_query($conn, "SELECT id, wallet_name, branch_id FROM wallets WHERE user_id={$company_id} AND COALESCE(branch_id,0) IN ({$wallet_branches}) AND status='active' ORDER BY is_system DESC, wallet_name ASC");
+$wallets = mysqli_query($conn, "SELECT id, wallet_name, branch_id FROM wallets WHERE user_id={$company_id} AND COALESCE(branch_id,0) IN ({$wallet_branches}) AND status='active' AND is_system<>2 ORDER BY is_system DESC, wallet_name ASC");
 $recent_exits = parking_exit_recent_exits($conn, $company_id);
 
 require_once '../includes/header.php';

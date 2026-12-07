@@ -69,6 +69,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit'
         }
     }
 }
+// Share Link → New Link: a new secret key; the old public link stops working.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share_renew') {
+    $share_partner = partner_shop_get($conn, $user_id, (int)($_POST['id'] ?? 0));
+    if ($can_add && $share_partner && partner_shop_share_token($conn, $user_id, (int)$share_partner['id'], true) !== '') {
+        $_SESSION['partner_list_success'] = 'New ledger link made for ' . $share_partner['name'] . '. The old link no longer opens.';
+        $_SESSION['partner_share_open'] = (int)$share_partner['id'];
+    }
+    header('Location: partner_shops.php');
+    exit;
+}
+$share_open_id = (int)($_SESSION['partner_share_open'] ?? 0);
+unset($_SESSION['partner_share_open']);
 $list_success = (string)($_SESSION['partner_list_success'] ?? '');
 unset($_SESSION['partner_list_success']);
 
@@ -144,7 +156,7 @@ require_once '../includes/sidebar.php';
     <div class="card-body">
         <?php if ($list_success !== '') { ?><div class="alert alert-success py-2"><?= htmlspecialchars($list_success); ?></div><?php } ?>
         <table id="partner-list" class="table table-bordered table-striped">
-            <colgroup><col style="width:20%"><col style="width:20%"><col style="width:12%"><col style="width:10%"><col style="width:10%"><col style="width:13%"><col style="width:15%"></colgroup>
+            <colgroup><col style="width:17%"><col style="width:17%"><col style="width:11%"><col style="width:10%"><col style="width:10%"><col style="width:13%"><col style="width:22%"></colgroup>
             <thead>
                 <tr>
                     <th>Shop</th>
@@ -157,7 +169,7 @@ require_once '../includes/sidebar.php';
                 </tr>
             </thead>
             <tbody>
-                <?php foreach ($partners as $partner) { $balance = partner_shop_balances($conn, $user_id, $partner); ?>
+                <?php foreach ($partners as $partner) { $balance = partner_shop_balances($conn, $user_id, $partner); $share_token = partner_shop_share_token($conn, $user_id, (int)$partner['id']); ?>
                     <tr>
                         <td><a href="partner_ledger.php?id=<?= (int)$partner['id']; ?>"><?= htmlspecialchars($partner['name']); ?></a></td>
                         <td><?= htmlspecialchars(trim((string)$partner['address']) !== '' ? $partner['address'] : '-'); ?></td>
@@ -171,12 +183,40 @@ require_once '../includes/sidebar.php';
                         </td>
                         <td class="text-nowrap">
                             <a href="partner_ledger.php?id=<?= (int)$partner['id']; ?>" class="btn btn-info btn-sm"><i class="fas fa-book mr-1"></i>Ledger</a>
+                            <?php if ($share_token !== '') { ?><button type="button" class="btn btn-success btn-sm partner-share" data-id="<?= (int)$partner['id']; ?>" data-name="<?= htmlspecialchars($partner['name']); ?>" data-url="<?= htmlspecialchars(partner_shop_share_url($share_token)); ?>" title="Ledger link for the partner: opens without login"><i class="fas fa-share-alt mr-1"></i>Share Link</button><?php } ?>
                             <?php if ($can_add) { ?><button type="button" class="btn btn-warning btn-sm partner-edit" data-id="<?= (int)$partner['id']; ?>" data-name="<?= htmlspecialchars($partner['name']); ?>" data-phone="<?= htmlspecialchars((string)$partner['phone']); ?>" data-address="<?= htmlspecialchars((string)$partner['address']); ?>"><i class="fas fa-edit mr-1"></i>Edit</button><?php } ?>
                         </td>
                     </tr>
                 <?php } ?>
             </tbody>
         </table>
+    </div>
+</div>
+
+<div class="modal fade" id="partner-share-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-share-alt mr-1"></i>Ledger Link: <span id="partner_share_name"></span></h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <p class="small text-muted mb-2">Send this link to the partner. It opens their ledger with the latest entries, and they can print it. No login or password is needed, so share it only with this partner.</p>
+                <div class="input-group">
+                    <input type="text" id="partner_share_url" class="form-control" readonly>
+                    <div class="input-group-append"><button type="button" class="btn btn-primary" id="partner_share_copy"><i class="fas fa-copy mr-1"></i>Copy</button></div>
+                </div>
+                <div class="mt-3">
+                    <a href="#" id="partner_share_open" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener"><i class="fas fa-external-link-alt mr-1"></i>Open</a>
+                    <a href="#" id="partner_share_whatsapp" class="btn btn-outline-success btn-sm" target="_blank" rel="noopener"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>
+                </div>
+            </div>
+            <?php if ($can_add) { ?>
+            <form method="post" class="modal-footer py-2 justify-content-between" onsubmit="return confirm('Make a new link? The old link will stop opening.');">
+                <input type="hidden" name="action" value="share_renew">
+                <input type="hidden" name="id" id="partner_share_id" value="">
+                <small class="text-muted">Link sent to the wrong person?</small>
+                <button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sync-alt mr-1"></i>New Link</button>
+            </form>
+            <?php } ?>
+        </div>
     </div>
 </div>
 
@@ -203,6 +243,9 @@ require_once '../includes/sidebar.php';
 <?php
 $page_script = '<script>$(function(){ if ($.fn.DataTable) $("#partner-list").DataTable({order: [], autoWidth: false, columnDefs: [{targets: -1, orderable: false, searchable: false}], language: {emptyTable: "No Partner Shop yet. Add one above."}});'
     . ' $(document).on("click", ".partner-edit", function(){ var b = $(this); $("#partner_edit_id").val(b.data("id")); $("#partner_edit_name").val(b.attr("data-name")); $("#partner_edit_phone").val(b.attr("data-phone")); $("#partner_edit_address").val(b.attr("data-address")); $("#partner-edit-modal .alert").remove(); $("#partner-edit-modal").modal("show"); });'
+    . ' $(document).on("click", ".partner-share", function(){ var b = $(this), url = b.attr("data-url"); $("#partner_share_name").text(b.attr("data-name")); $("#partner_share_url").val(url); $("#partner_share_id").val(b.data("id")); $("#partner_share_open").attr("href", url); $("#partner_share_whatsapp").attr("href", "https://wa.me/?text=" + encodeURIComponent("Your ledger with us: " + url)); $("#partner_share_copy").html("<i class=\"fas fa-copy mr-1\"></i>Copy"); $("#partner-share-modal").modal("show"); });'
+    . ' $("#partner_share_copy").on("click", function(){ var input = document.getElementById("partner_share_url"), btn = $(this); input.select(); var done = function(){ btn.html("<i class=\"fas fa-check mr-1\"></i>Copied"); }; if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(input.value).then(done, function(){ document.execCommand("copy"); done(); }); } else { document.execCommand("copy"); done(); } });'
+    . ($share_open_id > 0 ? ' $(".partner-share[data-id=' . $share_open_id . ']").first().trigger("click");' : '')
     . ($edit_message !== '' ? ' $("#partner-edit-modal").modal("show");' : '')
     . ' });</script>';
 require_once '../includes/footer.php';

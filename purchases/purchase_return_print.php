@@ -46,6 +46,9 @@ $supplier_word = supplier_display_text('Supplier');
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Purchase Return <?= purchase_return_h($return['return_no']); ?></title>
 <style>
+/* Dark header bars and the Total Due row print exactly as on screen; without this, browsers drop
+   background colours when printing and their white text comes out faded on white paper. */
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 @page{size:A4;margin:12mm}
 *{box-sizing:border-box}
 body{margin:0;background:#eef1f5;font:13px/1.5 Arial,Helvetica,sans-serif;color:#111827}

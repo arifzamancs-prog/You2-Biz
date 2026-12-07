@@ -14,6 +14,7 @@ require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/sales_refund_helper.php';
 require_once '../includes/invoice_charge_helper.php';
+require_once '../includes/recycle_bin_helper.php';
 
 $user_id = $_SESSION['user_id'];
 ensure_invoice_posting_columns($conn);
@@ -89,6 +90,13 @@ $receive_wallet_id =
 // been spent from the receiving wallet.
 // Multi-wallet: every wallet of the split must still hold its part.
 ensure_wallet_splits_table($conn);
+ensure_cheque_tables($conn);
+// The cheque of this invoice was already passed or bounced: the invoice stays.
+$cheque_lock = cheque_document_lock_message($conn, (int)$_SESSION['user_id'], 'invoice', $invoice_id);
+if($cheque_lock !== ''){
+    header("Location: invoice_list.php?error=" . urlencode($cheque_lock));
+    exit;
+}
 $receive_splits = wallet_splits_get($conn, $user_id, 'invoice', $invoice_id);
 
 if ($is_posted && $paid_amount > 0 && $receive_splits) {
@@ -108,12 +116,15 @@ if ($is_posted && $paid_amount > 0 && $receive_splits) {
     }
 }
 
+ensure_recycle_bin_table($conn); // before the transaction (CREATE TABLE would commit it)
 mysqli_begin_transaction($conn);
 
 try {
     // Serialize deletion with refunds before touching items or money.
     sales_refund_query($conn,'SELECT id FROM invoices WHERE id=? AND user_id=? FOR UPDATE','ii',[$invoice_id,(int)$user_id]);
     sales_refund_protect_invoice($conn,(int)$user_id,$invoice_id);
+    // Recycle Bin: everything this delete changes is kept so the admin can restore it.
+    $recycle = recycle_bin_begin($conn, (int)$user_id, 'invoice', $invoice_id);
 
 /*
 |--------------------------------------------------
@@ -309,6 +320,8 @@ mysqli_query(
      WHERE id='$invoice_id'
      AND user_id='$user_id'"
 );
+
+recycle_bin_finish($conn, $recycle);
 
 mysqli_commit($conn);
 

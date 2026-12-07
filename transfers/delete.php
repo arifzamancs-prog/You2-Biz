@@ -2,6 +2,7 @@
 
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
+require_once '../includes/recycle_bin_helper.php';
 require_once '../includes/wallet_helper.php';
 
 if(!manager_can_modify()){
@@ -21,9 +22,12 @@ if(!$entry){
     die("Transfer entry not found.");
 }
 
+ensure_recycle_bin_table($conn); // before the transaction (CREATE TABLE would commit it)
 mysqli_begin_transaction($conn);
 
 try{
+    // Recycle Bin: everything this delete changes is kept so the admin can restore it.
+    $recycle = recycle_bin_begin($conn, (int)$user_id, 'transfer', (int)$id);
     $from_wallet_exists = false;
     $to_wallet_exists = false;
 
@@ -67,6 +71,7 @@ try{
     mysqli_stmt_bind_param($delete, "ii", $id, $user_id);
     mysqli_stmt_execute($delete);
 
+    recycle_bin_finish($conn, $recycle);
     mysqli_commit($conn);
     header("Location:index.php");
     exit;

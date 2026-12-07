@@ -166,14 +166,24 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
     </div>
     <div class="card-body">
         <?php if ($message !== '') { ?><div class="alert alert-<?= $message_type; ?> py-2"><?= htmlspecialchars($message); ?></div><?php } ?>
+        <?php // AdminLTE turns links inside an alert white and underlined; these are buttons. ?>
+        <style>.alert a.partner-alert-btn{text-decoration:none}.alert a.btn-light.partner-alert-btn{color:#212529}.alert a.btn-success.partner-alert-btn{color:#fff;border-color:#fff}</style>
         <?php if ($received_no !== '') { ?><div class="alert alert-success py-2 d-flex justify-content-between align-items-center">
             <span>Received from <?= htmlspecialchars($partner['name']); ?>: receipt <strong><?= htmlspecialchars($received_no); ?></strong>.</span>
-            <a href="print_money_receipt.php?no=<?= rawurlencode($received_no); ?>&amp;style=voucher" target="_blank" class="btn btn-success btn-sm text-nowrap ml-2"><i class="fas fa-print mr-1"></i>Print</a>
+            <a href="print_money_receipt.php?no=<?= rawurlencode($received_no); ?>&amp;style=voucher" target="_blank" class="btn btn-success btn-sm text-nowrap ml-2 partner-alert-btn"><i class="fas fa-print mr-1"></i>Print</a>
         </div><?php } ?>
         <?php if ($given_invoice) { ?><div class="alert alert-success py-2 d-flex justify-content-between align-items-center">
             <span>Given to <?= htmlspecialchars($partner['name']); ?>: invoice <strong><?= htmlspecialchars($given_invoice['invoice_no']); ?></strong> (<?= number_format((float)$given_invoice['total_amount'], 2); ?>). They owe you for it until it is received.</span>
-            <span class="text-nowrap ml-2"><a href="view_invoice.php?id=<?= (int)$given_invoice['id']; ?>" class="btn btn-light btn-sm">View</a> <a href="print_invoice.php?id=<?= (int)$given_invoice['id']; ?>" target="_blank" class="btn btn-success btn-sm"><i class="fas fa-print mr-1"></i>Print</a></span>
+            <span class="text-nowrap ml-2"><a href="view_invoice.php?id=<?= (int)$given_invoice['id']; ?>" class="btn btn-light btn-sm partner-alert-btn">View</a> <a href="print_invoice.php?id=<?= (int)$given_invoice['id']; ?>" target="_blank" class="btn btn-success btn-sm partner-alert-btn"><i class="fas fa-print mr-1"></i>Print</a></span>
         </div><?php } ?>
+        <?php if ($given_invoice || $received_no !== '' || $receive_error !== '' || isset($_GET['deleted']) || trim((string)($_GET['error'] ?? '')) !== '') { ?>
+        <script>
+        // These messages are shown once: a refresh (or coming back to the page) must not show them again.
+        if (window.history && window.history.replaceState) {
+            window.history.replaceState(null, document.title, 'partner_ledger.php?id=<?= (int)$partner_id; ?>');
+        }
+        </script>
+        <?php } ?>
 
         <div class="row">
             <div class="col-md-4 mb-2"><div class="partner-stat">
@@ -512,16 +522,16 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
 </div>
 
 <div class="card">
-    <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-book mr-2"></i>Ledger</h3></div>
+    <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-book mr-2"></i>Ledger</h3><div class="card-tools"><a href="partner_ledger_print.php?id=<?= (int)$partner_id; ?>" id="ledger-print" target="_blank" class="btn btn-outline-primary btn-sm" title="Print the transaction history (follows the Type filter)"><i class="fas fa-print mr-1"></i>Print</a></div></div>
     <div class="card-body">
         <?php // Fixed share of each column (adds up to 100%), so the table keeps its shape. ?>
         <table id="partner-ledger" class="table table-bordered table-striped" style="table-layout:fixed;width:100%">
-            <colgroup><col style="width:10%"><col style="width:8%"><col style="width:15%"><col style="width:27%"><col style="width:10%"><col style="width:10%"><col style="width:13%"><col style="width:7%"></colgroup>
+            <colgroup><col style="width:10%"><col style="width:8%"><col style="width:18%"><col style="width:24%"><col style="width:10%"><col style="width:10%"><col style="width:13%"><col style="width:7%"></colgroup>
             <thead>
                 <tr>
                     <th class="ledger-date">Date</th>
                     <th style="width:1%">Type</th>
-                    <th style="width:1%">Ref No</th>
+                    <th class="ledger-ref">Ref No</th>
                     <th class="ledger-details">Details</th>
                     <th class="amount">You Owe</th>
                     <th class="amount">They Owe</th>
@@ -534,7 +544,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                     <tr>
                         <td class="ledger-date" data-order="<?= htmlspecialchars($row['date'] . ' ' . $row['sort']); ?>"><?= htmlspecialchars(app_date($row['date'])); ?><?php $row_time = strtotime((string)$row['sort']); if ($row_time !== false && strlen((string)$row['sort']) > 10) { ?><small class="d-block text-muted"><?= date('h:i A', $row_time); ?></small><?php } ?></td>
                         <td><span class="badge badge-<?= $type_badges[$row['type']] ?? 'secondary'; ?>"><?= htmlspecialchars($row['type']); ?></span></td>
-                        <td class="text-nowrap"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>" target="_blank" title="Print"><i class="fas fa-print mr-1 small"></i><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
+                        <td class="ledger-ref"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>" target="_blank" title="Print"><i class="fas fa-print mr-1 small"></i><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
                         <td class="ledger-details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
                         <td class="amount"><?= abs($row['we_owe']) > 0.004 ? ($row['we_owe'] > 0 ? '+' : '−') . number_format(abs($row['we_owe']), 2) : ''; ?></td>
                         <td class="amount"><?= abs($row['they_owe']) > 0.004 ? ($row['they_owe'] > 0 ? '+' : '−') . number_format(abs($row['they_owe']), 2) : ''; ?></td>
@@ -590,7 +600,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
 </div>
 
 <?php
-$page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner-ledger td{white-space:normal;word-break:break-word}#partner-ledger .amount{text-align:right}</style><script>$(function(){
+$page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner-ledger td{white-space:normal;word-break:break-word}#partner-ledger .amount{text-align:right}#partner-ledger th.ledger-ref,#partner-ledger td.ledger-ref{white-space:nowrap;word-break:normal}</style><script>$(function(){
     // Pay, Receive, Bring and Give: opening one form closes the others.
     var partnerBoxes = $("#partner-pay-box, #partner-receive-box, #partner-bring-box, #partner-give-box");
     partnerBoxes.on("show.bs.collapse", function (event) { if (event.target !== this) return; partnerBoxes.not(this).filter(".show").collapse("hide"); });
@@ -602,7 +612,9 @@ $(function(){ if (!$.fn.DataTable) return;
     var typeFilter = $("<select class=\"form-control form-control-sm d-inline-block w-auto\"><option value=\"\">All types</option></select>");
     ["Brought", "Paid", "Given", "Received", "Opening Due"].forEach(function (type) { typeFilter.append($("<option>").val(type).text(type)); });
     $(".ledger-type-slot").append($("<label class=\"mb-0\">Type: </label>").append(typeFilter));
-    typeFilter.on("change", function () { var type = this.value; ledger.column(1).search(type ? "^" + $.fn.dataTable.util.escapeRegex(type) + "$" : "", true, false).draw(); });
+    typeFilter.on("change", function () { var type = this.value; ledger.column(1).search(type ? "^" + $.fn.dataTable.util.escapeRegex(type) + "$" : "", true, false).draw();
+        // Print follows the chosen type.
+        $("#ledger-print").attr("href", "partner_ledger_print.php?id=' . (int)$partner_id . '" + (type ? "&type=" + encodeURIComponent(type) : "")); });
     $("#partner-profit").DataTable({order: [[0, "desc"]], autoWidth: false, language: {emptyTable: "None of their products has been sold yet."}});
 });</script>';
 require_once '../includes/footer.php';

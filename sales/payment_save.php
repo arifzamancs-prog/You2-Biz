@@ -6,6 +6,8 @@ require_once '../includes/transaction_helper.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/wallet_split_helper.php';
+// Money comes in: the Cheque Payment wallet is allowed (also as a Multi-wallet part).
+$GLOBALS['wallet_list_include_cheque'] = true;
 
 $user_id = (int)$_SESSION['user_id'];
 $stock_due_scope = stock_customer_scope($conn);
@@ -30,6 +32,7 @@ $receive_multi_wallet = is_multi_wallet_value($_POST['receive_wallet_id'] ?? '')
 
 // CREATE TABLE must not run inside the transaction.
 ensure_wallet_splits_table($conn);
+ensure_cheque_tables($conn);
 
 mysqli_begin_transaction($conn);
 

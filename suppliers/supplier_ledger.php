@@ -4,6 +4,7 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/supplier_helper.php';
 require_once '../includes/supplier_ledger_helper.php';
+require_once __DIR__ . '/../includes/ledger_document_helper.php';
 
 $user_id = $_SESSION['user_id'];
 
@@ -252,6 +253,9 @@ Total
 </div>
 
 </div>
+
+<?php // Documents (up to 3 files) when Super Admin has turned Ledger Documents on for the company. ?>
+<?= ledger_documents_card_html($conn, 'supplier', (int)$supplier_id, app_path('suppliers/ledger_document.php')); ?>
 
 </section>
 

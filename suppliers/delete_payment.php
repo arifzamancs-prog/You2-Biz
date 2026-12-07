@@ -2,6 +2,7 @@
 
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
+require_once '../includes/recycle_bin_helper.php';
 // Opened from a Partner Ledger delete button: go back to that ledger afterwards.
 require_once '../includes/partner_return_helper.php';
 partner_ledger_return_capture();
@@ -23,9 +24,12 @@ if($payment_id <= 0){
 }
 
 ensure_expense_support_tables($conn, $user_id);
+ensure_recycle_bin_table($conn); // before the transaction (CREATE TABLE would commit it)
 mysqli_begin_transaction($conn);
 
 try{
+    // Recycle Bin: everything this delete changes is kept so the admin can restore it.
+    $recycle = recycle_bin_begin($conn, (int)$user_id, 'supplier_payment', (int)$payment_id);
     $payment_stmt = mysqli_prepare(
         $conn,
         "SELECT *
@@ -137,6 +141,7 @@ try{
         throw new Exception(mysqli_stmt_error($delete_payment_stmt));
     }
 
+    recycle_bin_finish($conn, $recycle);
     mysqli_commit($conn);
     header('Location:supplier_payment.php?success=deleted');
     exit;

@@ -143,6 +143,8 @@ if($mode === 'customer'){
     $current_due = (float)$invoice['due_amount'];
 }
 
+// Money comes in here, so the Cheque Payment wallet is offered.
+$GLOBALS['wallet_list_include_cheque'] = true;
 $wallets = active_wallets_result($conn, $user_id);
 
 ?>
@@ -209,6 +211,8 @@ $wallets = active_wallets_result($conn, $user_id);
     </div></div>
     <div class="col-md-5"><div class="form-group"><label>Note</label><input type="text" name="note" maxlength="255" class="form-control" placeholder="Optional"></div></div>
     <div class="col-12"><?= multi_wallet_panel_html($conn, $user_id, 'receive_wallet_id', '#amount'); ?></div>
+    <?php // Cheque Payment: cheque number, date and bank (shown when that wallet is chosen). ?>
+    <div class="col-12"><?= cheque_fields_html($conn, $user_id, 'receive_wallet_id'); ?></div>
 </div>
 
 <button type="submit" class="btn btn-success">Save Payment</button>

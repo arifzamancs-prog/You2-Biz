@@ -22,8 +22,15 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST'){
 $invoice_id = (int)($_POST['invoice_id'] ?? 0);
 // CREATE TABLE must not run inside the transaction.
 ensure_wallet_splits_table($conn);
+ensure_cheque_tables($conn);
 mysqli_begin_transaction($conn);
 try{
+    // The cheque of this invoice was already passed or bounced: the invoice stays.
+    $cheque_lock = cheque_document_lock_message($conn, $user_id, 'booking', $invoice_id);
+    if($cheque_lock !== ''){
+        throw new Exception($cheque_lock);
+    }
+
     $stmt = mysqli_prepare($conn, "SELECT * FROM booking_invoices WHERE id=? AND user_id=? {$branch_scope} FOR UPDATE");
     mysqli_stmt_bind_param($stmt, 'ii', $invoice_id, $user_id);
     mysqli_stmt_execute($stmt);

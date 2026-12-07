@@ -126,7 +126,7 @@ require_once '../includes/sidebar.php';
 
                 <td>
 
-<?php if($row['is_system']==1){ ?>
+<?php if((int)$row['is_system'] >= 1){ ?>
 
     <span class="badge badge-primary">
 

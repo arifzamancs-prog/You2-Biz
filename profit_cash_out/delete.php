@@ -2,6 +2,7 @@
 
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
+require_once '../includes/recycle_bin_helper.php';
 require_once '../includes/wallet_helper.php';
 require_once '../includes/profit_cash_out_helper.php';
 
@@ -26,9 +27,12 @@ if(!$entry){
     exit;
 }
 
+ensure_recycle_bin_table($conn); // before the transaction (CREATE TABLE would commit it)
 mysqli_begin_transaction($conn);
 
 try{
+    // Recycle Bin: everything this delete changes is kept so the admin can restore it.
+    $recycle = recycle_bin_begin($conn, (int)$user_id, 'cash_out', (int)$id);
     $wallet_exists = false;
 
     if((int)$entry['wallet_id'] > 0){
@@ -60,6 +64,7 @@ try{
         throw new Exception(mysqli_stmt_error($delete_stmt));
     }
 
+    recycle_bin_finish($conn, $recycle);
     mysqli_commit($conn);
     header('Location: index.php?deleted=1');
     exit;

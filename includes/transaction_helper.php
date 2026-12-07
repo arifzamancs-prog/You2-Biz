@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/branch_context_helper.php';
+require_once __DIR__ . '/cheque_helper.php';
 
 function generate_short_unique_txn_no($conn, $prefix, $source_table = '', $source_column = 'txn_no')
 {
@@ -118,6 +119,8 @@ function record_wallet_transaction(
 
         try {
             if(mysqli_stmt_execute($stmt)){
+                // Money received into the Cheque Payment wallet: keep the cheque (number, date, bank).
+                cheque_after_transaction($conn, (int)mysqli_insert_id($conn), $txn_no, (int)$user_id, $branch_id, (int)$wallet_id, $transaction_type, (int)$reference_id, (float)$amount);
                 return;
             }
 

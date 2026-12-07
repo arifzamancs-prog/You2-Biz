@@ -36,7 +36,7 @@ $wallet = mysqli_fetch_assoc($result);
 if(!$wallet){
     die("Wallet Not Found");
 }
-if ($wallet['is_system'] == 1) {
+if ((int)$wallet['is_system'] >= 1) {
 
     die("System Wallet Cannot Be Edited");
 
@@ -44,7 +44,11 @@ if ($wallet['is_system'] == 1) {
 
 /* Update */
 
-if($_SERVER['REQUEST_METHOD']=='POST' && is_multi_wallet_name(trim($_POST['wallet_name'] ?? ''))){
+if($_SERVER['REQUEST_METHOD']=='POST' && is_cheque_wallet_name(trim($_POST['wallet_name'] ?? ''))){
+
+    $message = "\"" . CHEQUE_WALLET_NAME . "\" is a system wallet. Please use another wallet name.";
+
+}elseif($_SERVER['REQUEST_METHOD']=='POST' && is_multi_wallet_name(trim($_POST['wallet_name'] ?? ''))){
 
     // "Multi-wallet" is the option for splitting a payment over wallets.
     $message = "\"" . MULTI_WALLET_NAME . "\" is reserved. Please use another wallet name.";

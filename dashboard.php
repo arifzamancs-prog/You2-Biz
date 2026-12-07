@@ -323,6 +323,30 @@ $total_products = dashboard_value(
     [$user_id]
 );
 
+// Products card quantity: the stock still in hand (live FIFO stock).
+// A branch (manager) login counts only its own branch's stock.
+if (fifo_inventory_is_enabled()) {
+    $total_stock_qty = (float)dashboard_value(
+        $conn,
+        "SELECT COALESCE(SUM(remaining_quantity),0)
+         FROM stock_batches
+         WHERE user_id=?
+         AND remaining_quantity > 0" . (is_manager_user() ? branch_scope_sql($conn) : ''),
+        "i",
+        [$user_id]
+    );
+} else {
+    $total_stock_qty = (float)dashboard_value(
+        $conn,
+        "SELECT COALESCE(SUM(GREATEST(p.current_stock,0)),0)
+         FROM products p
+         INNER JOIN product_categories pc ON pc.id=p.category_id AND pc.category_type='stock_product'
+         WHERE p.user_id=?",
+        "i",
+        [$user_id]
+    );
+}
+
 $today_expense = dashboard_value(
     $conn,
     "SELECT COALESCE(SUM(amount),0)
@@ -1111,7 +1135,7 @@ if ($dashboard_stock_cards) {
     $dashboard_cards[] = ['key' => 'customer_due', 'href' => 'reports/customer_due_report.php', 'color' => 'primary', 'icon' => 'fas fa-hand-holding-usd', 'label' => 'Customer Due', 'value' => 'BDT ' . number_format($customer_due), 'row' => 'bottom'];
     $dashboard_cards[] = ['key' => 'supplier_due', 'href' => 'suppliers/supplier_payment.php', 'color' => 'danger', 'icon' => 'fas fa-truck-loading', 'label' => supplier_display_text('Supplier Due'), 'value' => 'BDT ' . number_format($supplier_due), 'row' => 'bottom'];
     $dashboard_cards[] = ['key' => 'low_stock', 'href' => 'reports/stock_alert_report.php', 'color' => 'warning', 'icon' => 'fas fa-exclamation-triangle', 'label' => 'Low Stock', 'value' => (int)$low_stock . ' Products', 'row' => 'bottom'];
-    $dashboard_cards[] = ['key' => 'customers_products', 'href' => 'products/index.php', 'color' => 'success', 'icon' => 'fas fa-boxes', 'label' => 'Products', 'value' => (int)$total_products . ' Items', 'row' => 'bottom'];
+    $dashboard_cards[] = ['key' => 'customers_products', 'href' => 'products/index.php', 'color' => 'success', 'icon' => 'fas fa-boxes', 'label' => 'Products', 'value' => (int)$total_products . ' Items / Qty: ' . dashboard_qty_text($total_stock_qty), 'value_html' => dashboard_products_value_html($total_products, $total_stock_qty), 'row' => 'bottom'];
 }
 // Extra cards: kept in the Edit tray until dragged into the top (large) or bottom (small) row.
 $dashboard_cards[] = ['key' => 'month_sale', 'href' => $dashboard_invoice_list_url, 'color' => 'success', 'icon' => 'fas fa-calendar-check', 'label' => 'This Month Sale', 'value' => 'BDT ' . number_format($month_sales_card), 'row' => 'tray'];
@@ -1143,6 +1167,18 @@ if (is_manager_user() && $dashboard_stock_cards) {
     }
     // Any other card keeps its own place after these.
     $dashboard_cards = array_merge($dashboard_ordered_cards, array_values($dashboard_cards_by_key));
+}
+
+// Stock quantity without needless decimals: 120, 12.5, 1,250.75.
+function dashboard_qty_text($qty)
+{
+    return rtrim(rtrim(number_format((float)$qty, 2), '0'), '.');
+}
+
+// Products card: "2 Items / Qty: 120" on one line, a little smaller, so the card keeps the height of the others.
+function dashboard_products_value_html($count, $stock_qty)
+{
+    return '<span style="white-space:nowrap;font-size:.85em">' . (int)$count . ' Items / Qty: ' . dashboard_qty_text($stock_qty) . '</span>';
 }
 
 function dashboard_card_html($card)

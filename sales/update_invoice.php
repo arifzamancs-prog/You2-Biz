@@ -5,6 +5,8 @@ require_once '../includes/db.php';
 require_once '../includes/transaction_helper.php';
 require_once '../includes/wallet_helper.php';
 require_once '../includes/wallet_split_helper.php';
+// Money comes in: the Cheque Payment wallet is allowed (also as a Multi-wallet part).
+$GLOBALS['wallet_list_include_cheque'] = true;
 require_once '../includes/invoice_charge_helper.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
@@ -38,6 +40,7 @@ $invoice_warranty_enabled = invoice_warranty_prepare($conn);
 
 // CREATE TABLE must not run inside the transaction.
 ensure_wallet_splits_table($conn);
+ensure_cheque_tables($conn);
 
 mysqli_begin_transaction($conn);
 
@@ -185,6 +188,23 @@ if($receive_splits){
     wallet_splits_save($conn, $user_id, 'invoice', $invoice_id, $receive_splits);
 }elseif($old_receive_splits){
     wallet_splits_delete($conn, $user_id, 'invoice', $invoice_id);
+}
+
+// Cheque Payment: a passed / bounced cheque locks the invoice; a new cheque needs its details.
+$cheque_lock = cheque_document_lock_message($conn, $user_id, 'invoice', $invoice_id);
+if($cheque_lock !== ''){
+    throw new Exception($cheque_lock);
+}
+$uses_cheque = $paid_amount > 0 && (is_cheque_wallet($conn, $receive_wallet_id)
+    || array_filter(array_keys($receive_splits), fn($wallet_id) => is_cheque_wallet($conn, $wallet_id)));
+if($uses_cheque){
+    $cheque_error = cheque_details_error(cheque_request_details());
+    if($cheque_error !== ''){
+        throw new Exception($cheque_error);
+    }
+    if(!$is_posted){
+        cheque_save_draft($conn, $user_id, 'invoice', $invoice_id, cheque_request_details());
+    }
 }
 
 if($is_posted && $old_customer_id > 0){

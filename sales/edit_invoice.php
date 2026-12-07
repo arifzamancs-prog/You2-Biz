@@ -182,6 +182,8 @@ $products = mysqli_query(
 
 /* Wallets */
 
+// Money comes in here, so the Cheque Payment wallet is offered.
+$GLOBALS['wallet_list_include_cheque'] = true;
 $wallets = active_wallets_result($conn, $user_id);
 // Multi-wallet invoice: its saved split fills the wallet amount boxes.
 $invoice_wallet_splits = wallet_splits_get($conn, $user_id, 'invoice', $invoice_id);
@@ -577,6 +579,8 @@ value="<?= $wallet['id']; ?>"
 </select>
 
 <?= multi_wallet_panel_html($conn, $user_id, 'receive_wallet_id', '#paid_amount', false, $invoice_wallet_splits); ?>
+<?php // Cheque Payment: cheque number, date and bank (shown when that wallet is chosen). ?>
+<?= cheque_fields_html($conn, $user_id, 'receive_wallet_id', cheque_details_for_document($conn, $user_id, 'invoice', $invoice_id)); ?>
 
 </div>
 

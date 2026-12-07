@@ -555,6 +555,9 @@ if(is_pos_printing($conn)){
 <title>POS Invoice <?= htmlspecialchars($invoice['invoice_no']); ?></title>
 
 <style>
+/* Dark header bars and the Total Due row print exactly as on screen; without this, browsers drop
+   background colours when printing and their white text comes out faded on white paper. */
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 @page{
     /* `80mm auto` is not a valid Chrome page-size value. Chrome then falls
        back to A4, leaving a large blank area below a POS receipt. The height
@@ -882,6 +885,9 @@ window.addEventListener('load', preparePosPrintPage);
 <title>Invoice <?= htmlspecialchars($invoice['invoice_no']); ?></title>
 
 <style>
+/* Dark header bars and the Total Due row print exactly as on screen; without this, browsers drop
+   background colours when printing and their white text comes out faded on white paper. */
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 @page{
     size:<?= $custom_printing ? htmlspecialchars($custom_page_size) : 'A4'; ?>;
     margin:<?= $custom_printing ? htmlspecialchars($custom_page_margin) : ($use_general_top_margin ? htmlspecialchars($general_page_margin) : '12mm'); ?>;

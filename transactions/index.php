@@ -236,7 +236,8 @@ require_once '../includes/sidebar.php';
                         'supplier_payment' => 'Supplier Due Payment',
                         'loan_received' => 'Loan Received',
                         'loan_payment' => 'Loan Repayment',
-                        'fixed_asset' => 'Fixed Asset Purchase'
+                        'fixed_asset' => 'Fixed Asset Purchase',
+                        'cheque_bounce' => 'Cheque Bounced'
                     ];
 
                     $transaction_type = strtolower(trim((string)($row['transaction_type'] ?? '')));

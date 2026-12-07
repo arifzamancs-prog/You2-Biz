@@ -393,6 +393,27 @@ function import_prepare_row_for_insert($conn, $table, $row, $user_id, $manager_i
         }
     }
     // Multi-wallet splits point at an invoice or a purchase.
+    if($table === 'ledger_documents'){
+        $party_table = ['customer'=>'customers', 'supplier'=>'suppliers', 'staff'=>'staff'][$row['party_type'] ?? ''] ?? null;
+        if($party_table && isset($id_maps[$party_table][(int)($row['party_id'] ?? 0)])){
+            $row['party_id'] = $id_maps[$party_table][(int)$row['party_id']];
+        }
+    }
+    // Cheques: the payment's transaction and document, the wallet it was passed to, the bounce due.
+    if($table === 'cheque_receipts'){
+        $source_table = ['invoice'=>'invoices', 'booking'=>'booking_invoices', 'payment'=>'customer_payments'][$row['source_type'] ?? ''] ?? null;
+        foreach(['transaction_id'=>'transactions', 'cleared_wallet_id'=>'wallets', 'bounce_due_id'=>'customer_opening_dues', 'reference_id'=>$source_table] as $column => $map_table){
+            if($map_table && isset($id_maps[$map_table][(int)($row[$column] ?? 0)])){
+                $row[$column] = $id_maps[$map_table][(int)$row[$column]];
+            }
+        }
+    }
+    if($table === 'cheque_drafts'){
+        $doc_table = ['invoice'=>'invoices', 'booking'=>'booking_invoices'][$row['doc_type'] ?? ''] ?? null;
+        if($doc_table && isset($id_maps[$doc_table][(int)($row['doc_id'] ?? 0)])){
+            $row['doc_id'] = $id_maps[$doc_table][(int)$row['doc_id']];
+        }
+    }
     if($table === 'wallet_splits'){
         $doc_table = ['invoice'=>'invoices', 'purchase'=>'purchases', 'booking'=>'booking_invoices'][$row['doc_type'] ?? ''] ?? null;
         if($doc_table && isset($id_maps[$doc_table][(int)($row['doc_id'] ?? 0)])){

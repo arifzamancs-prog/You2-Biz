@@ -19,6 +19,8 @@ require_once '../includes/sales_return_helper.php';
 require_once '../includes/activity_notification_helper.php';
 require_once '../includes/service_warranty_helper.php';
 require_once '../includes/wallet_split_helper.php';
+// Money comes in: the Cheque Payment wallet is allowed (also as a Multi-wallet part).
+$GLOBALS['wallet_list_include_cheque'] = true;
 
 $user_id = $_SESSION['user_id'];
 ensure_branch_accounting_columns($conn, $user_id);
@@ -83,6 +85,7 @@ if($_SERVER['REQUEST_METHOD']!='POST'){
 $invoice_warranty_enabled = invoice_warranty_prepare($conn);
 
 ensure_wallet_splits_table($conn);
+ensure_cheque_tables($conn);
 
 mysqli_begin_transaction($conn);
 
@@ -530,6 +533,19 @@ try{
         $receive_splits = multi_wallet_post_splits($conn, $user_id, $cash_paid_amount, false, $branch_id);
     }
 
+    // Cheque Payment wallet: the cheque number, date and bank are needed.
+    $uses_cheque = $cash_paid_amount > 0 && (is_cheque_wallet($conn, $receive_wallet_id)
+        || array_filter(array_keys($receive_splits), fn($wallet_id) => is_cheque_wallet($conn, $wallet_id)));
+    if($uses_cheque){
+        if($exchange_return){
+            throw new Exception("Cheque Payment cannot be used for an exchange.");
+        }
+        $cheque_error = cheque_details_error(cheque_request_details());
+        if($cheque_error !== ''){
+            throw new Exception($cheque_error);
+        }
+    }
+
     $customer_balance_before_invoice = $customer_id > 0
         ? customer_signed_balance_total($conn, $user_id, $customer_id, (int)($exchange_return["credit_id"] ?? 0))
         : 0;
@@ -724,6 +740,11 @@ try{
     // Kept for posting a pending invoice later and for edits / deletes.
     if($receive_splits){
         wallet_splits_save($conn, $user_id, 'invoice', $invoice_id, $receive_splits);
+    }
+
+    // A pending invoice keeps its cheque details until it is posted.
+    if($uses_cheque && !$should_post){
+        cheque_save_draft($conn, $user_id, 'invoice', $invoice_id, cheque_request_details());
     }
 
     if($exchange_return){

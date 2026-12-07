@@ -27,7 +27,7 @@ $history=sales_refund_query($conn,'SELECT r.*,w.wallet_name FROM sales_refunds r
 $paid=(float)sales_refund_query($conn,'SELECT COALESCE(SUM(amount),0) total FROM customer_payments WHERE user_id=? AND invoice_id=? AND branch_id=?','iii',[$cid,$id,$branch])->get_result()->fetch_assoc()['total'];
 $remaining=max(0,round(min($paid,(float)$invoice['total_amount'])-array_sum(array_column($history,'amount')),2));
 $items=sales_refund_query($conn,'SELECT ii.*,p.product_name,COALESCE((SELECT SUM(ri.quantity) FROM sales_refund_items ri WHERE ri.invoice_item_id=ii.id),0) returned FROM invoice_items ii LEFT JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=? AND ii.quantity>0','i',[$id])->get_result()->fetch_all(MYSQLI_ASSOC);
-$wallets=sales_refund_query($conn,"SELECT id,wallet_name,balance FROM wallets WHERE user_id=? AND branch_id=? AND status='active'",'ii',[$cid,$branch])->get_result()->fetch_all(MYSQLI_ASSOC);
+$wallets=sales_refund_query($conn,"SELECT id,wallet_name,balance FROM wallets WHERE user_id=? AND branch_id=? AND status='active' AND is_system<>2",'ii',[$cid,$branch])->get_result()->fetch_all(MYSQLI_ASSOC);
 function refund_h($value) { return htmlspecialchars((string)$value,ENT_QUOTES,'UTF-8'); }
 require_once '../includes/header.php'; require_once '../includes/navbar.php'; require_once '../includes/sidebar.php';
 ?>

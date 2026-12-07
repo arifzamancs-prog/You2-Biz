@@ -26,6 +26,7 @@ require_once '../includes/stock_module_helper.php';
 require_once '../includes/lead_management_helper.php';
 require_once '../includes/bill_reminder_helper.php';
 require_once '../includes/partner_shop_flag_helper.php';
+require_once '../includes/ledger_document_helper.php';
 require_once '../includes/branch_helper.php';
 
 require_super_admin_user();
@@ -36,6 +37,11 @@ ensure_eshop_table($conn);
 if(empty($_SESSION['eshop_csrf'])) $_SESSION['eshop_csrf'] = bin2hex(random_bytes(32));
 ensure_multi_branch_column($conn);
 ensure_partner_shop_flag_column($conn);
+// Ledger Documents: checked here every time (not cached), as the company list reads the column.
+$ld_column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'ledger_documents_enabled'");
+if ($ld_column && mysqli_num_rows($ld_column) === 0) {
+    mysqli_query($conn, "ALTER TABLE users ADD COLUMN ledger_documents_enabled TINYINT(1) NOT NULL DEFAULT 0");
+}
 ensure_air_ticket_column($conn);
 ensure_stock_module_feature_column($conn);
 if (empty($_SESSION['multi_branch_csrf'])) {
@@ -620,6 +626,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             super_admin_flash_and_redirect('Unable to update Partner Shop.', 'danger');
         }
         super_admin_flash_and_redirect('Partner Shop is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
+    // Ledger Documents (customer, vendor and staff ledger files): off until turned on here.
+    if ($form_action === 'update_ledger_documents') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['ledger_documents_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Ledger Documents status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $stmt = mysqli_prepare($conn, "UPDATE users SET ledger_documents_enabled=? WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
+        if (!mysqli_stmt_execute($stmt)) {
+            super_admin_flash_and_redirect('Unable to update Ledger Documents.', 'danger');
+        }
+        super_admin_flash_and_redirect('Ledger Documents is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
     // Branch Brands: off by default; only Inventory & Sales / Fashion retail with Multi Branch.
@@ -1390,6 +1414,7 @@ $sql = "SELECT
             u.company_type,
             u.multi_branch_enabled,
             u.partner_shop_enabled,
+            u.ledger_documents_enabled,
             u.air_ticket_enabled,
             u.email,
             u.phone,
@@ -1437,6 +1462,7 @@ $sql = "SELECT
             u.company_type,
             u.multi_branch_enabled,
             u.partner_shop_enabled,
+            u.ledger_documents_enabled,
             u.air_ticket_enabled,
             u.email,
             u.phone,
@@ -1992,6 +2018,22 @@ document.addEventListener('DOMContentLoaded', function () {
                                     </div>
                                 </form>
                                 <?php } ?>
+                                <?php // Ledger Documents: files on customer, vendor and staff ledgers; off until turned on here. ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_ledger_documents">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label>Ledger Documents</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="ledger_documents_enabled" class="form-control">
+                                            <option value="1" <?= !empty($row['ledger_documents_enabled']) ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= empty($row['ledger_documents_enabled']) ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Ledger Documents"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
                                 <?php if ($company_type === 'Stock Product') { ?>
                                 <?php // Partner Shop (neighbouring-shop trading): Inventory & Sales only, off until turned on here. ?>
                                 <form method="post" class="form-group mb-0 mt-2">

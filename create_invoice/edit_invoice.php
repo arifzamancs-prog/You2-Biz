@@ -33,10 +33,13 @@ if(!$invoice){
 $invoice_types = booking_invoice_types($conn, $user_id, false);
 $total_invoice_type_keys = booking_invoice_total_type_keys($conn, $user_id, $invoice_types);
 $is_housing_company = project_package_company_type($conn, $user_id) === 'Housing';
+// Money comes in here, so the Cheque Payment wallet is offered (refund types cannot use it).
+$GLOBALS['wallet_list_include_cheque'] = true;
 $cash_wallet_id = ensure_default_cash_wallet($conn, $user_id);
 $message = '';
 // CREATE TABLE must not run inside the transaction below.
 ensure_wallet_splits_table($conn);
+ensure_cheque_tables($conn);
 // Multi-wallet: the saved split (or the one just posted) fills the wallet amount boxes.
 $wallet_multi = is_multi_wallet_value($_POST['wallet_id'] ?? '');
 $wallet_splits = [];
@@ -109,6 +112,22 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         }
     }
 
+    // Cheque Payment wallet: only for money coming in, with the cheque number, date and bank.
+    $booking_uses_cheque = is_cheque_wallet($conn, $wallet_multi ? 0 : $wallet_id)
+        || array_filter(array_keys($wallet_splits), fn($split_wallet_id) => is_cheque_wallet($conn, $split_wallet_id));
+    if($message === '' && $booking_uses_cheque){
+        if(booking_invoice_behavior($conn, $user_id, $invoice_type) === 'expense'){
+            $message = 'Cheque Payment can only receive money. Choose another wallet for this payment type.';
+        }elseif(($cheque_error = cheque_details_error(cheque_request_details())) !== ''){
+            $message = $cheque_error;
+        }
+    }
+
+    // A passed or bounced cheque locks the invoice.
+    if($message === '' && ($cheque_lock = cheque_document_lock_message($conn, $user_id, 'booking', $invoice_id)) !== ''){
+        $message = $cheque_lock;
+    }
+
     if($message !== ''){
         // Keep the File No. validation message.
     } elseif($customer_id <= 0 || $project_id <= 0 || $package_id <= 0 || ($wallet_id <= 0 && !$wallet_splits) || $amount <= 0 || $final_amount <= 0 || ($invoice_type_establishes_total && $numeric_total_price <= 0) || !isset($invoice_types[$invoice_type]) || $normalized_invoice_date === ''){
@@ -149,6 +168,10 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
                 wallet_splits_save($conn, $user_id, 'booking', $invoice_id, $wallet_splits);
             }else{
                 wallet_splits_delete($conn, $user_id, 'booking', $invoice_id);
+            }
+            // Kept for confirming the invoice (now or later from the list).
+            if($booking_uses_cheque){
+                cheque_save_draft($conn, $user_id, 'booking', $invoice_id, cheque_request_details());
             }
 
             if($was_confirmed){
@@ -243,7 +266,7 @@ require_once '../includes/sidebar.php';
             <?php foreach(['block_name' => 'Block', 'road_no' => 'Road No.', 'plot_no' => 'Plot No.'] as $property_field => $property_label){ ?><div class="col-md-<?= $property_field === 'block_name' ? '3' : '4'; ?> form-group<?= !$is_housing_company ? ' d-none' : ''; ?>"><label><?= htmlspecialchars($property_label); ?></label><select id="<?= htmlspecialchars($property_field); ?>_select" name="<?= htmlspecialchars($property_field); ?>_select" class="form-control housing-property-select" data-property-field="<?= htmlspecialchars($property_field); ?>" <?= $is_housing_company ? 'required' : ''; ?>><option value="">Select <?= htmlspecialchars($property_label); ?></option><?php foreach(($property_options[$property_field] ?? []) as $property_option){ ?><option value="<?= htmlspecialchars($property_option); ?>" <?= (string)($invoice[$property_field] ?? '') === (string)$property_option ? 'selected' : ''; ?>><?= htmlspecialchars($property_option); ?></option><?php } ?></select><input type="hidden" id="<?= htmlspecialchars($property_field); ?>" name="<?= htmlspecialchars($property_field); ?>" value="<?= htmlspecialchars((string)($invoice[$property_field] ?? '')); ?>"></div><?php } ?>
             <div class="col-md-4 form-group" id="total-price-group" style="display:none;"><label>Total Price (BDT)</label><input id="total_price" type="number" min="0.01" step="0.01" name="total_price" class="form-control" value="<?= htmlspecialchars(($invoice['total_price'] ?? 0) > 0 ? $invoice['total_price'] : $invoice['amount']); ?>"></div>
             <div class="col-md-4 form-group"><label>Pay Amount (BDT)</label><input id="amount" type="number" min="0.01" step="0.01" name="amount" class="form-control" value="<?= htmlspecialchars($invoice['amount']); ?>" required><small id="file-balance-info" class="form-text text-muted"></small></div>
-            <div class="col-md-4 form-group"><label>Wallet</label><select name="wallet_id" id="wallet_id" class="form-control" required><?php foreach($wallets as $wallet){ ?><option value="<?= (int)$wallet['id']; ?>" <?= !$invoice_wallet_splits && (int)$invoice['wallet_id'] === (int)$wallet['id'] ? 'selected' : ''; ?>><?= htmlspecialchars($wallet['wallet_name']); ?></option><?php } ?><?= multi_wallet_option_html($conn, $user_id, (bool)$invoice_wallet_splits); ?></select><?= multi_wallet_panel_html($conn, $user_id, 'wallet_id', '#booking_wallet_total', false, $invoice_wallet_splits); ?><?= booking_wallet_total_html($preserved_charge_net); ?></div>
+            <div class="col-md-4 form-group"><label>Wallet</label><select name="wallet_id" id="wallet_id" class="form-control" required><?php foreach($wallets as $wallet){ ?><option value="<?= (int)$wallet['id']; ?>" <?= !$invoice_wallet_splits && (int)$invoice['wallet_id'] === (int)$wallet['id'] ? 'selected' : ''; ?>><?= htmlspecialchars($wallet['wallet_name']); ?></option><?php } ?><?= multi_wallet_option_html($conn, $user_id, (bool)$invoice_wallet_splits); ?></select><?= multi_wallet_panel_html($conn, $user_id, 'wallet_id', '#booking_wallet_total', false, $invoice_wallet_splits); ?><?= booking_wallet_total_html($preserved_charge_net); ?><?= cheque_fields_html($conn, $user_id, 'wallet_id', cheque_details_for_document($conn, $user_id, 'booking', $invoice_id)); ?></div>
             <?php while($charge=mysqli_fetch_assoc($invoice_charges)){ ?><div class="col-md-4 form-group"><label><?=htmlspecialchars($charge['charge_name'])?> (<?= $charge['charge_type']==='less'?'Less':'Add' ?><?= $charge['charge_value_type']==='percent'?', %':'' ?>)</label><input type="number" min="0" step="0.01" class="form-control invoice-charge-input" data-charge-type="<?= htmlspecialchars($charge['charge_type']) ?>" data-value-type="<?= htmlspecialchars($charge['charge_value_type']) ?>" name="charge_value[<?= (int)$charge['id'] ?>]" value="<?=htmlspecialchars($saved_charge_values[$charge['id']] ?? '')?>"></div><?php } ?>
             <?php foreach($inactive_invoice_charges as $inactive_charge){ ?><div class="col-md-4 form-group"><label><?= htmlspecialchars($inactive_charge['charge_name']) ?> <span class="badge badge-secondary">Inactive</span></label><input type="number" class="form-control" value="<?= htmlspecialchars($inactive_charge['input_value']) ?>" readonly><small class="text-muted">Historical charge — retained on update.</small></div><?php } ?>
             <div class="col-md-12 form-group"><label>Note</label><textarea name="notes" rows="3" class="form-control"><?= htmlspecialchars($invoice['notes'] ?? ''); ?></textarea></div>

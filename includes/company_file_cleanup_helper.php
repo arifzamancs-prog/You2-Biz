@@ -16,12 +16,12 @@ function company_files_root()
 // Folders a company can own files in. uploads/branding is system branding and never touched.
 function company_files_owned_folders()
 {
-    return ['products', 'customer_form', 'customers', 'avatars', 'eshop_logos', 'eshop_banners', 'invoice_requests', 'leave_applications', 'printing', 'brands'];
+    return ['products', 'customer_form', 'customers', 'avatars', 'eshop_logos', 'eshop_banners', 'invoice_requests', 'leave_applications', 'printing', 'brands', 'ledger_documents'];
 }
 
 function company_files_extension_regex()
 {
-    return 'jpe?g|png|gif|webp|bmp|ico|svg|pdf';
+    return 'jpe?g|png|gif|webp|bmp|ico|svg|pdf|docx?|xlsx?';
 }
 
 // Shared images that must survive any company delete.
@@ -191,6 +191,7 @@ function company_files_collect($conn, $company_id, array $user_ids)
         'printing' => ['/^(company|paid)-seal-' . $company_id . '-\d+-\d+\.[a-z0-9]+$/i'],
         'customer_form' => ['/^customer_' . $company_id . '_[a-z0-9_]+_\d+_\d+\.[a-z0-9]+$/i'],
         'leave_applications' => ['/^leave_' . $company_id . '_\d+_\d{14}_[a-f0-9]+\.[a-z0-9]+$/i'],
+        'ledger_documents' => ['/^doc_' . $company_id . '_[a-z]\d+_\d{14}_[a-f0-9]+\.[a-z0-9]+$/i'],
         'avatars' => [],
     ];
     foreach($user_ids as $user_id){

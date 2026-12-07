@@ -26,6 +26,8 @@ if($invoice_id <= 0){
 }
 
 ensure_wallet_splits_table($conn);
+// A pending invoice paid by cheque: the cheque details saved with it are used now.
+ensure_cheque_tables($conn);
 
 mysqli_begin_transaction($conn);
 

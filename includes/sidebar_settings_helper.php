@@ -140,6 +140,7 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('manage_payment_type', 'Manage Payment Type', app_path('create_invoice/manage_invoice_types.php'), 'sales', 53),
         sidebar_setting_item('wallets', 'Wallets', '', '', 60),
         sidebar_setting_item('wallet_list', 'Wallet List', app_path('wallets/index.php'), 'wallets', 61),
+        sidebar_setting_item('cheques', 'Cheques', app_path('wallets/cheques.php'), 'wallets', 62),
         sidebar_setting_item('expense_categories', 'Expense Categories', app_path('categories/index.php'), 'wallets', 62),
         sidebar_setting_item('money_in', 'Money In', app_path('moneyin/index.php'), 'wallets', 63),
         sidebar_setting_item('expenses', 'Expenses', app_path('expenses/index.php'), 'wallets', 64),

@@ -213,7 +213,7 @@ if (isset($_GET['delete'])) {
     }
 
     try {
-    $wallet_delete = mysqli_prepare($conn, 'DELETE FROM wallets WHERE branch_id=? AND user_id=? AND is_system=1 AND balance=0');
+    $wallet_delete = mysqli_prepare($conn, 'DELETE FROM wallets WHERE branch_id=? AND user_id=? AND is_system IN (1,2) AND balance=0');
     mysqli_stmt_bind_param($wallet_delete, 'ii', $branch_id, $user_id);
     if (!mysqli_stmt_execute($wallet_delete)) throw new RuntimeException('Cannot remove unused default wallet.');
     $delete = mysqli_prepare($conn, 'DELETE FROM branches WHERE id=? AND user_id=?');

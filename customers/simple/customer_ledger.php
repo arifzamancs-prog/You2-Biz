@@ -5,6 +5,7 @@ require_once '../includes/db.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/customer_opening_due_helper.php';
 require_once '../includes/project_package_helper.php';
+require_once __DIR__ . '/../../includes/ledger_document_helper.php';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
@@ -922,6 +923,9 @@ $remaining_qty = $given_qty - $returned_qty;
 </div>
 
 </div>
+
+<?php // Documents (up to 3 files) when Super Admin has turned Ledger Documents on for the company. ?>
+<?= ledger_documents_card_html($conn, 'customer', (int)$customer_id, app_path('customers/ledger_document.php')); ?>
 
 </section>
 

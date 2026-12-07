@@ -28,6 +28,8 @@ $products_stmt = mysqli_prepare($conn, "SELECT p.id,p.product_name,p.sku,p.sale_
 mysqli_stmt_bind_param($products_stmt, 'i', $user_id);
 mysqli_stmt_execute($products_stmt);
 $products = mysqli_stmt_get_result($products_stmt);
+// Money comes in here, so the Cheque Payment wallet is offered.
+$GLOBALS['wallet_list_include_cheque'] = true;
 $wallets = active_wallets_result($conn, $user_id);
 $wallet_rows = $wallets ? mysqli_fetch_all($wallets, MYSQLI_ASSOC) : [];
 $default_wallet_id = 0;
@@ -129,6 +131,8 @@ require_once '../includes/sidebar.php';
                                     <?= multi_wallet_option_html($conn, $user_id); ?>
                                 </select>
                                 <?= multi_wallet_panel_html($conn, $user_id, 'receive_wallet_id', '#paid_amount'); ?>
+                                <?php // Cheque Payment: cheque number, date and bank (shown when that wallet is chosen). ?>
+                                <?= cheque_fields_html($conn, $user_id, 'receive_wallet_id'); ?>
                             </div>
                             <div class="ultra-total"><span>Grand Total</span><strong id="ultra-total-value">BDT 0.00</strong></div>
                             <?php if($invoice_reference_enabled){ ?><div class="form-group mt-3 mb-0">
@@ -187,7 +191,7 @@ require_once '../includes/sidebar.php';
  grid.addEventListener('click',event=>{const card=event.target.closest('.ultra-product-card');if(!card)return;const id=card.dataset.id,item=cart.get(id)||{id,name:card.dataset.name,code:card.dataset.code,price:Number(card.dataset.price),qty:0};item.qty++;cart.set(id,item);render()});
  document.querySelectorAll('.ultra-charge').forEach(input=>input.addEventListener('input',render));
  function filter(){const term=search.value.trim().toLowerCase();grid.querySelectorAll('.ultra-product-card').forEach(card=>{const matchesCategory=!category||card.dataset.category===category;const text=(card.dataset.name+' '+card.dataset.code).toLowerCase();card.hidden=!matchesCategory||!text.includes(term)})} search.addEventListener('input',filter);document.getElementById('ultra-categories').addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;category=button.dataset.category;document.querySelectorAll('#ultra-categories button').forEach(item=>item.classList.toggle('active',item===button));filter()});
- const resetInvoice=()=>{cart.clear();search.value='';category='';document.querySelectorAll('#ultra-categories button').forEach((item,index)=>item.classList.toggle('active',index===0));document.getElementById('receive_wallet_id').value='<?= (int)$default_wallet_id ?>';form.querySelectorAll('.multi-wallet-amount').forEach(input=>input.value='');if(window.jQuery){jQuery('#receive_wallet_id').trigger('change');}document.querySelectorAll('.ultra-charge').forEach(input=>input.value=input.defaultValue);const reference=document.getElementById('ultra_reference_select');if(reference){reference.value='';if(window.jQuery&&jQuery.fn.select2){jQuery(reference).val(null).trigger('change');}else{reference.dispatchEvent(new Event('change'));}}form.querySelectorAll('.ultra-item-input').forEach(input=>input.remove());filter();render();search.focus()};
+ const resetInvoice=()=>{cart.clear();search.value='';category='';document.querySelectorAll('#ultra-categories button').forEach((item,index)=>item.classList.toggle('active',index===0));document.getElementById('receive_wallet_id').value='<?= (int)$default_wallet_id ?>';form.querySelectorAll('.multi-wallet-amount').forEach(input=>input.value='');form.querySelectorAll('.cheque-details input').forEach(input=>input.value='');if(window.jQuery){jQuery('#receive_wallet_id').trigger('change');}document.querySelectorAll('.ultra-charge').forEach(input=>input.value=input.defaultValue);const reference=document.getElementById('ultra_reference_select');if(reference){reference.value='';if(window.jQuery&&jQuery.fn.select2){jQuery(reference).val(null).trigger('change');}else{reference.dispatchEvent(new Event('change'));}}form.querySelectorAll('.ultra-item-input').forEach(input=>input.remove());filter();render();search.focus()};
  document.getElementById('ultra-reset').addEventListener('click',resetInvoice);
  document.getElementById('ultra-save-print').addEventListener('click',function(){if(window.multiWalletError&&window.multiWalletError(form))return;window.setTimeout(resetInvoice,300)});
  form.addEventListener('submit',event=>{if(!cart.size){event.preventDefault();alert('Select at least one product.');return} if(!document.getElementById('receive_wallet_id').value){event.preventDefault();alert('Select a payment wallet.');return} const walletError=window.multiWalletError?window.multiWalletError(form):'';if(walletError){event.preventDefault();event.stopImmediatePropagation();alert(walletError);return} form.querySelectorAll('.ultra-item-input').forEach(input=>input.remove());cart.forEach(item=>{[['product_id',item.id],['qty',item.qty],['price',item.price],['variant_name','']].forEach(([name,value])=>{const input=document.createElement('input');input.type='hidden';input.className='ultra-item-input';input.name=name+'[]';input.value=value;form.append(input)})});window.setTimeout(resetInvoice,150)});render();

@@ -1,6 +1,14 @@
 <?php
 
 require_once __DIR__ . '/branch_context_helper.php';
+require_once __DIR__ . '/cheque_helper.php';
+
+// SQL that leaves out the Cheque Payment wallet unless the page receives money
+// ($GLOBALS['wallet_list_include_cheque'] = true; see cheque_helper.php).
+function wallet_list_cheque_sql($alias = 'w')
+{
+    return !empty($GLOBALS['wallet_list_include_cheque']) ? '' : " AND {$alias}.is_system<>" . CHEQUE_WALLET_FLAG;
+}
 
 function ensure_default_cash_wallet($conn, $user_id)
 {
@@ -35,6 +43,10 @@ function ensure_default_cash_wallet($conn, $user_id)
     $wallet = mysqli_fetch_assoc($result);
 
     if($wallet){
+        // The branch also has its Cheque Payment wallet (see cheque_helper.php).
+        ensure_cheque_tables($conn);
+        ensure_cheque_wallet($conn, $user_id, $branch_id);
+
         if((int)$wallet['is_system'] !== 1 || $wallet['status'] !== 'active'){
             $update_sql = "UPDATE wallets
                            SET is_system=1,
@@ -73,8 +85,12 @@ function ensure_default_cash_wallet($conn, $user_id)
     $insert_stmt = mysqli_prepare($conn, $insert_sql);
     mysqli_stmt_bind_param($insert_stmt, "ii", $user_id, $branch_id);
     mysqli_stmt_execute($insert_stmt);
+    $cash_wallet_id = (int)mysqli_insert_id($conn);
 
-    return (int)mysqli_insert_id($conn);
+    ensure_cheque_tables($conn);
+    ensure_cheque_wallet($conn, $user_id, $branch_id);
+
+    return $cash_wallet_id;
 }
 
 function active_wallets_result($conn, $user_id)
@@ -96,8 +112,9 @@ function active_wallets_result($conn, $user_id)
          LEFT JOIN branches b ON b.id=w.branch_id AND b.user_id=w.user_id
          WHERE w.user_id={$user_id}
          " . ($branch_id > 0 ? "AND w.branch_id={$branch_id}" : '') . "
-         AND w.status='active'
-         ORDER BY w.is_system DESC,
+         AND w.status='active'" . wallet_list_cheque_sql('w') . "
+         ORDER BY (w.is_system=1) DESC,
+                  w.is_system DESC,
                   w.wallet_name ASC"
     );
 }
@@ -119,10 +136,10 @@ function active_wallets_for_view_result($conn, $user_id, $include_wallet_id = 0)
                 COALESCE(NULLIF(b.branch_name, ''), 'Head Office') AS branch_name
          FROM wallets w
          LEFT JOIN branches b ON b.id=w.branch_id AND b.user_id=w.user_id
-         WHERE w.user_id={$user_id}{$scope}
+         WHERE w.user_id={$user_id}{$scope}" . wallet_list_cheque_sql('w') . "
          AND (b.id IS NOT NULL OR w.branch_id=0" . ($include_wallet_id > 0 ? " OR w.id={$include_wallet_id}" : '') . ")
          AND (w.status='active'" . ($include_wallet_id > 0 ? " OR w.id={$include_wallet_id}" : '') . ")
-         ORDER BY COALESCE(b.is_head_office, 1) DESC, branch_name ASC, w.is_system DESC, w.wallet_name ASC"
+         ORDER BY COALESCE(b.is_head_office, 1) DESC, branch_name ASC, (w.is_system=1) DESC, w.is_system DESC, w.wallet_name ASC"
     );
 }
 

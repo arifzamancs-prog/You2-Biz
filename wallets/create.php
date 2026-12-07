@@ -37,6 +37,8 @@ if($multi_branch && $_SERVER['REQUEST_METHOD'] == 'POST'){
 
     if($wallet_name == ''){
         $message = "Wallet Name Required";
+    }elseif(is_cheque_wallet_name($wallet_name)){
+        $message = "\"" . CHEQUE_WALLET_NAME . "\" is a system wallet. Please use another wallet name.";
     }elseif(is_multi_wallet_name($wallet_name)){
         // "Multi-wallet" is the option for splitting a payment over wallets.
         $message = "\"" . MULTI_WALLET_NAME . "\" is reserved. Please use another wallet name.";
@@ -85,6 +87,8 @@ if($multi_branch && $_SERVER['REQUEST_METHOD'] == 'POST'){
 
         $message = "Wallet Name Required";
 
+    }elseif(is_cheque_wallet_name($wallet_name)){
+        $message = "\"" . CHEQUE_WALLET_NAME . "\" is a system wallet. Please use another wallet name.";
     }elseif(is_multi_wallet_name($wallet_name)){
 
         // "Multi-wallet" is the option for splitting a payment over wallets.

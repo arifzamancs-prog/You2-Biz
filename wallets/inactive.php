@@ -32,7 +32,7 @@ if(!$wallet){
     die("Wallet Not Found");
 }
 
-if($wallet['is_system']==1){
+if((int)$wallet['is_system'] >= 1){
 
     die("System Wallet Cannot Be Inactivated");
 

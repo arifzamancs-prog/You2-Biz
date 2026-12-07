@@ -115,6 +115,8 @@ if($barcode_scan_enabled){
 
 /* Wallets */
 
+// Money comes in here, so the Cheque Payment wallet is offered (not for an exchange refund).
+$GLOBALS['wallet_list_include_cheque'] = !$exchange_invoice;
 $wallets = active_wallets_result($conn, $user_id);
 
 $reference_staff = mysqli_query($conn, "SELECT id, staff_code, name FROM staff WHERE user_id={$user_id} AND status='active' ORDER BY name");
@@ -811,6 +813,8 @@ require_once '../includes/sidebar.php';
         </select>
 
         <?= !$exchange_invoice ? multi_wallet_panel_html($conn, $user_id, 'receive_wallet_id', '#paid_amount') : ''; ?>
+        <?php // Cheque Payment: cheque number, date and bank (shown when that wallet is chosen). ?>
+        <?= !$exchange_invoice ? cheque_fields_html($conn, $user_id, 'receive_wallet_id') : ''; ?>
 
     </div><?php } ?>
 
@@ -846,6 +850,8 @@ require_once '../includes/sidebar.php';
                         <?= !$exchange_invoice ? multi_wallet_option_html($conn, $user_id) : ''; ?>
                     </select>
                     <?= !$exchange_invoice ? multi_wallet_panel_html($conn, $user_id, 'receive_wallet_id', '#paid_amount') : ''; ?>
+                    <?php // Cheque Payment: cheque number, date and bank (shown when that wallet is chosen). ?>
+                    <?= !$exchange_invoice ? cheque_fields_html($conn, $user_id, 'receive_wallet_id') : ''; ?>
                 </div>
                 <div class="col-md-6">
                     <label>Ref.</label>
