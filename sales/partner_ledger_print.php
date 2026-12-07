@@ -96,6 +96,10 @@ th{background:#111827;color:#fff;font-size:11px;text-transform:uppercase;letter-
 td{border-bottom:1px solid #e5e7eb;padding:7px 6px;vertical-align:top}
 .num{text-align:right;white-space:nowrap}
 .nowrap{white-space:nowrap}
+/* Ref No: a narrow column; long numbers break onto a second line instead of widening it. */
+.ref{word-break:break-all;font-size:12px}
+/* The Type shown under the date: only on phones, where the Type column is hidden. */
+.type-in-date{display:none}
 tfoot td{font-weight:bold;border-top:2px solid #111827}
 .owe-you{color:#b91c1c}.owe-them{color:#15803d}
 .sign{display:flex;justify-content:space-between;margin-top:60px}
@@ -129,8 +133,26 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 .y2-bottom{display:none;width:210mm;max-width:calc(100% - 20px);margin:0 auto 20px}
 .y2-bottom .y2-ad{max-width:420px;margin:0 auto}
 @media (max-width:1340px){.y2-side{display:none}.y2-bottom{display:block}}
-@media (max-width:820px){.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0;overflow-x:auto}.partner{flex-direction:column}}
+@media (max-width:820px){.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0;overflow-x:auto}}
 @media print{.y2-side,.y2-bottom{display:none!important}}
+/* Phones: the same lines as on paper, only smaller: the header image and PARTNER LEDGER side by
+   side, and the Partner Shop and balance boxes side by side. */
+@media (max-width:600px){
+    .head{align-items:center}
+    .header-image{height:auto;margin-right:8px}
+    .header-image img{width:100%;height:auto;max-height:70px}
+    .title h2{font-size:12px;margin-bottom:2px}
+    .title .muted{font-size:9px}
+    .partner{gap:6px}
+    .partner .box{padding:6px 7px;font-size:10px}
+    .partner .box strong{font-size:11px}
+    /* No Type column: the type is shown under the date instead. */
+    table.ledger thead th:nth-child(2),table.ledger tbody td:nth-child(2){display:none}
+    .type-in-date{display:block;margin-top:3px;font-weight:bold;font-size:11px}
+    /* Ref No wider (the Type column's room), breaking only after a dash: INV- / 26120615341584. */
+    table.ledger thead th:nth-child(3){width:30%!important}
+    table.ledger .ref{word-break:normal;overflow-wrap:normal;font-size:11px}
+}
 <?php } ?>
 </style>
 </head>
@@ -172,12 +194,12 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
         </div>
     </section>
 
-    <table>
+    <table class="ledger">
         <thead>
             <tr>
                 <th style="width:12%">Date</th>
                 <th style="width:10%">Type</th>
-                <th style="width:17%">Ref No</th>
+                <th style="width:15%">Ref No</th>
                 <th>Details</th>
                 <th class="num" style="width:11%"><?= $label['we_owe']; ?></th>
                 <th class="num" style="width:11%"><?= $label['they_owe']; ?></th>
@@ -188,13 +210,13 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
             <?php if (!$rows) { ?><tr><td colspan="7" class="muted" style="text-align:center">No entries.</td></tr><?php } ?>
             <?php foreach ($rows as $row) { ?>
                 <tr>
-                    <td class="nowrap"><?= htmlspecialchars(app_date($row['date'])); ?><?php if (!empty($row['sort']) && strlen((string)$row['sort']) > 10) { ?><div class="muted" style="font-size:11px"><?= htmlspecialchars(date('h:i A', strtotime($row['sort']))); ?></div><?php } ?></td>
-                    <td><?= htmlspecialchars($row['type']); ?></td>
-                    <td class="nowrap"><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?></td>
-                    <td><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
-                    <td class="num"><?= abs($row['we_owe']) > 0.004 ? ($row['we_owe'] > 0 ? '+' : '−') . $money($row['we_owe']) : ''; ?></td>
-                    <td class="num"><?= abs($row['they_owe']) > 0.004 ? ($row['they_owe'] > 0 ? '+' : '−') . $money($row['they_owe']) : ''; ?></td>
-                    <td class="num <?= ($public_view ? $row['net'] > 0.004 : $row['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($row['net'])); ?></td>
+                    <td class="nowrap" data-label="Date"><?= htmlspecialchars(app_date($row['date'])); ?><?php if (!empty($row['sort']) && strlen((string)$row['sort']) > 10) { ?><div class="muted" style="font-size:11px"><?= htmlspecialchars(date('h:i A', strtotime($row['sort']))); ?></div><?php } ?><div class="type-in-date"><?= htmlspecialchars($row['type']); ?></div></td>
+                    <td data-label="Type"><?= htmlspecialchars($row['type']); ?></td>
+                    <td class="ref" data-label="Ref No"><?= $row['ref'] !== '' ? str_replace('-', '-<wbr>', htmlspecialchars($row['ref'])) : '-'; ?></td>
+                    <td data-label="Details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
+                    <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= abs($row['we_owe']) > 0.004 ? ($row['we_owe'] > 0 ? '+' : '−') . $money($row['we_owe']) : ''; ?></td>
+                    <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= abs($row['they_owe']) > 0.004 ? ($row['they_owe'] > 0 ? '+' : '−') . $money($row['they_owe']) : ''; ?></td>
+                    <td data-label="Balance" class="num <?= ($public_view ? $row['net'] > 0.004 : $row['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($row['net'])); ?></td>
                 </tr>
             <?php } ?>
         </tbody>
@@ -202,9 +224,9 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
         <tfoot>
             <tr>
                 <td colspan="4">Total<?= $type !== '' ? ' (' . htmlspecialchars($type) . ')' : ''; ?></td>
-                <td class="num"><?= ($total_we < 0 ? '−' : '') . $money($total_we); ?></td>
-                <td class="num"><?= ($total_they < 0 ? '−' : '') . $money($total_they); ?></td>
-                <td class="num"><?= $type === '' ? htmlspecialchars($balance_text($balance['net'])) : ''; ?></td>
+                <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= ($total_we < 0 ? '−' : '') . $money($total_we); ?></td>
+                <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= ($total_they < 0 ? '−' : '') . $money($total_they); ?></td>
+                <td class="num" data-label="Balance"><?= $type === '' ? htmlspecialchars($balance_text($balance['net'])) : ''; ?></td>
             </tr>
         </tfoot>
         <?php } ?>
