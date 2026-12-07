@@ -30,9 +30,12 @@ try{
         throw new Exception("Please select a customer.");
     }
 
-    if(!is_finite($amount) || $amount <= 0){
-        throw new Exception("Due Amount must be greater than zero.");
+    // A negative amount is the customer's advance: the company owes them (their balance goes down).
+    $amount = round($amount, 2);
+    if(!is_finite($amount) || abs($amount) < 0.01){
+        throw new Exception("Due Amount cannot be zero. Use a negative amount for money the customer is to get back.");
     }
+    $entry_status = $amount < 0 ? 'advance' : 'due';
 
     if(!preg_match('/^\d{4}-\d{2}-\d{2}$/', $entry_date)){
         throw new Exception("Invalid entry date.");
@@ -77,20 +80,21 @@ try{
                 ?,
                 0,
                 ?,
-                'due',
+                ?,
                 ?
             )";
 
     $stmt = mysqli_prepare($conn, $sql);
     mysqli_stmt_bind_param(
         $stmt,
-        "iissdds",
+        "iissddss",
         $user_id,
         $customer_id,
         $due_no,
         $entry_date,
         $amount,
         $amount,
+        $entry_status,
         $notes
     );
 

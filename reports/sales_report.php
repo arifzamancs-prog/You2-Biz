@@ -170,8 +170,12 @@ foreach ([
     'This Month' => [date('Y-m-01'), date('Y-m-d')],
     'Last Month' => [date('Y-m-01', strtotime('first day of last month')), date('Y-m-t', strtotime('last day of last month'))],
     'This Year' => [date('Y-01-01'), date('Y-m-d')],
-] as $quick_label => [$quick_from, $quick_to]) { $quick_active = $quick_from === $from && $quick_to === $to; ?>
-    <a class="btn btn-sm <?= $quick_active ? 'btn-secondary active' : 'btn-outline-secondary' ?>" href="<?= $h($link($quick_from, $quick_to)) ?>"><?= $h($quick_label) ?></a>
+] as $quick_label => [$quick_from, $quick_to]) {
+    // Two buttons can give the same dates (e.g. Last 7 days and This Month on the 7th): only the
+    // one that was clicked (range=) is highlighted, or the first match when the dates were typed.
+    $quick_active = $quick_from === $from && $quick_to === $to && (isset($_GET['range']) ? $_GET['range'] === $quick_label : empty($quick_found));
+    if ($quick_active) $quick_found = true; ?>
+    <a class="btn btn-sm <?= $quick_active ? 'btn-secondary active' : 'btn-outline-secondary' ?>" href="<?= $h($link($quick_from, $quick_to) . '&range=' . rawurlencode($quick_label)) ?>"><?= $h($quick_label) ?></a>
 <?php } ?>
     <button type="button" onclick="window.print()" class="btn btn-sm btn-info ml-auto"><i class="fas fa-print mr-1"></i>Print</button>
 </div>

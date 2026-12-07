@@ -278,7 +278,7 @@ while(
             $row['entry_date'],
 
         'type' =>
-            'Previous Due',
+            ((float)$row['amount'] < 0 ? 'Previous Advance' : 'Previous Due'),
 
         'reference' =>
             $row['due_no'],
@@ -305,10 +305,10 @@ while(
             $row['id'],
 
         'debit' =>
-            $row['amount'],
+            max((float)$row['amount'], 0),
 
         'credit' =>
-            0
+            max(-(float)$row['amount'], 0)
 
     ];
 

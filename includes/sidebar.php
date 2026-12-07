@@ -1155,9 +1155,14 @@ if(
                     ['href' => app_path('reports/sales_report.php'), 'label' => 'Sales Report', 'icon' => 'fas fa-chart-line'],
                     ['href' => app_path('reports/category_expense.php'), 'label' => 'Expense Report', 'icon' => 'fas fa-receipt'],
                     ['href' => app_path('reports/profit_report.php'), 'label' => 'Profit Report', 'icon' => 'fas fa-coins'],
+                    ['href' => app_path('reports/product_sales_report.php'), 'label' => 'Product Sales Report', 'icon' => 'fas fa-box-open'],
                 ];
                 if($sidebar_show_company_service_charge){
                     $sidebar_report_items[] = ['href' => app_path('reports/service_charge.php'), 'label' => 'Service Charge', 'icon' => 'fas fa-file-invoice-dollar'];
+                }
+                // Profit per Invoice: stock companies (it needs the purchase price of the goods sold). Last in the menu.
+                if(in_array(project_package_company_type($conn, (int)($_SESSION['user_id'] ?? 0)), ['Stock Product', 'Fashion house'], true)){
+                    $sidebar_report_items[] = ['href' => app_path('reports/invoice_profit.php'), 'label' => 'Profit per Invoice', 'icon' => 'fas fa-file-invoice-dollar'];
                 }
                 sidebar_tree('Reports', 'fas fa-chart-bar', $sidebar_report_items);
                 }

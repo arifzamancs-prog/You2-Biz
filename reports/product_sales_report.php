@@ -4,20 +4,39 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/printing_helper.php';
+require_once '../includes/product_category_helper.php';
+require_once '../includes/fifo_inventory_helper.php';
+require_once '../includes/branch_context_helper.php';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 
+// Product name with its variant: "Shirt (M)".
+if(!function_exists('product_display_name')){
+    function product_display_name($product_name, $variant_name = '')
+    {
+        $variant_name = trim((string)$variant_name);
+        return $variant_name === '' ? (string)$product_name : $product_name . ' (' . $variant_name . ')';
+    }
+}
+
 $user_id = (int)($_SESSION['user_id'] ?? 0);
 ensure_invoice_posting_columns($conn);
+ensure_fifo_inventory_tables($conn);
 $company_profile = printing_company_profile_data($conn);
 
-$from_date = trim($_GET['from_date'] ?? '');
-$to_date = trim($_GET['to_date'] ?? '');
+// Date range: today by default, with the quick ranges of the other reports.
+$valid_date = static function($value){ $d = DateTime::createFromFormat('!Y-m-d', (string)$value); return $d && $d->format('Y-m-d') === $value ? $value : ''; };
+$from_date = $valid_date(trim($_GET['from_date'] ?? '')) ?: date('Y-m-d');
+$to_date = $valid_date(trim($_GET['to_date'] ?? '')) ?: date('Y-m-d');
+if($from_date > $to_date){ [$from_date, $to_date] = [$to_date, $from_date]; }
+$h = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
+$link = static fn($f, $t) => '?' . http_build_query(['from_date' => $f, 'to_date' => $t]);
 
 $sql = "SELECT
             p.id AS product_id,
             p.product_name,
+            ii.variant_name,
             COUNT(DISTINCT i.id) AS total_invoice,
             COALESCE(SUM(ii.quantity),0) AS total_qty,
             COALESCE(SUM(ii.total_price),0) AS total_amount
@@ -26,8 +45,9 @@ $sql = "SELECT
             ON i.id = ii.invoice_id
         INNER JOIN products p
             ON p.id = ii.product_id
+            AND p.user_id = i.user_id
         WHERE i.user_id=?
-        AND i.accounting_status='posted'";
+        AND COALESCE(i.accounting_status,'posted')='posted'" . branch_scope_sql($conn, 'i');
 
 if($from_date !== '' && $to_date !== ''){
     $sql .= " AND i.invoice_date BETWEEN ? AND ?";
@@ -37,7 +57,8 @@ if($from_date !== '' && $to_date !== ''){
     $sql .= " AND i.invoice_date <= ?";
 }
 
-$sql .= " GROUP BY p.id, p.product_name
+// Each variant of a product gets its own line.
+$sql .= " GROUP BY p.id, p.product_name, ii.variant_name
           ORDER BY total_qty DESC, total_amount DESC, p.product_name ASC";
 
 $stmt = mysqli_prepare($conn, $sql);
@@ -73,88 +94,31 @@ while($row = mysqli_fetch_assoc($result)){
 
     <div class="container-fluid">
 
-        <div class="card">
-
-            <div class="card-body">
-
-                <form method="GET">
-
-                    <div class="row">
-
-                        <div class="col-md-3">
-
-                            <label>From Date</label>
-
-                            <input
-                                type="date"
-                                name="from_date"
-                                class="form-control"
-                                value="<?= htmlspecialchars($from_date); ?>">
-
-                        </div>
-
-                        <div class="col-md-3">
-
-                            <label>To Date</label>
-
-                            <input
-                                type="date"
-                                name="to_date"
-                                class="form-control"
-                                value="<?= htmlspecialchars($to_date); ?>">
-
-                        </div>
-
-                        <div class="col-md-2">
-
-                            <label>&nbsp;</label>
-
-                            <button
-                                type="submit"
-                                class="btn btn-primary btn-block">
-
-                                Search
-
-                            </button>
-
-                        </div>
-
-                        <div class="col-md-2">
-
-                            <label>&nbsp;</label>
-
-                            <button
-                                type="button"
-                                class="btn btn-info btn-block"
-                                onclick="window.print()">
-
-                                Print
-
-                            </button>
-
-                        </div>
-
-                        <div class="col-md-2">
-
-                            <label>&nbsp;</label>
-
-                            <a
-                                href="product_sales_report.php"
-                                class="btn btn-secondary btn-block">
-
-                                Reset
-
-                            </a>
-
-                        </div>
-
-                    </div>
-
-                </form>
-
-            </div>
-
+        <div class="card report-filter"><div class="card-header"><h3 class="card-title"><i class="fas fa-box-open mr-2"></i>Product Sales Report</h3></div><div class="card-body">
+        <form method="get"><div class="row align-items-end">
+            <div class="col-md-4 form-group"><label for="ps-from">From</label><input id="ps-from" type="date" name="from_date" class="form-control" value="<?= $h($from_date) ?>" max="<?= date('Y-m-d') ?>"></div>
+            <div class="col-md-4 form-group"><label for="ps-to">To</label><input id="ps-to" type="date" name="to_date" class="form-control" value="<?= $h($to_date) ?>" max="<?= date('Y-m-d') ?>"></div>
+            <div class="col-md-4 form-group"><button class="btn btn-primary btn-block"><i class="fas fa-search mr-1"></i>Search</button></div>
+        </div></form>
+        <div class="d-flex flex-wrap" style="gap:6px">
+        <?php
+        // Quick ranges; the one matching the dates on screen is highlighted.
+        foreach ([
+            'Today' => [date('Y-m-d'), date('Y-m-d')],
+            'Yesterday' => [date('Y-m-d', strtotime('-1 day')), date('Y-m-d', strtotime('-1 day'))],
+            'Last 7 days' => [date('Y-m-d', strtotime('-6 days')), date('Y-m-d')],
+            'This Month' => [date('Y-m-01'), date('Y-m-d')],
+            'Last Month' => [date('Y-m-01', strtotime('first day of last month')), date('Y-m-t', strtotime('last day of last month'))],
+            'This Year' => [date('Y-01-01'), date('Y-m-d')],
+        ] as $quick_label => [$quick_from, $quick_to]) {
+            // Only the clicked button (range=) is highlighted when two give the same dates.
+            $quick_active = $quick_from === $from_date && $quick_to === $to_date && (isset($_GET['range']) ? $_GET['range'] === $quick_label : empty($quick_found));
+            if ($quick_active) $quick_found = true; ?>
+            <a class="btn btn-sm <?= $quick_active ? 'btn-secondary active' : 'btn-outline-secondary' ?>" href="<?= $h($link($quick_from, $quick_to) . (strpos($link($quick_from, $quick_to), '?') === false ? '?' : '&') . 'range=' . rawurlencode($quick_label)) ?>"><?= $h($quick_label) ?></a>
+        <?php } ?>
+            <button type="button" onclick="window.print()" class="btn btn-sm btn-info ml-auto"><i class="fas fa-print mr-1"></i>Print</button>
         </div>
+        </div></div>
 
         <div class="card">
 
@@ -225,7 +189,7 @@ while($row = mysqli_fetch_assoc($result)){
                     <tr>
 
                         <td>
-                            <?= htmlspecialchars($row['product_name']); ?>
+                            <?= htmlspecialchars(product_display_name($row['product_name'], $row['variant_name'] ?? '')); ?>
                         </td>
 
                         <td>
@@ -233,7 +197,7 @@ while($row = mysqli_fetch_assoc($result)){
                         </td>
 
                         <td>
-                            <?= number_format((float)$row['total_qty'], 2); ?>
+                            <?= number_format((float)$row['total_qty']); ?>
                         </td>
 
                         <td>
@@ -259,7 +223,7 @@ while($row = mysqli_fetch_assoc($result)){
                         </th>
 
                         <th>
-                            <?= number_format($grand_qty, 2); ?>
+                            <?= number_format((float)$grand_qty); ?>
                         </th>
 
                         <th>
@@ -290,6 +254,7 @@ $page_script = '
     .main-sidebar,
     .main-footer,
     .content-header,
+    .report-filter,
     .card:first-child,
     .dataTables_length,
     .dataTables_filter,

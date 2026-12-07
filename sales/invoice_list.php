@@ -238,7 +238,11 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
                             <td>
                                 <?php // Click the invoice number to open the invoice (replaces the View button). ?>
+                                <?php if(($row['accounting_status'] ?? 'posted') === 'pending'){ ?>
                                 <a href="view_invoice.php?id=<?= (int)$row['id']; ?>" title="View invoice"><?= htmlspecialchars((string)$row['invoice_no'], ENT_QUOTES, 'UTF-8'); ?></a>
+                                <?php }else{ ?>
+                                <a href="print_invoice.php?id=<?= (int)$row['id']; ?>" target="_blank" title="Print invoice"><?= htmlspecialchars((string)$row['invoice_no'], ENT_QUOTES, 'UTF-8'); ?></a>
+                                <?php } ?>
                             </td>
 
                             <td class="invoice-list-products">
@@ -385,10 +389,9 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                         <?= $is_eshop_row ? 'Create Invoice' : 'Pay & Print' ?>
                                     </a>
                                 <?php }else{ ?>
-                                    <a href="print_invoice.php?id=<?php echo $row['id']; ?>"
-                                       target="_blank"
+                                    <a href="view_invoice.php?id=<?php echo $row['id']; ?>"
                                        class="btn btn-success btn-sm">
-                                        Print
+                                        View
                                     </a>
                                     <?php if($is_eshop_row && (float)($row['due_amount'] ?? 0) > 0.009 && ($row_return_state ?? '') !== 'returned' && manager_can_modify()){ ?>
                                     <a href="payment_entry.php?id=<?= (int)$row['id']; ?>&return=invoice_list"

@@ -41,6 +41,11 @@ if ($branch_contact = printing_branch_contact($conn, (int)$partner['branch_id'])
     $company_phone = $branch_contact['phone'];
 }
 $company_logo_url = should_print_company_logo($conn) ? current_print_company_logo_url($conn) : '';
+// Printing Option: Company Profile Inactive + an Invoice Header image -> the image replaces the
+// company block (here and on the shared link), as on the sales invoice.
+$GLOBALS['printing_branch_context'] = (int)$partner['branch_id'];
+$header_image_url = should_print_company_profile($conn) ? '' : print_invoice_header_url($conn);
+$show_company_block = should_print_company_profile($conn);
 $total_we = array_sum(array_column($rows, 'we_owe'));
 $total_they = array_sum(array_column($rows, 'they_owe'));
 $money = fn($value) => number_format(abs((float)$value), 2);
@@ -78,7 +83,10 @@ body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;mar
 .company img{max-height:52px;max-width:90px;object-fit:contain}
 .company h1{margin:0;font-size:22px}
 .muted{color:#6b7280}
-.title{text-align:right}
+.title{text-align:right;margin-left:auto;flex:0 0 auto}
+/* Invoice Header image: fills the space left of the title, never stretched. */
+.header-image{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:30mm;margin-right:12px}
+.header-image img{max-width:100%;max-height:100%;object-fit:contain;object-position:left center;display:block}
 .title h2{margin:0 0 4px;font-size:18px;letter-spacing:.5px}
 .partner{margin:14px 0 10px;display:flex;justify-content:space-between;gap:12px}
 .partner .box{border:1px solid #d7dde5;border-radius:6px;padding:8px 12px;flex:1}
@@ -103,7 +111,9 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 .y2-ad:after{width:120px;height:120px;bottom:-50px;left:-40px}
 .y2-ad > *{position:relative}
 .y2-ad .y2-head{display:flex;align-items:center;gap:10px}
-.y2-ad .logo{flex:0 0 44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#facc15,#f97316);color:#0a2f5c;font-weight:900;font-size:18px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,.2)}
+/* You2 Biz logo in the same 44px box. */
+.y2-ad .logo img{width:100%;height:100%;object-fit:contain;display:block}
+.y2-ad .logo{flex:0 0 44px;height:44px;border-radius:12px;overflow:hidden;padding:4px;background:#fff;color:#0a2f5c;font-weight:900;font-size:18px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,.2)}
 .y2-ad .brand{font-size:17px;font-weight:bold;line-height:1.15}
 .y2-ad .brand small{display:block;font-size:11px;font-weight:normal;opacity:.8;margin-top:2px}
 .y2-ad .pitch{margin:16px 0 12px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15);font-size:13.5px;font-weight:bold;line-height:1.35}
@@ -128,6 +138,7 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 <div class="toolbar"><button type="button" onclick="window.print()">Print</button></div>
 <main class="page">
     <section class="head">
+        <?php if ($show_company_block) { ?>
         <div class="company">
             <?php if ($company_logo_url !== '') { ?><img src="<?= htmlspecialchars($company_logo_url); ?>" alt=""><?php } ?>
             <div>
@@ -136,6 +147,9 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
                 <?php if ($company_phone !== '' && $company_phone !== 'None') { ?><div class="muted">Phone: <?= htmlspecialchars($company_phone); ?></div><?php } ?>
             </div>
         </div>
+        <?php } elseif ($header_image_url !== '') { ?>
+        <div class="header-image"><img src="<?= htmlspecialchars($header_image_url); ?>" alt=""></div>
+        <?php } ?>
         <div class="title">
             <h2>PARTNER LEDGER</h2>
             <div class="muted">Printed: <?= htmlspecialchars(app_date(date('Y-m-d'))); ?></div>
@@ -202,7 +216,7 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 <?php if ($public_view) {
     $y2_site = 'https://www.you2technologies.com';
     $y2_ad = '<div class="y2-ad">'
-        . '<div class="y2-head"><div class="logo">Y2</div><div class="brand">You2 Technologies<small>Business software for every shop</small></div></div>'
+        . '<div class="y2-head"><div class="logo"><img src="' . htmlspecialchars(app_path('assets/you2biz-logo.png')) . '" alt="You2 Biz"></div><div class="brand">You2 Biz<small>Business software for every shop</small></div></div>'
         . '<div class="pitch">Want a ledger like this for your own shop?</div>'
         . '<ul><li>Inventory &amp; Sales</li><li>Stock &amp; Warehouse</li><li>Customer &amp; Vendor Due</li><li>Partner Shop Ledger</li><li>Wallet &amp; Accounts</li></ul>'
         . '<a class="call" href="tel:+8801977592783"><small>&#9742; Call now</small><strong>+8801977592783</strong></a>'

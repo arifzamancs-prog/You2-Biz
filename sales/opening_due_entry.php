@@ -24,6 +24,13 @@ $customers = mysqli_query(
      ORDER BY customer_name ASC"
 );
 
+// Amounts without decimals (paisa shows only when there is some).
+function opening_due_amount_text($value)
+{
+    $value = round((float)$value, 2);
+    return number_format($value, abs($value - round($value)) < 0.005 ? 0 : 2);
+}
+
 $recent_entries = mysqli_query(
     $conn,
     "SELECT od.id, od.due_no, od.entry_date, od.amount, od.paid_amount, od.due_amount,
@@ -81,11 +88,10 @@ $recent_entries = mysqli_query(
                             </div>
 
                             <div class="form-group">
-                                <label>Due Amount</label>
+                                <label>Due Amount <small class="text-muted font-weight-normal">(negative = advance: the customer is to get money back)</small></label>
                                 <input
                                     type="number"
                                     step="0.01"
-                                    min="0.01"
                                     name="amount"
                                     class="form-control"
                                     required>
@@ -133,21 +139,23 @@ $recent_entries = mysqli_query(
                                     <th>Total</th>
                                     <th>Paid</th>
                                     <th>Due</th>
+                                    <th>Print</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <?php while($row = mysqli_fetch_assoc($recent_entries)){ ?>
                                     <tr>
                                         <td><?= app_date($row['entry_date']); ?></td>
-                                        <td><?= htmlspecialchars($row['due_no']); ?></td>
+                                        <td><a href="print_opening_due.php?id=<?= (int)$row['id']; ?>" target="_blank" title="Print"><?= htmlspecialchars($row['due_no']); ?></a></td>
                                         <td>
                                             <?= htmlspecialchars($row['customer_name']); ?>
                                             <br>
                                             <small class="text-muted"><?= htmlspecialchars($row['phone']); ?></small>
                                         </td>
-                                        <td><?= number_format((float)$row['amount'], 2); ?></td>
-                                        <td><?= number_format((float)$row['paid_amount'], 2); ?></td>
-                                        <td><?= number_format((float)$row['due_amount'], 2); ?></td>
+                                        <td><?= opening_due_amount_text($row['amount']); ?></td>
+                                        <td><?= opening_due_amount_text($row['paid_amount']); ?></td>
+                                        <td><?php if((float)$row['amount'] < 0){ ?><span class="text-success font-weight-bold" title="Advance: the customer is to get this back">Advance <?= opening_due_amount_text(abs((float)$row['amount'])); ?></span><?php }else{ ?><?= opening_due_amount_text($row['due_amount']); ?><?php } ?></td>
+                                        <td><a href="print_opening_due.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-sm" title="Print"><i class="fas fa-print"></i></a></td>
                                     </tr>
                                 <?php } ?>
                             </tbody>

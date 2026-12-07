@@ -219,14 +219,14 @@ while($row=mysqli_fetch_assoc($result)){
     $ledger[] = [
 
         'trx_date'  => $row['entry_date'],
-        'type'      => 'Previous Due',
+        'type'      => ((float)$row['amount'] < 0 ? 'Previous Advance' : 'Previous Due'),
         'reference' => $row['due_no'],
         'invoice_no' => '',
         'wallet_name' => '',
         'sort_order' => 0,
         'reference_id' => $row['id'],
-        'debit'     => $row['amount'],
-        'credit'    => 0
+        'debit'     => max((float)$row['amount'], 0),
+        'credit'    => max(-(float)$row['amount'], 0)
 
     ];
 

@@ -195,6 +195,8 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('sales_report', 'Sales Report', app_path('reports/sales_report.php'), 'reports', 122),
         sidebar_setting_item('expense_report', 'Expense Report', app_path('reports/category_expense.php'), 'reports', 123),
         sidebar_setting_item('profit_report', 'Profit Report', app_path('reports/profit_report.php'), 'reports', 124),
+        sidebar_setting_item('product_sales_report', 'Product Sales Report', app_path('reports/product_sales_report.php'), 'reports', 125),
+        sidebar_setting_item('invoice_profit', 'Profit per Invoice', app_path('reports/invoice_profit.php'), 'reports', 126),
         sidebar_setting_item('admin', 'Admin', '', '', 130),
         sidebar_setting_item('access_management', 'Access Management', app_path('user_management/index.php'), 'admin', 131),
         sidebar_setting_item('attendance_settings', 'Attendance Settings', app_path('staff/attendance_settings.php'), 'admin', 132),
