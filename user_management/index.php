@@ -927,6 +927,9 @@ require_once '../includes/sidebar.php';
                             <input
                                 type="text"
                                 name="username"
+                                autocomplete="off"
+                                autocapitalize="off"
+                                spellcheck="false"
                                 class="form-control"
                                 value="<?= htmlspecialchars(display_agent_username_base($edit_manager['username'] ?? '', $user_id)); ?>"
                                 required>
@@ -946,6 +949,7 @@ require_once '../includes/sidebar.php';
                         <input
                             type="password"
                             name="password"
+                            autocomplete="new-password"
                             class="form-control"
                             style="max-width: 280px;"
                             minlength="6"

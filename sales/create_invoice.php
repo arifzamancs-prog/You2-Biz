@@ -18,6 +18,8 @@ require_once '../includes/project_package_helper.php';
 require_once '../includes/service_warranty_helper.php';
 require_once '../includes/partner_shop_helper.php';
 invoice_warranty_prepare($conn);
+// Create Invoice (Cash Box) loads this page with Receive / Return in place of Paid / Due.
+$invoice_cash_box_mode = !empty($invoice_cash_box_mode);
 
 $user_id = $_SESSION['user_id'];
 $restaurant_catalog_enabled = restaurant_catalog_enabled($conn, $user_id);
@@ -176,7 +178,7 @@ require_once '../includes/sidebar.php';
 
             <i class="fas fa-<?= $exchange_invoice ? 'exchange-alt' : 'file-invoice'; ?> mr-2"></i>
 
-            <?= $exchange_invoice ? 'Exchange' : 'Create Invoice'; ?>
+            <?= $exchange_invoice ? 'Exchange' : ($invoice_cash_box_mode ? 'Create Invoice(Cash Box)' : 'Create Invoice'); ?>
 
         </h3>
 
@@ -754,6 +756,32 @@ require_once '../includes/sidebar.php';
 
                 <div class="col-md-<?= $table_system_is_enabled ? '6' : '4' ?>">
 
+    <?php if($invoice_cash_box_mode){ ?>
+    <?php // Cash Box: the cash handed over; Paid is worked out from it and sent hidden. ?>
+    <label for="cash_received">
+        Receive Amount
+    </label>
+
+    <input
+        type="number"
+        step="0.01"
+        min="0"
+        name="cash_received"
+        id="cash_received"
+        class="form-control"
+        placeholder="Cash received">
+
+    <div id="cash_received_warning" class="text-danger small mt-1" style="display:none;">
+        Receive Amount is less than the Grand Total.
+    </div>
+
+    <input type="hidden" name="paid_amount" id="paid_amount">
+
+    <?php if($table_system_is_enabled){ ?>
+    <label for="cash_return" class="mt-2">Return Amount</label>
+    <input type="number" step="0.01" id="cash_return" class="form-control" readonly>
+    <?php } ?>
+    <?php }else{ ?>
     <label>
         Paid Amount
     </label>
@@ -765,6 +793,7 @@ require_once '../includes/sidebar.php';
         name="paid_amount"
         id="paid_amount"
         class="form-control">
+    <?php } ?>
 
     <input
         type="hidden"
@@ -775,7 +804,7 @@ require_once '../includes/sidebar.php';
         id="paid_amount_warning"
         class="text-danger small mt-2"
         style="display:none;">
-        For instant customers, the Paid Amount must be equal to the Grand Total.
+        <?= $invoice_cash_box_mode ? 'For instant customers, the Receive Amount must cover the Grand Total.' : 'For instant customers, the Paid Amount must be equal to the Grand Total.'; ?>
     </div>
 
     <?php if(!$restaurant_invoice_reference_enabled){ ?><div class="mt-2">
@@ -820,7 +849,21 @@ require_once '../includes/sidebar.php';
 
 </div>
 
-                <?php if(!$table_system_is_enabled){ ?><div class="col-md-4">
+                <?php if(!$table_system_is_enabled && $invoice_cash_box_mode){ ?><div class="col-md-4">
+
+                    <label for="cash_return">Return Amount</label>
+
+                    <input
+                        type="number"
+                        step="0.01"
+                        id="cash_return"
+                        class="form-control"
+                        readonly>
+
+                    <input type="hidden" id="due_amount" name="due_amount">
+                    <span id="due_amount_label" class="d-none"></span>
+
+                </div><?php }elseif(!$table_system_is_enabled){ ?><div class="col-md-4">
 
                     <label>
 
@@ -1982,5 +2025,46 @@ document.addEventListener("DOMContentLoaded", function(){
 <?= invoice_warranty_script($conn, (int)$user_id); ?>
 
 <?php
+if($invoice_cash_box_mode){
+    $page_script .= <<<'CASHBOX'
+<script>
+// Cash Box: the cash received must cover the Grand Total (no partial payment here). Paid = the
+// cash received, up to what is payable now (with any previous due); Return = the change left over.
+// An empty Receive Amount keeps the normal full payment.
+(function(){
+    if(typeof calculateDue !== "function" || typeof autoPaidAmountForCurrentSelection !== "function") return;
+    function cashBoxShort(){
+        const raw = $.trim($("#cash_received").val());
+        const grand = parseFloat($("#grand_total").val()) || 0;
+        return raw !== "" && (parseFloat(raw) || 0) < grand - 0.009;
+    }
+    const baseCalculateDue = calculateDue;
+    calculateDue = function(){
+        const payable = autoPaidAmountForCurrentSelection(parseFloat($("#grand_total").val()) || 0);
+        const raw = $.trim($("#cash_received").val());
+        const received = Math.max(parseFloat(raw) || 0, 0);
+        const paid = raw === "" ? payable : Math.min(Math.max(received, parseFloat($("#grand_total").val()) || 0), payable);
+        $("#paid_amount").val(paid.toFixed(2));
+        $("#cash_return").val((raw === "" ? 0 : Math.max(received - payable, 0)).toFixed(2));
+        baseCalculateDue();
+        $("#cash_received_warning").toggle(cashBoxShort());
+    };
+    $(document).on("input change", "#cash_received", function(){ calculateDue(); });
+    $(function(){
+        calculateDue();
+        const form = document.querySelector("form[action=\"save_invoice.php\"]");
+        // Runs before the page's own save handlers, so a short Receive Amount saves nothing.
+        if(form) form.addEventListener("submit", function(e){
+            if(!cashBoxShort()) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            alert("Receive Amount is less than the Grand Total.");
+            $("#cash_received").trigger("focus");
+        }, true);
+    });
+})();
+</script>
+CASHBOX;
+}
 require_once '../includes/footer.php';
 ?>

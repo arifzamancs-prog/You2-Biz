@@ -102,6 +102,8 @@ $outstanding_amount_total = $customer_balance_before_invoice < 0
     ? abs($customer_balance_before_invoice)
     : 0;
 $display_paid_amount = (float)$invoice['paid_amount'];
+// An invoice made on Create Invoice (Cash Box) is edited with Receive / Return as well.
+$invoice_cash_box_mode = isset($invoice['cash_received']) && $invoice['cash_received'] !== null && (float)$invoice['cash_received'] > 0;
 $returnable_balance_summary = customer_returnable_balance_summary_text(
     $conn,
     $user_id,
@@ -531,6 +533,29 @@ require_once '../includes/sidebar.php';
 
     <div class="col-md-4">
 
+        <?php if($invoice_cash_box_mode){ ?>
+        <label for="cash_received">Receive Amount</label>
+
+        <input
+            type="number"
+            step="0.01"
+            min="0"
+            name="cash_received"
+            id="cash_received"
+            value="<?= number_format((float)$invoice['cash_received'], 2, '.', ''); ?>"
+            class="form-control">
+
+        <div id="cash_received_warning" class="text-danger small mt-1" style="display:none;">
+            Receive Amount is less than the Grand Total.
+        </div>
+
+        <input type="hidden" name="paid_amount" id="paid_amount" value="<?= number_format($display_paid_amount, 2, '.', ''); ?>">
+
+        <?php if($restaurant_catalog_is_enabled){ ?>
+        <label for="cash_return" class="mt-2">Return Amount</label>
+        <input type="number" step="0.01" id="cash_return" class="form-control" readonly>
+        <?php } ?>
+        <?php }else{ ?>
         <label>Paid Amount</label>
 
         <input
@@ -541,6 +566,7 @@ require_once '../includes/sidebar.php';
             id="paid_amount"
             value="<?= number_format($display_paid_amount, 2, '.', ''); ?>"
             class="form-control">
+        <?php } ?>
 
     <div class="mt-2">
 
@@ -587,7 +613,16 @@ value="<?= $wallet['id']; ?>"
     </div>
 
             <?php if($restaurant_catalog_is_enabled){ ?><input type="hidden" name="due_amount" id="due_amount" value="<?= $invoice['due_amount']; ?>">
-            <?php }else{ ?><div class="col-md-4">
+            <?php }elseif($invoice_cash_box_mode){ ?><div class="col-md-4">
+
+                <label for="cash_return">Return Amount</label>
+
+                <input type="number" step="0.01" id="cash_return" class="form-control" readonly>
+
+                <input type="hidden" name="due_amount" id="due_amount" value="<?= $invoice['due_amount']; ?>">
+                <span id="due_amount_label" class="d-none"></span>
+
+            </div><?php }else{ ?><div class="col-md-4">
 
                 <label><span id="due_amount_label">Due Amount</span></label>
 
@@ -922,9 +957,10 @@ $(document).ready(function(){
 
     initProductSelect($(document));
 
+    // Opening the page keeps each line's invoiced price; only the stock and variants are loaded.
     $("table tbody tr").each(function(){
 
-        loadProduct($(this));
+        loadProduct($(this), true);
 
     });
 
@@ -983,7 +1019,7 @@ function renderEditVariantChoices(row, variants, selected, variantStock){
     });
 }
 
-function loadProduct(row){
+function loadProduct(row, keepPrice){
 
     let product_id = row.find(".product").val();
     let variant_name = row.find('.product-variant').val() || '';
@@ -1040,8 +1076,10 @@ function loadProduct(row){
                     row.find('.product-variant').val('');
                 }
 
-                row.find(".price")
-                   .val(res.product.sale_price);
+                if(!keepPrice || row.find(".price").val() === ""){
+                    row.find(".price")
+                       .val(res.product.sale_price);
+                }
 
                 calculateInvoice();
 
@@ -1083,3 +1121,44 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 </script>
 
+<?php if($invoice_cash_box_mode){ ?>
+<script>
+// Cash Box invoice: the cash received must cover the Grand Total. Paid = the cash received, up to
+// what is payable now (with any previous due); Return = the change left over.
+(function(){
+    if(typeof calculateInvoice !== "function" || typeof autoPaidAmountForCurrentSelection !== "function") return;
+    function cashBoxShort(){
+        const raw = $.trim($("#cash_received").val());
+        const grand = parseFloat($("#grand_total").val()) || 0;
+        return raw === "" || (parseFloat(raw) || 0) < grand - 0.009;
+    }
+    function cashBoxSync(){
+        const grand = parseFloat($("#grand_total").val()) || 0;
+        const payable = autoPaidAmountForCurrentSelection(grand);
+        const received = Math.max(parseFloat($("#cash_received").val()) || 0, 0);
+        $("#paid_amount").val(Math.min(Math.max(received, grand), payable).toFixed(2));
+        $("#cash_return").val(Math.max(received - payable, 0).toFixed(2));
+    }
+    const baseCalculateInvoice = calculateInvoice;
+    calculateInvoice = function(){
+        paidAmountManuallyChanged = true;
+        baseCalculateInvoice();
+        cashBoxSync();
+        baseCalculateInvoice();
+        $("#cash_received_warning").toggle(cashBoxShort());
+    };
+    $(document).on("input change", "#cash_received", function(){ calculateInvoice(); });
+    $(function(){
+        calculateInvoice();
+        const form = document.querySelector('form[action="update_invoice.php"]');
+        if(form) form.addEventListener("submit", function(e){
+            if(!cashBoxShort()) return;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            alert("Receive Amount is less than the Grand Total.");
+            $("#cash_received").trigger("focus");
+        }, true);
+    });
+})();
+</script>
+<?php } ?>

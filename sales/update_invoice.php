@@ -100,6 +100,14 @@ try{
         throw new Exception("Paid Amount cannot be negative.");
     }
 
+    // Create Invoice (Cash Box) invoice: edited the same way; the cash must cover the Grand Total.
+    $cash_box_received = isset($_POST['cash_received']) && trim((string)$_POST['cash_received']) !== ''
+        ? round((float)$_POST['cash_received'], 2)
+        : null;
+    if($cash_box_received !== null && $cash_box_received < round($grand_total, 2)){
+        throw new Exception("Receive Amount is less than the Grand Total.");
+    }
+
     $receive_wallet_id =
     (int)($_POST['receive_wallet_id']);
     // Multi-wallet: the paid amount is split over wallets (receive_wallet_id stays 0).
@@ -1039,6 +1047,11 @@ if($paid_amount > 0){
 }
 
 }
+
+    if($cash_box_received !== null){
+        require_once __DIR__ . '/../includes/invoice_cash_box_helper.php';
+        invoice_cash_box_save($conn, (int)$invoice_id, (int)$user_id, $cash_box_received, $paid_amount);
+    }
 
     mysqli_commit($conn);
     $_SESSION['success'] =

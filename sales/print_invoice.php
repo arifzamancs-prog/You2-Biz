@@ -70,6 +70,11 @@ if(invoice_is_pending($invoice)){
 }
 
 $sale_amount = (float)$invoice['total_amount'];
+// Create Invoice (Cash Box): the cash handed over and the change print in place of Paid.
+$cash_box_received = isset($invoice['cash_received']) && $invoice['cash_received'] !== null && (float)$invoice['cash_received'] > 0
+    ? (float)$invoice['cash_received']
+    : null;
+$cash_box_return = (float)($invoice['cash_return'] ?? 0);
 $cash_paid_amount = (float)$invoice['paid_amount'];
 // An exchange invoice is paid partly by the returned goods' credit, not by cash: that part
 // already shows as the customer's credit, so it must not be counted again as Paid.
@@ -837,10 +842,17 @@ window.addEventListener('load', preparePosPrintPage);
         </tr>
         <?php } ?>
         <?php } ?>
-        <?php if(!$is_eshop_invoice){ ?><tr>
+        <?php if(!$is_eshop_invoice && $cash_box_received !== null){ ?><tr>
+            <td>Received</td>
+            <td class="text-right">BDT <?= number_format($cash_box_received,2); ?></td>
+        </tr>
+        <tr>
+            <td>Return</td>
+            <td class="text-right">BDT <?= number_format($cash_box_return,2); ?></td>
+        </tr><?php }elseif(!$is_eshop_invoice){ ?><tr>
             <td>Paid</td>
             <td class="text-right">BDT <?= number_format($cash_paid_amount,2); ?></td>
-        </tr>
+        </tr><?php } ?><?php if(!$is_eshop_invoice){ ?>
         <?php if($show_balance_line){ ?>
         <tr class="grand">
             <td><?= htmlspecialchars($total_balance_label); ?></td>
@@ -1396,10 +1408,17 @@ window.addEventListener('load', function () {
             </tr>
             <?php } ?>
             <?php } ?>
-            <?php if(!$is_eshop_invoice){ ?><tr>
+            <?php if(!$is_eshop_invoice && $cash_box_received !== null){ ?><tr>
+                <td>Received</td>
+                <td class="text-right">BDT <?= number_format($cash_box_received,2); ?></td>
+            </tr>
+            <tr>
+                <td>Return</td>
+                <td class="text-right">BDT <?= number_format($cash_box_return,2); ?></td>
+            </tr><?php }elseif(!$is_eshop_invoice){ ?><tr>
                 <td>Paid</td>
                 <td class="text-right">BDT <?= number_format($cash_paid_amount,2); ?></td>
-            </tr>
+            </tr><?php } ?><?php if(!$is_eshop_invoice){ ?>
             <?php if($show_balance_line){ ?>
             <tr class="grand">
                 <td><?= htmlspecialchars($total_balance_label); ?></td>

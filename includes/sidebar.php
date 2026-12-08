@@ -526,6 +526,18 @@ if(
         'visible' => 0,
     ];
 }
+// Create Invoice(Cash Box) starts hidden; Sidebar Settings can show it.
+if(!$sidebar_has_saved_layout){
+    $sidebar_layout_items[] = [
+        'id' => 'stock_create_cashbox',
+        'label' => 'Create Invoice(Cash Box)',
+        'href' => app_path('sales/create_invoice_cashbox.php'),
+        'parent' => 'stock_sales',
+        'sort' => 1,
+        'section' => 'OPERATIONS',
+        'visible' => 0,
+    ];
+}
 // Without a saved layout, Multi Branch stock companies still start with Due Payment hidden.
 if(
     !$sidebar_has_saved_layout
@@ -814,6 +826,8 @@ if(
                         if(manager_has_permission('stock_sales')) {
                             $stock_sales_items = [
                                 ['href'=>app_path('sales/create_invoice.php'),'label'=>'Create Invoice'],
+                                // Hidden until shown from Sidebar Settings.
+                                ['href'=>app_path('sales/create_invoice_cashbox.php'),'label'=>'Create Invoice(Cash Box)'],
                                 ['href'=>app_path('sales/invoice_list.php'),'label'=>'Invoice List'],
                             ];
                             if(in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {
@@ -852,6 +866,11 @@ if(
                     [
                         'href' => app_path('sales/create_invoice.php'),
                         'label' => 'Create Invoice',
+                    ],
+                    // Hidden until shown from Sidebar Settings.
+                    [
+                        'href' => app_path('sales/create_invoice_cashbox.php'),
+                        'label' => 'Create Invoice(Cash Box)',
                     ],
                     [
                         'href' => app_path('sales/invoice_list.php'),

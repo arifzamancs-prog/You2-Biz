@@ -365,6 +365,12 @@ try{
     if($paid_amount < 0){
         throw new Exception("Paid Amount cannot be negative.");
     }
+
+    // Create Invoice (Cash Box): the cash received must cover the whole Grand Total.
+    if(isset($_POST['cash_received']) && trim((string)$_POST['cash_received']) !== ''
+        && round((float)$_POST['cash_received'], 2) < round($grand_total, 2)){
+        throw new Exception("Receive Amount is less than the Grand Total.");
+    }
     
     $receive_wallet_id =
     (int)($_POST['receive_wallet_id'] ?? 0);
@@ -736,6 +742,12 @@ try{
 
     $invoice_id =
         mysqli_insert_id($conn);
+
+    // Create Invoice (Cash Box): the cash handed over and the change, shown on the print.
+    if(isset($_POST['cash_received']) && trim((string)$_POST['cash_received']) !== '' && !$exchange_return){
+        require_once __DIR__ . '/../includes/invoice_cash_box_helper.php';
+        invoice_cash_box_save($conn, (int)$invoice_id, (int)$user_id, (float)$_POST['cash_received'], (float)$_POST['paid_amount']);
+    }
 
     // Kept for posting a pending invoice later and for edits / deletes.
     if($receive_splits){

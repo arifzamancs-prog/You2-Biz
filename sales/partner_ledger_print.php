@@ -58,6 +58,11 @@ $balance_text = function ($net) use ($money, $public_view) {
 $label = $public_view
     ? ['we_owe' => 'We Owe', 'they_owe' => 'You Owe', 'brought' => 'Brought from you', 'paid' => 'Paid to you', 'given' => 'Given to you', 'received' => 'Received from you']
     : ['we_owe' => 'You Owe', 'they_owe' => 'They Owe', 'brought' => 'Brought from them', 'paid' => 'Paid', 'given' => 'Given to them', 'received' => 'Received'];
+// The partner's own copy names each entry from its side: what the shop gave, the partner brought.
+$type_text = function ($type) use ($public_view) {
+    if (!$public_view) return $type;
+    return ['Given' => 'Brought', 'Received' => 'Paid', 'Brought' => 'Given', 'Paid' => 'Received'][$type] ?? $type;
+};
 // Latest entry: the partner sees how fresh its copy is.
 $last_update = '';
 foreach ($rows as $row) {
@@ -120,11 +125,8 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 .y2-ad .logo{flex:0 0 44px;height:44px;border-radius:12px;overflow:hidden;padding:4px;background:#fff;color:#0a2f5c;font-weight:900;font-size:18px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,.2)}
 .y2-ad .brand{font-size:17px;font-weight:bold;line-height:1.15}
 .y2-ad .brand small{display:block;font-size:11px;font-weight:normal;opacity:.8;margin-top:2px}
-.y2-ad .pitch{margin:16px 0 12px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15);font-size:13.5px;font-weight:bold;line-height:1.35}
-.y2-ad ul{list-style:none;padding:0;margin:0 0 16px;font-size:12.5px;line-height:1.95}
-.y2-ad ul li:before{content:"\2713";display:inline-block;width:16px;height:16px;line-height:16px;margin-right:8px;border-radius:50%;background:#22c55e;color:#fff;font-size:10px;font-weight:bold;text-align:center;vertical-align:1px}
 .y2-ad a{text-decoration:none}
-.y2-ad .call{display:block;text-align:center;background:#facc15;color:#1f2933;border-radius:10px;padding:9px 6px;box-shadow:0 4px 12px rgba(250,204,21,.3)}
+.y2-ad .call{display:block;text-align:center;margin-top:16px;background:#facc15;color:#1f2933;border-radius:10px;padding:9px 6px;box-shadow:0 4px 12px rgba(250,204,21,.3)}
 .y2-ad .call small{display:block;font-size:10.5px;font-weight:bold;letter-spacing:.6px;text-transform:uppercase;opacity:.75}
 .y2-ad .call strong{font-size:17px;letter-spacing:.3px}
 .y2-ad .site{display:block;text-align:center;margin-top:9px;border:1px solid rgba(255,255,255,.55);color:#fff;border-radius:10px;padding:8px 4px;font-size:12px;font-weight:bold}
@@ -210,8 +212,8 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
             <?php if (!$rows) { ?><tr><td colspan="7" class="muted" style="text-align:center">No entries.</td></tr><?php } ?>
             <?php foreach ($rows as $row) { ?>
                 <tr>
-                    <td class="nowrap" data-label="Date"><?= htmlspecialchars(app_date($row['date'])); ?><?php if (!empty($row['sort']) && strlen((string)$row['sort']) > 10) { ?><div class="muted" style="font-size:11px"><?= htmlspecialchars(date('h:i A', strtotime($row['sort']))); ?></div><?php } ?><div class="type-in-date"><?= htmlspecialchars($row['type']); ?></div></td>
-                    <td data-label="Type"><?= htmlspecialchars($row['type']); ?></td>
+                    <td class="nowrap" data-label="Date"><?= htmlspecialchars(app_date($row['date'])); ?><?php if (!empty($row['sort']) && strlen((string)$row['sort']) > 10) { ?><div class="muted" style="font-size:11px"><?= htmlspecialchars(date('h:i A', strtotime($row['sort']))); ?></div><?php } ?><div class="type-in-date"><?= htmlspecialchars($type_text($row['type'])); ?></div></td>
+                    <td data-label="Type"><?= htmlspecialchars($type_text($row['type'])); ?></td>
                     <td class="ref" data-label="Ref No"><?= $row['ref'] !== '' ? str_replace('-', '-<wbr>', htmlspecialchars($row['ref'])) : '-'; ?></td>
                     <td data-label="Details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
                     <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= abs($row['we_owe']) > 0.004 ? ($row['we_owe'] > 0 ? '+' : '−') . $money($row['we_owe']) : ''; ?></td>
@@ -239,8 +241,6 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
     $y2_site = 'https://www.you2technologies.com';
     $y2_ad = '<div class="y2-ad">'
         . '<div class="y2-head"><div class="logo"><img src="' . htmlspecialchars(app_path('assets/you2biz-logo.png')) . '" alt="You2 Biz"></div><div class="brand">You2 Biz<small>Business software for every shop</small></div></div>'
-        . '<div class="pitch">Want a ledger like this for your own shop?</div>'
-        . '<ul><li>Inventory &amp; Sales</li><li>Stock &amp; Warehouse</li><li>Customer &amp; Vendor Due</li><li>Partner Shop Ledger</li><li>Wallet &amp; Accounts</li></ul>'
         . '<a class="call" href="tel:+8801977592783"><small>&#9742; Call now</small><strong>+8801977592783</strong></a>'
         . '<a class="site" href="' . $y2_site . '" target="_blank" rel="noopener">www.you2technologies.com</a>'
         . '</div>';

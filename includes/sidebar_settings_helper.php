@@ -169,6 +169,7 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('stock_sales', 'Sales', '', '', 76),
         sidebar_setting_item('menu_' . substr(sha1('Table Management'), 0, 16), 'Table Management', '', '', 77, 'OPERATIONS'),
         sidebar_setting_item('stock_create', 'Create Invoice', app_path('sales/create_invoice.php'), 'stock_sales', 1),
+        sidebar_setting_item('stock_create_cashbox', 'Create Invoice(Cash Box)', app_path('sales/create_invoice_cashbox.php'), 'stock_sales', 1, '', 0),
         sidebar_setting_item('stock_invoices', 'Invoice List', app_path('sales/invoice_list.php'), 'stock_sales', 2),
         sidebar_setting_item('stock_product', 'My Stock', app_path('sales/stock_product.php'), 'stock_sales', 3),
         sidebar_setting_item('stock_damaged_return', 'Return Damaged', app_path('sales/damaged_return.php'), 'stock_sales', 4),
