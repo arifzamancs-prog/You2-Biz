@@ -676,6 +676,11 @@ try{
     }
 
     $_SESSION['success'] = "Purchase Saved Successfully.";
+    // Bought from a Partner Shop: the purchase page links its Partner Ledger.
+    require_once __DIR__ . '/../includes/partner_shop_flag_helper.php';
+    if(($bought_partner = partner_shop_for_contact($conn, (int)$user_id, 'supplier', (int)$supplier_id))){
+        $_SESSION['purchase_partner'] = ['name' => $bought_partner['name'], 'url' => app_path('sales/partner_ledger.php') . '?id=' . $bought_partner['id']];
+    }
     // Save Purchase & Print: the purchase page opens the print view of this purchase.
     $_SESSION['purchase_print_id'] = (int)$purchase_id;
     header("Location:create.php?success=1");

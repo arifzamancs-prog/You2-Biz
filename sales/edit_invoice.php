@@ -508,9 +508,11 @@ require_once '../includes/sidebar.php';
 
         <label>Grand Total</label>
 
+        <?php // step="any": a saved total such as 320.01 must not block a new total such as 320.00. ?>
         <input type="number"
             id="grand_total"
             name="grand_total"
+            step="any"
             class="form-control"
             value="<?php echo $invoice['total_amount']; ?>">
         

@@ -108,51 +108,60 @@ require_once '../includes/sidebar.php';
 </style>
 
 <?php if ($can_add) { ?>
-<div class="card <?= $message === '' && $partners ? 'collapsed-card' : ''; ?>">
-    <div class="card-header py-2">
-        <h3 class="card-title"><i class="fas fa-store mr-2"></i>Add Partner Shop</h3>
-        <div class="card-tools"><button type="button" class="btn btn-tool" data-card-widget="collapse" title="Show / hide"><i class="fas fa-<?= $message === '' && $partners ? 'plus' : 'minus'; ?>"></i></button></div>
-    </div>
-    <div class="card-body py-3">
-        <?php if ($message !== '') { ?><div class="alert alert-danger py-2"><?= htmlspecialchars($message); ?></div><?php } ?>
-        <p class="text-muted small mb-2">A neighbouring shop you bring products from and give products to. It gets its own <?= htmlspecialchars(supplier_display_text('Supplier')); ?> and Customer record, or uses ones you already have.</p>
-        <form method="post" class="partner-form" autocomplete="off">
-            <input type="hidden" name="action" value="create">
-            <div class="row">
-                <div class="col-md-5"><div class="form-group"><label>Shop Name</label><input type="text" name="name" class="form-control" value="<?= htmlspecialchars($form['name']); ?>" placeholder="e.g. Rahim Mobile Corner"></div></div>
-                <div class="col-md-3"><div class="form-group"><label>Phone</label><input type="text" name="phone" class="form-control" inputmode="numeric" value="<?= htmlspecialchars($form['phone']); ?>"></div></div>
-                <div class="col-md-4"><div class="form-group"><label>Address</label><input type="text" name="address" class="form-control" value="<?= htmlspecialchars($form['address']); ?>"></div></div>
-                <div class="col-md-6">
-                    <div class="form-group">
-                        <label>Use existing <?= htmlspecialchars(supplier_display_text('Supplier')); ?> <small class="text-muted">(optional)</small></label>
-                        <select name="supplier_id" class="form-control">
-                            <option value="0">Create a new one</option>
-                            <?php foreach ($supplier_options as $option) { ?>
-                                <option value="<?= (int)$option['id']; ?>" <?= (int)$option['id'] === $form['supplier_id'] ? 'selected' : ''; ?>><?= htmlspecialchars($option['supplier_name'] . ($option['supplier_code'] ? ' [' . $option['supplier_code'] . ']' : '') . ($option['phone'] ? ' - ' . $option['phone'] : '')); ?></option>
-                            <?php } ?>
-                        </select>
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <div class="form-group">
-                        <label>Use existing Customer <small class="text-muted">(optional)</small></label>
-                        <select name="customer_id" class="form-control">
-                            <option value="0">Create a new one</option>
-                            <?php foreach ($customer_options as $option) { ?>
-                                <option value="<?= (int)$option['id']; ?>" <?= (int)$option['id'] === $form['customer_id'] ? 'selected' : ''; ?>><?= htmlspecialchars($option['customer_name'] . ($option['customer_code'] ? ' [' . $option['customer_code'] . ']' : '') . ($option['phone'] ? ' - ' . $option['phone'] : '')); ?></option>
-                            <?php } ?>
-                        </select>
-                    </div>
-                </div>
+<?php // Add Partner (button on the list): the form opens in a popup, as Add Vendor does. ?>
+<div class="modal fade" id="partner-add-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h5 class="modal-title"><i class="fas fa-store mr-1"></i>Add Partner Shop</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
             </div>
-            <button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1"></i>Save Partner Shop</button>
-        </form>
+            <div class="modal-body">
+                <?php if ($message !== '') { ?><div class="alert alert-danger py-2"><?= htmlspecialchars($message); ?></div><?php } ?>
+                <p class="text-muted small mb-2">A neighbouring shop you bring products from and give products to. It gets its own <?= htmlspecialchars(supplier_display_text('Supplier')); ?> and Customer record, or uses ones you already have.</p>
+                <form method="post" class="partner-form" autocomplete="off">
+                    <input type="hidden" name="action" value="create">
+                    <div class="row">
+                        <div class="col-md-5"><div class="form-group"><label>Shop Name</label><input type="text" name="name" class="form-control" value="<?= htmlspecialchars($form['name']); ?>" placeholder="e.g. Rahim Mobile Corner"></div></div>
+                        <div class="col-md-3"><div class="form-group"><label>Phone</label><input type="text" name="phone" class="form-control" inputmode="numeric" value="<?= htmlspecialchars($form['phone']); ?>"></div></div>
+                        <div class="col-md-4"><div class="form-group"><label>Address</label><input type="text" name="address" class="form-control" value="<?= htmlspecialchars($form['address']); ?>"></div></div>
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label>Use existing <?= htmlspecialchars(supplier_display_text('Supplier')); ?> <small class="text-muted">(optional)</small></label>
+                                <select name="supplier_id" class="form-control">
+                                    <option value="0">Create a new one</option>
+                                    <?php foreach ($supplier_options as $option) { ?>
+                                        <option value="<?= (int)$option['id']; ?>" <?= (int)$option['id'] === $form['supplier_id'] ? 'selected' : ''; ?>><?= htmlspecialchars($option['supplier_name'] . ($option['supplier_code'] ? ' [' . $option['supplier_code'] . ']' : '') . ($option['phone'] ? ' - ' . $option['phone'] : '')); ?></option>
+                                    <?php } ?>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label>Use existing Customer <small class="text-muted">(optional)</small></label>
+                                <select name="customer_id" class="form-control">
+                                    <option value="0">Create a new one</option>
+                                    <?php foreach ($customer_options as $option) { ?>
+                                        <option value="<?= (int)$option['id']; ?>" <?= (int)$option['id'] === $form['customer_id'] ? 'selected' : ''; ?>><?= htmlspecialchars($option['customer_name'] . ($option['customer_code'] ? ' [' . $option['customer_code'] . ']' : '') . ($option['phone'] ? ' - ' . $option['phone'] : '')); ?></option>
+                                    <?php } ?>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1"></i>Save Partner</button>
+                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+                </form>
+            </div>
+        </div>
     </div>
 </div>
 <?php } ?>
 
 <div class="card">
-    <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-handshake mr-2"></i>Partner Shops</h3></div>
+    <div class="card-header py-2">
+        <h3 class="card-title"><i class="fas fa-handshake mr-2"></i>Partner Shops</h3>
+        <?php if ($can_add) { ?><div class="card-tools"><button type="button" class="btn btn-primary btn-sm" data-toggle="modal" data-target="#partner-add-modal">Add Partner</button></div><?php } ?>
+    </div>
     <div class="card-body">
         <?php if ($list_success !== '') { ?><div class="alert alert-success py-2"><?= htmlspecialchars($list_success); ?></div><?php } ?>
         <table id="partner-list" class="table table-bordered table-striped">
@@ -247,6 +256,9 @@ $page_script = '<script>$(function(){ if ($.fn.DataTable) $("#partner-list").Dat
     . ' $("#partner_share_copy").on("click", function(){ var input = document.getElementById("partner_share_url"), btn = $(this); input.select(); var done = function(){ btn.html("<i class=\"fas fa-check mr-1\"></i>Copied"); }; if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(input.value).then(done, function(){ document.execCommand("copy"); done(); }); } else { document.execCommand("copy"); done(); } });'
     . ($share_open_id > 0 ? ' $(".partner-share[data-id=' . $share_open_id . ']").first().trigger("click");' : '')
     . ($edit_message !== '' ? ' $("#partner-edit-modal").modal("show");' : '')
+    // Add Partner: a failed save opens its popup again with the message; the popup starts at Shop Name.
+    . ($message !== '' ? ' $("#partner-add-modal").modal("show");' : '')
+    . ' $("#partner-add-modal").on("shown.bs.modal", function(){ $(this).find("[name=name]").trigger("focus"); });'
     . ' });</script>';
 require_once '../includes/footer.php';
 ?>

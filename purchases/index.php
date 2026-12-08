@@ -20,6 +20,9 @@ $show_purchase_due_wallet = true;
 $purchase_total_col = $hide_purchase_category_column ? 6 : 7;
 $purchase_paid_col = $purchase_total_col + 1;
 
+// Partner Shop purchases (Brought) are on the Partner Ledger, not here.
+require_once __DIR__ . '/../includes/partner_shop_flag_helper.php';
+
 $sql = "SELECT
 
             p.*,
@@ -29,7 +32,7 @@ $sql = "SELECT
                 (SELECT '" . MULTI_WALLET_NAME . "' FROM wallet_splits ws WHERE ws.user_id = p.user_id AND ws.doc_type = 'purchase' AND ws.doc_id = p.id LIMIT 1)
             ) AS payment_wallet_name,
             COALESCE(SUM(pi.quantity), 0) AS total_quantity,
-            GROUP_CONCAT(DISTINCT CONCAT(pr.product_name, ' [', COALESCE(NULLIF(pr.sku, ''), '—'), ']') ORDER BY pr.product_name SEPARATOR ', ') AS product_names,
+            GROUP_CONCAT(DISTINCT CONCAT(pr.product_name, ' [Code: ', COALESCE(NULLIF(pr.sku, ''), '—'), ']') ORDER BY pr.product_name SEPARATOR ', ') AS product_names,
             GROUP_CONCAT(DISTINCT NULLIF(pc.category_name, '') ORDER BY pc.category_name SEPARATOR ', ') AS category_names,
             GROUP_CONCAT(DISTINCT NULLIF(pr.sub_category, '') ORDER BY pr.sub_category SEPARATOR ', ') AS sub_category_names,
             GROUP_CONCAT(
@@ -58,7 +61,7 @@ $sql = "SELECT
         ON pc.id = pr.category_id
         AND pc.user_id = p.user_id
 
-        WHERE p.user_id=?" . restaurant_catalog_scope_sql($conn, 'p') . "
+        WHERE p.user_id=?" . restaurant_catalog_scope_sql($conn, 'p') . partner_shop_exclude_sql($conn, (int)$user_id, 'p.supplier_id', 'supplier') . "
 
         GROUP BY p.id, s.supplier_name
 
@@ -228,7 +231,7 @@ $row['supplier_name'] ?: (supplier_display_text('Missing Supplier #') . (int)$ro
 <td>
 <?php foreach ($purchase_products[(int)$row['id']] ?? [] as $product) { ?>
     <div class="mb-2">
-        <div><?= htmlspecialchars($product['name'] . ' [' . $product['code'] . ']'); ?></div>
+        <div><?= htmlspecialchars($product['name'] . ' [Code: ' . $product['code'] . ']'); ?></div>
         <?php if ($product['variants']) { ?><small class="d-block text-muted mt-1"><?= htmlspecialchars(implode(' || ', $product['variants'])); ?></small><?php } ?>
     </div>
 <?php } ?>

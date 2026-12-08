@@ -73,7 +73,7 @@ $result =
 <div class="card-tools">
 
 <a href="create.php"
-class="btn btn-primary btn-sm">
+class="btn btn-primary btn-sm" id="vendor-add-open">
 
 Add <?= supplier_display_text('Supplier'); ?>
 
@@ -242,6 +242,42 @@ onclick="return confirm('Delete this <?= supplier_display_text('supplier'); ?>?'
 
 </div>
 
+<?php if($supplier_can_add){ ?>
+<?php // Add opens the form in a popup here; the list reloads after saving. ?>
+<div class="modal fade" id="vendor-add-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h5 class="modal-title">Add <?= supplier_display_text('Supplier'); ?></h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body" id="vendor-add-body"></div>
+        </div>
+    </div>
+</div>
+<?php } ?>
+
 <?php
 require_once '../includes/footer.php';
 ?>
+<?php if($supplier_can_add){ ?>
+<script>
+(function(){
+    var open = document.getElementById('vendor-add-open');
+    if (!open || !window.jQuery) return;
+    open.addEventListener('click', function(event){
+        event.preventDefault();
+        var body = $('#vendor-add-body');
+        body.html('<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin mr-1"></i>Loading...</div>');
+        $('#vendor-add-modal').modal('show');
+        $.get('create.php', {modal: 1}).done(function(html){
+            body.html(html);
+            var first = body.find('[name="supplier_name"]');
+            window.setTimeout(function(){ first.trigger('focus'); }, 300);
+        }).fail(function(){
+            window.location.href = open.getAttribute('href');
+        });
+    });
+})();
+</script>
+<?php } ?>

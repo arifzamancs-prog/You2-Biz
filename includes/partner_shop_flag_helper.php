@@ -29,3 +29,149 @@ function partner_shop_enabled($conn, $user_id)
     $row = mysqli_fetch_row(mysqli_query($conn, "SELECT partner_shop_enabled FROM users WHERE id={$user_id} LIMIT 1"));
     return $cache[$user_id] = (int)($row[0] ?? 0) === 1;
 }
+
+
+/*
+ * Partner Shop trade lives on its Partner Ledger: the Given invoices, Brought purchases and the
+ * payments that settle them are made and seen there. The ordinary lists (Invoice List, Purchase
+ * List, Customer / Vendor Due Payment) leave the partner out, and their due payment pages send
+ * it to its ledger, so a partner is never paid or received twice from two places. Reports,
+ * stock and the Balance Sheet still count everything. With Partner Shop off nothing changes.
+ */
+
+// Ids of the active partners' customer ($side 'customer') or vendor ('supplier') records.
+function partner_shop_contact_ids($conn, $user_id, $side)
+{
+    static $cache = [];
+    $user_id = (int)$user_id;
+    $column = $side === 'supplier' ? 'supplier_id' : 'customer_id';
+    $key = $user_id . ':' . $column;
+    if (isset($cache[$key])) return $cache[$key];
+    if (!partner_shop_enabled($conn, $user_id)) return $cache[$key] = [];
+    $table = mysqli_query($conn, "SHOW TABLES LIKE 'partner_shops'");
+    if (!$table || mysqli_num_rows($table) === 0) return $cache[$key] = [];
+    $ids = [];
+    $result = mysqli_query($conn, "SELECT {$column} FROM partner_shops WHERE user_id={$user_id} AND status='active'");
+    while ($result && ($row = mysqli_fetch_row($result))) {
+        if ((int)$row[0] > 0) $ids[] = (int)$row[0];
+    }
+    return $cache[$key] = $ids;
+}
+
+// SQL condition that leaves the partners out of a list: ' AND column NOT IN (...)', or ''.
+function partner_shop_exclude_sql($conn, $user_id, $column, $side)
+{
+    $ids = partner_shop_contact_ids($conn, $user_id, $side);
+    return $ids ? ' AND ' . $column . ' NOT IN (' . implode(',', $ids) . ')' : '';
+}
+
+// The partner a customer / vendor record belongs to: ['id' => ..., 'name' => ...], or null.
+function partner_shop_for_contact($conn, $user_id, $side, $contact_id)
+{
+    $contact_id = (int)$contact_id;
+    if ($contact_id <= 0 || !in_array($contact_id, partner_shop_contact_ids($conn, $user_id, $side), true)) return null;
+    $column = $side === 'supplier' ? 'supplier_id' : 'customer_id';
+    $result = mysqli_query($conn, "SELECT ps.id, COALESCE(s.supplier_name, '') AS name FROM partner_shops ps LEFT JOIN suppliers s ON s.id=ps.supplier_id AND s.user_id=ps.user_id WHERE ps.user_id=" . (int)$user_id . " AND ps.{$column}={$contact_id} AND ps.status='active' LIMIT 1");
+    $row = $result ? mysqli_fetch_assoc($result) : null;
+    return $row ? ['id' => (int)$row['id'], 'name' => (string)$row['name']] : null;
+}
+
+// Why a due payment page does not take a partner (its Partner Ledger does).
+function partner_shop_payment_message(array $partner, $side)
+{
+    return $partner['name'] . ' is a Partner Shop: ' . ($side === 'supplier' ? 'pay it' : 'receive from it') . ' from its Partner Ledger.';
+}
+
+// A due payment page opened for a partner goes to the partner's ledger instead.
+function partner_shop_redirect_to_ledger($conn, $user_id, $side, $contact_id)
+{
+    $partner = partner_shop_for_contact($conn, $user_id, $side, $contact_id);
+    if (!$partner) return;
+    header('Location: ' . app_path('sales/partner_ledger.php') . '?id=' . $partner['id'] . '&error=' . rawurlencode(partner_shop_payment_message($partner, $side)));
+    exit;
+}
+
+
+/*
+ * Settle (Partner Ledger): what you owe a partner and what it owes you are cleared against each
+ * other, without any money moving. Both sides are written as ordinary payments, marked:
+ * the vendor payments' note starts with "Partner settlement PSET-...", the customer payments
+ * carry receipt_no "PSET-...". Other pages use these marks to leave a settlement alone.
+ */
+function partner_settlement_note($settle_no)
+{
+    return 'Partner settlement ' . $settle_no;
+}
+
+// Why a document (invoice / purchase / vendor payment) that is part of a settlement cannot be
+// changed or deleted here; '' when it is not.
+function partner_settlement_lock_message($conn, $user_id, $doc_type, $doc_id)
+{
+    $user_id = (int)$user_id;
+    $doc_id = (int)$doc_id;
+    if ($doc_id <= 0) return '';
+    $mark = "'Partner settlement PSET-%'";
+    if ($doc_type === 'invoice') {
+        $sql = "SELECT COUNT(*) FROM customer_payments WHERE user_id={$user_id} AND invoice_id={$doc_id} AND receipt_no LIKE 'PSET-%'";
+    } elseif ($doc_type === 'purchase') {
+        $sql = "SELECT COUNT(*) FROM supplier_payments WHERE user_id={$user_id} AND purchase_id={$doc_id} AND note LIKE {$mark}";
+    } elseif ($doc_type === 'supplier_payment') {
+        $sql = "SELECT COUNT(*) FROM supplier_payments WHERE user_id={$user_id} AND id={$doc_id} AND note LIKE {$mark}";
+    } else {
+        return '';
+    }
+    $result = mysqli_query($conn, $sql);
+    $count = $result ? (int)(mysqli_fetch_row($result)[0] ?? 0) : 0;
+    return $count > 0 ? 'Part of this is settled with the Partner Shop (no cash). Undo that settlement on the Partner Ledger first.' : '';
+}
+
+
+/*
+ * Create Invoice / Create Purchase may also be used with a Partner Shop's customer / vendor
+ * record; the entry then belongs to the partner's ledger. These pages mark the partner in their
+ * list ("(Partner)"), show a note when it is chosen, and say so after saving.
+ */
+// [customer or vendor id => ['id' => partner id, 'name' => ..., 'url' => ledger]] of the active partners.
+function partner_shop_contact_map($conn, $user_id, $side)
+{
+    $map = [];
+    $ids = partner_shop_contact_ids($conn, $user_id, $side);
+    if (!$ids) return $map;
+    $column = $side === 'supplier' ? 'supplier_id' : 'customer_id';
+    $result = mysqli_query($conn, "SELECT ps.id, ps.{$column} AS contact_id, COALESCE(s.supplier_name, '') AS name FROM partner_shops ps LEFT JOIN suppliers s ON s.id=ps.supplier_id AND s.user_id=ps.user_id WHERE ps.user_id=" . (int)$user_id . " AND ps.status='active'");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $map[(int)$row['contact_id']] = ['id' => (int)$row['id'], 'name' => (string)$row['name'], 'url' => app_path('sales/partner_ledger.php') . '?id=' . (int)$row['id']];
+    }
+    return $map;
+}
+
+// The note under the customer / vendor box, filled in when a partner is chosen.
+function partner_shop_choice_note_html($id)
+{
+    return '<div id="' . htmlspecialchars($id) . '" class="alert alert-info py-1 px-2 mt-1 mb-0 small" style="display:none"></div>';
+}
+
+// Script: when the chosen option of $select_selector has data-partner-name, the note says the
+// entry goes to that partner's ledger (with its link).
+function partner_shop_choice_note_script($select_selector, $note_id, $what)
+{
+    return '<script>(function(){
+    function partnerNote(){
+        var select = document.querySelector(' . json_encode($select_selector) . '), note = document.getElementById(' . json_encode($note_id) . ');
+        if (!select || !note) return;
+        var option = select.options[select.selectedIndex];
+        var name = option ? option.getAttribute("data-partner-name") : "";
+        if (!name) { note.style.display = "none"; note.innerHTML = ""; return; }
+        note.innerHTML = "";
+        var icon = document.createElement("i"); icon.className = "fas fa-handshake mr-1"; note.appendChild(icon);
+        note.appendChild(document.createTextNode(name + " is a Partner Shop: this ' . $what . ' goes to its Partner Ledger. "));
+        var link = document.createElement("a"); link.href = option.getAttribute("data-partner-url"); link.target = "_blank"; link.className = "font-weight-bold"; link.textContent = "Open Ledger"; note.appendChild(link);
+        note.style.display = "";
+    }
+    document.addEventListener("change", function(event){ if (event.target.matches && event.target.matches(' . json_encode($select_selector) . ')) partnerNote(); });
+    document.addEventListener("DOMContentLoaded", function(){
+        if (window.jQuery) jQuery(document).on("change select2:select select2:clear", ' . json_encode($select_selector) . ', partnerNote);
+        partnerNote();
+    });
+})();</script>';
+}

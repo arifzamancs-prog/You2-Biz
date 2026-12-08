@@ -4,6 +4,8 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
+// Partner Shops are received from on their Partner Ledger, so they are not listed here.
+require_once '../includes/partner_shop_flag_helper.php';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
@@ -75,7 +77,7 @@ $sql = "SELECT
         ) pay
             ON pay.customer_id = c.id
         " . $agent_customer_scope_join . "
-        WHERE c.user_id=?
+        WHERE c.user_id=?" . partner_shop_exclude_sql($conn, (int)$user_id, 'c.id', 'customer') . "
         AND GREATEST(
             COALESCE(inv.total_amount,0) + COALESCE(open_due.total_amount,0) - COALESCE(pay.total_paid,0),
             0

@@ -92,6 +92,14 @@ $receive_wallet_id =
 ensure_wallet_splits_table($conn);
 ensure_cheque_tables($conn);
 // The cheque of this invoice was already passed or bounced: the invoice stays.
+// Part of a Partner Shop settlement: deleting it would undo only one side of the settlement.
+require_once '../includes/partner_shop_flag_helper.php';
+$settle_lock = partner_settlement_lock_message($conn, (int)$_SESSION['user_id'], 'invoice', $invoice_id);
+if($settle_lock !== ''){
+    header("Location: invoice_list.php?error=" . urlencode($settle_lock));
+    exit;
+}
+
 $cheque_lock = cheque_document_lock_message($conn, (int)$_SESSION['user_id'], 'invoice', $invoice_id);
 if($cheque_lock !== ''){
     header("Location: invoice_list.php?error=" . urlencode($cheque_lock));

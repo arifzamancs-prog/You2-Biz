@@ -25,12 +25,14 @@ if (!$public_view) {
         exit;
     }
 }
-$types = ['Brought', 'Paid', 'Given', 'Received', 'Opening Due'];
+$types = ['Brought', 'Paid', 'Given', 'Received', 'Opening Due', 'Settled'];
 $type = !$public_view && in_array((string)($_GET['type'] ?? ''), $types, true) ? (string)$_GET['type'] : '';
 
 $balance = partner_shop_balances($conn, $user_id, $partner);
 $rows = partner_shop_ledger_rows($conn, $user_id, $partner);
 if ($type !== '') $rows = array_values(array_filter($rows, fn($row) => $row['type'] === $type));
+// Newest entry first (as the Partner Ledger page); each row keeps the balance after that entry.
+$rows = array_reverse($rows);
 
 $profile = printing_company_profile_data($conn);
 $company_name = trim((string)($profile['name'] ?? '')) ?: 'Company';
@@ -114,23 +116,24 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 /* Public link: one You2 Technologies card in the empty space left of the paper (screen only);
    below the paper on narrower screens. */
 .powered{margin-top:18px;text-align:center;font-size:10px;color:#6b7280}
-.y2-ad{position:relative;overflow:hidden;box-sizing:border-box;background:linear-gradient(155deg,#0a2f5c 0%,#0f4c9a 55%,#1b74e4 100%);color:#fff;border-radius:16px;padding:22px 18px 18px;box-shadow:0 10px 30px rgba(10,47,92,.35)}
-.y2-ad:before,.y2-ad:after{content:"";position:absolute;border-radius:50%;background:rgba(255,255,255,.07);pointer-events:none}
-.y2-ad:before{width:170px;height:170px;top:-70px;right:-60px}
-.y2-ad:after{width:120px;height:120px;bottom:-50px;left:-40px}
-.y2-ad > *{position:relative}
-.y2-ad .y2-head{display:flex;align-items:center;gap:10px}
-/* You2 Biz logo in the same 44px box. */
+/* A plain card: white, thin border, ordinary text and links (no colours or decoration). */
+/* Everything centred: logo, name and tagline one under another, then phone and website. */
+.y2-ad{box-sizing:border-box;background:#fff;color:#111827;border:1px solid #d7dde5;border-radius:6px;padding:16px;text-align:center;-webkit-font-smoothing:antialiased}
+.y2-ad .y2-head{padding-bottom:10px;border-bottom:1px solid #e5e7eb}
+/* Logo and "You2 Biz" on one centred line; the tagline under them. */
+.y2-ad .y2-name{display:flex;align-items:center;justify-content:center;gap:8px}
 .y2-ad .logo img{width:100%;height:100%;object-fit:contain;display:block}
-.y2-ad .logo{flex:0 0 44px;height:44px;border-radius:12px;overflow:hidden;padding:4px;background:#fff;color:#0a2f5c;font-weight:900;font-size:18px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(0,0,0,.2)}
-.y2-ad .brand{font-size:17px;font-weight:bold;line-height:1.15}
-.y2-ad .brand small{display:block;font-size:11px;font-weight:normal;opacity:.8;margin-top:2px}
-.y2-ad a{text-decoration:none}
-.y2-ad .call{display:block;text-align:center;margin-top:16px;background:#facc15;color:#1f2933;border-radius:10px;padding:9px 6px;box-shadow:0 4px 12px rgba(250,204,21,.3)}
-.y2-ad .call small{display:block;font-size:10.5px;font-weight:bold;letter-spacing:.6px;text-transform:uppercase;opacity:.75}
-.y2-ad .call strong{font-size:17px;letter-spacing:.3px}
-.y2-ad .site{display:block;text-align:center;margin-top:9px;border:1px solid rgba(255,255,255,.55);color:#fff;border-radius:10px;padding:8px 4px;font-size:12px;font-weight:bold}
-.y2-ad .call:hover,.y2-ad .site:hover{filter:brightness(1.08)}
+.y2-ad .logo{flex:0 0 36px;width:36px;height:36px;display:flex;align-items:center;justify-content:center}
+.y2-ad .brand{font-size:17px;font-weight:700;line-height:1.2;color:#111827}
+.y2-ad .tag{display:block;font-size:12px;font-weight:400;color:#374151;margin-top:4px}
+/* Phone and website: icon and text centred on each line. */
+.y2-ad .contact{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;font-size:14px;line-height:1.3;color:#111827;text-decoration:none}
+.y2-ad .contact + .contact{margin-top:6px}
+.y2-ad .contact svg{flex:0 0 16px;width:16px;height:16px;fill:none;stroke:#374151;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.y2-ad .call{font-weight:700;letter-spacing:.2px}
+.y2-ad .site{font-size:13px;font-weight:600;color:#1d4ed8}
+.y2-ad .site svg{stroke:#1d4ed8}
+.y2-ad .contact:hover span{text-decoration:underline}
 .y2-side{position:fixed;top:50%;transform:translateY(-50%);width:236px;left:calc((100vw - 210mm) / 4 - 118px)}
 .y2-bottom{display:none;width:210mm;max-width:calc(100% - 20px);margin:0 auto 20px}
 .y2-bottom .y2-ad{max-width:420px;margin:0 auto}
@@ -149,7 +152,7 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
     .partner .box{padding:6px 7px;font-size:10px}
     .partner .box strong{font-size:11px}
     /* No Type column: the type is shown under the date instead. */
-    table.ledger thead th:nth-child(2),table.ledger tbody td:nth-child(2){display:none}
+    table.ledger thead th:nth-child(2),table.ledger tbody td:nth-child(2),table.ledger tfoot td:nth-child(2){display:none}
     .type-in-date{display:block;margin-top:3px;font-weight:bold;font-size:11px}
     /* Ref No wider (the Type column's room), breaking only after a dash: INV- / 26120615341584. */
     table.ledger thead th:nth-child(3){width:30%!important}
@@ -216,8 +219,8 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
                     <td data-label="Type"><?= htmlspecialchars($type_text($row['type'])); ?></td>
                     <td class="ref" data-label="Ref No"><?= $row['ref'] !== '' ? str_replace('-', '-<wbr>', htmlspecialchars($row['ref'])) : '-'; ?></td>
                     <td data-label="Details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
-                    <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= abs($row['we_owe']) > 0.004 ? ($row['we_owe'] > 0 ? '+' : '−') . $money($row['we_owe']) : ''; ?></td>
-                    <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= abs($row['they_owe']) > 0.004 ? ($row['they_owe'] > 0 ? '+' : '−') . $money($row['they_owe']) : ''; ?></td>
+                    <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= partner_owe_change_html($row['we_owe']); ?></td>
+                    <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= partner_owe_change_html($row['they_owe']); ?></td>
                     <td data-label="Balance" class="num <?= ($public_view ? $row['net'] > 0.004 : $row['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($row['net'])); ?></td>
                 </tr>
             <?php } ?>
@@ -225,7 +228,12 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
         <?php if ($rows) { ?>
         <tfoot>
             <tr>
-                <td colspan="4">Total<?= $type !== '' ? ' (' . htmlspecialchars($type) . ')' : ''; ?></td>
+                <?php // Date, Type and Ref No + Details as three cells (not one colspan="4"), so the phone
+                      // layout can hide the Type cell like the Type column and the totals stay under
+                      // We Owe / You Owe / Balance. ?>
+                <td class="nowrap">Total<?= $type !== '' ? ' (' . htmlspecialchars($type) . ')' : ''; ?></td>
+                <td></td>
+                <td colspan="2"></td>
                 <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= ($total_we < 0 ? '−' : '') . $money($total_we); ?></td>
                 <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= ($total_they < 0 ? '−' : '') . $money($total_they); ?></td>
                 <td class="num" data-label="Balance"><?= $type === '' ? htmlspecialchars($balance_text($balance['net'])) : ''; ?></td>
@@ -240,9 +248,10 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 <?php if ($public_view) {
     $y2_site = 'https://www.you2technologies.com';
     $y2_ad = '<div class="y2-ad">'
-        . '<div class="y2-head"><div class="logo"><img src="' . htmlspecialchars(app_path('assets/you2biz-logo.png')) . '" alt="You2 Biz"></div><div class="brand">You2 Biz<small>Business software for every shop</small></div></div>'
-        . '<a class="call" href="tel:+8801977592783"><small>&#9742; Call now</small><strong>+8801977592783</strong></a>'
-        . '<a class="site" href="' . $y2_site . '" target="_blank" rel="noopener">www.you2technologies.com</a>'
+        . '<div class="y2-head"><div class="y2-name"><span class="logo"><img src="' . htmlspecialchars(app_path('assets/you2biz-logo.png')) . '" alt="You2 Biz"></span><span class="brand">You2 Biz</span></div><small class="tag">Business software for every shop</small></div>'
+        // Phone and globe icons drawn inline (this public page loads no icon font).
+        . '<a class="contact call" href="tel:+8801977592783"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg><span>+8801977592783</span></a>'
+        . '<a class="contact site" href="' . $y2_site . '" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>www.you2technologies.com</span></a>'
         . '</div>';
 ?>
 <aside class="y2-side"><?= $y2_ad; ?></aside>

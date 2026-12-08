@@ -813,14 +813,15 @@ if(
                     if(project_package_company_type($conn, (int)$_SESSION['user_id']) === 'Housing' && manager_has_permission('suppliers')){
                         sidebar_tree(supplier_display_text('Suppliers'), 'fas fa-truck', [
                             ['href' => app_path('suppliers/index.php'), 'label' => supplier_display_text('Add Supplier')],
-                            ['href' => app_path('purchases/index.php'), 'label' => 'Purchases'],
+                            ['href' => app_path('purchases/create.php'), 'label' => 'Purchase'],
+                            ['href' => app_path('purchases/index.php'), 'label' => 'Purchase List'],
                             ['href' => app_path('suppliers/supplier_payment.php'), 'label' => supplier_display_text('Supplier Due Payment')],
                             ['href' => app_path('suppliers/supplier_payment_history.php'), 'label' => 'Due Pay History'],
                         ]);
                     }
                     if(products_module_enabled()){
                         if(manager_has_permission('products')) sidebar_tree('Products', 'fas fa-boxes', $sidebar_product_items);
-                        if(manager_has_permission('suppliers') && (restaurant_module_active() || stock_can_manage_warehouse($conn))) sidebar_tree(supplier_display_text('Suppliers'), 'fas fa-truck', array_merge([['href'=>app_path('suppliers/index.php'),'label'=>supplier_display_text('Suppliers')],['href'=>app_path('purchases/index.php'),'label'=>'Purchases'],['href'=>app_path('purchases/purchase_return.php'),'label'=>'Purchase Return'],['href'=>app_path('suppliers/supplier_payment.php'),'label'=>supplier_display_text('Supplier Due Payment')]], $sidebar_vendor_due_history_item));
+                        if(manager_has_permission('suppliers') && (restaurant_module_active() || stock_can_manage_warehouse($conn))) sidebar_tree(supplier_display_text('Suppliers'), 'fas fa-truck', array_merge([['href'=>app_path('suppliers/index.php'),'label'=>supplier_display_text('Suppliers')],['href'=>app_path('purchases/create.php'),'label'=>'Purchase'],['href'=>app_path('purchases/index.php'),'label'=>'Purchase List'],['href'=>app_path('purchases/purchase_return.php'),'label'=>'Purchase Return'],['href'=>app_path('suppliers/supplier_payment.php'),'label'=>supplier_display_text('Supplier Due Payment')]], $sidebar_vendor_due_history_item));
                         if(!restaurant_module_active() && manager_has_permission('warehouse') && company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) sidebar_item(app_path('warehouse/index.php'), 'Main Warehouse', 'fas fa-warehouse', '', sidebar_warehouse_request_count($conn));
                         if(manager_has_permission('stock_live_report') && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true) && company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) sidebar_item(app_path('warehouse/live_report.php'), 'Stock Live Report', 'fas fa-chart-bar');
                         if(manager_has_permission('stock_sales')) {
@@ -1040,7 +1041,8 @@ if(
                 if(project_package_company_type($conn, (int)$_SESSION['user_id']) === 'Housing'){
                     sidebar_tree(supplier_display_text('Suppliers'), 'fas fa-truck', [
                         ['href' => app_path('suppliers/index.php'), 'label' => supplier_display_text('Add Supplier')],
-                        ['href' => app_path('purchases/index.php'), 'label' => 'Purchases'],
+                        ['href' => app_path('purchases/create.php'), 'label' => 'Purchase'],
+                            ['href' => app_path('purchases/index.php'), 'label' => 'Purchase List'],
                         ['href' => app_path('suppliers/supplier_payment.php'), 'label' => supplier_display_text('Supplier Due Payment')],
                         ['href' => app_path('suppliers/supplier_payment_history.php'), 'label' => 'Due Pay History'],
                     ]);
@@ -1061,8 +1063,12 @@ if(
                             'label' => is_manager_user() ? supplier_display_text('Suppliers') : supplier_display_text('Add Supplier'),
                         ],
                         [
+                            'href' => app_path('purchases/create.php'),
+                            'label' => 'Purchase',
+                        ],
+                        [
                             'href' => app_path('purchases/index.php'),
-                            'label' => 'Purchases',
+                            'label' => 'Purchase List',
                         ],
                         [
                             'href' => app_path('purchases/purchase_return.php'),
@@ -1282,9 +1288,41 @@ if (sidebar_saved_layout_exists($conn, (int)($_SESSION['user_id'] ?? 0))) {
 }
 echo $sidebar_rendered_html;
 ?>
+<script>
+// The sidebar keeps its scroll position from page to page: a menu clicked low in a
+// scrolled sidebar stays where it was instead of jumping back to the top. The open page's
+// menu is still brought into view when it would be hidden. Called right after the menu is
+// arranged (same script), so the page is first drawn with the sidebar already in place.
+window.appSidebarScroll = function () {
+    var box = document.querySelector('.main-sidebar .sidebar');
+    if (!box) return;
+    var key = 'app_sidebar_scroll';
+    try {
+        var saved = parseInt(sessionStorage.getItem(key) || '0', 10);
+        if (saved > 0) box.scrollTop = saved;
+    } catch (e) {}
+    var active = box.querySelector('.nav-treeview .nav-link.active') || box.querySelector('.nav-link.active');
+    if (active) {
+        var boxRect = box.getBoundingClientRect();
+        var linkRect = active.getBoundingClientRect();
+        if (linkRect.top < boxRect.top || linkRect.bottom > boxRect.bottom) {
+            box.scrollTop += linkRect.top - boxRect.top - (boxRect.height - linkRect.height) / 2;
+        }
+    }
+    if (!window.appSidebarScrollSaving) {
+        window.appSidebarScrollSaving = true;
+        window.addEventListener('pagehide', function () {
+            try { sessionStorage.setItem(key, String(box.scrollTop)); } catch (e) {}
+        });
+    }
+};
+</script>
 
 <script>
-document.addEventListener('DOMContentLoaded', function () {
+// Runs at once: the menu above is already in the page. Arranging it here (not on
+// DOMContentLoaded) puts every item in place before the page is first drawn, so the
+// sidebar no longer jumps on each page load.
+(function () {
     const navigation = document.querySelector('.nav-sidebar');
     if (!navigation) return;
     const sidebarLayout = <?= json_encode($sidebar_layout_items); ?>;
@@ -1463,14 +1501,18 @@ document.addEventListener('DOMContentLoaded', function () {
             previousItem = item;
         }
     });
-});
+})();
+window.appSidebarScroll();
 </script>
 <?php if(is_manager_user()){ ?>
 <script>
 // Staff (branch) login: right after the Dashboard come Sales, then Wallets, then the other menus;
 // Staff Manage sits at the bottom of the group.
 // Runs after the saved sidebar layout, so the admin's hidden menus stay hidden.
-document.addEventListener('DOMContentLoaded', function () {
+// Runs at once: the menu above is already in the page. Arranging it here (not on
+// DOMContentLoaded) puts every item in place before the page is first drawn, so the
+// sidebar no longer jumps on each page load.
+(function () {
     const navigation = document.querySelector('.nav-sidebar');
     if (!navigation) return;
     function topItem(labels) {
@@ -1502,7 +1544,8 @@ document.addEventListener('DOMContentLoaded', function () {
         while (end && !end.classList.contains('nav-header') && !end.classList.contains('sidebar-bottom-break')) end = end.nextElementSibling;
         if (end) end.insertAdjacentElement('beforebegin', staff); else navigation.appendChild(staff);
     }
-});
+})();
+window.appSidebarScroll();
 </script>
 <?php } ?>
 

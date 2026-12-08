@@ -507,5 +507,15 @@ if (function_exists('online_presence_heartbeat_script') && (int)($_SESSION['user
     echo online_presence_heartbeat_script(app_path('quick_panel/api.php?action=ping'));
 }
 ?>
+<script>
+// Number boxes (price, qty, amount...): turning the mouse wheel over a box being typed in
+// must not change its value by mistake. The box loses focus, so the wheel scrolls the page.
+document.addEventListener('wheel', function (event) {
+    var box = document.activeElement;
+    if (box && box.tagName === 'INPUT' && box.type === 'number' && box === event.target) {
+        box.blur();
+    }
+}, { passive: true });
+</script>
 </body>
 </html>

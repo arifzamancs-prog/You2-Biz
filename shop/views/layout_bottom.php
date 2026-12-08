@@ -53,5 +53,14 @@ $facebook=$safeSocial($shop['facebook_url']); $youtube=$safeSocial($shop['youtub
     <a class="float-btn float-cart" href="<?= h(shop_url('cart')) ?>" data-cart-open title="Cart" aria-label="Cart, <?= $count ?> items"><?= icon('cart') ?><b class="count"><?= $count ?></b></a>
 </div>
 <script src="<?= h(app_path('shop/assets/store.js')) ?>?v=<?= $assetVersion ?>" defer></script>
+<script>
+// Quantity boxes: turning the mouse wheel over a box being typed in must not change it.
+document.addEventListener('wheel', function (event) {
+    var box = document.activeElement;
+    if (box && box.tagName === 'INPUT' && box.type === 'number' && box === event.target) {
+        box.blur();
+    }
+}, { passive: true });
+</script>
 </body>
 </html>

@@ -146,6 +146,8 @@ $recent_branch_scope = branch_scope_sql($conn, 'invoices');
 if (in_array(project_package_company_type($conn, $user_id), ['Stock Product', 'Fashion house'], true)) {
     $recent_branch_scope .= " AND COALESCE(created_by_type,'')<>'sales_refund'";
 }
+// Partner Shop invoices (Given) are on the Partner Ledger, not among the recent invoices.
+$recent_branch_scope .= partner_shop_exclude_sql($conn, (int)$user_id, 'customer_id', 'customer');
 $recent_agent_user_id = (int)($_SESSION['login_user_id'] ?? 0);
 if (is_agent_user()) {
     $recent_sql = "SELECT * FROM invoices WHERE user_id=? {$recent_branch_scope} AND created_by_user_id=? ORDER BY id DESC LIMIT 5";
@@ -168,9 +170,66 @@ require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 
+// Create Invoice and Create Invoice (Cash Box) share the compact layout; Exchange keeps the
+// full one (it has the returned products table as well).
+$compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
 ?>
 
-<div class="card">
+<?php if($compact_invoice_layout){ ?>
+<style>
+    /* Compact page, so a whole sale (customer, products, payment) fits on the screen
+       without scrolling. Customer Type, Name, Phone and Address share one row. */
+    .cashbox-compact > .card-header{padding:.45rem 1rem}
+    .cashbox-compact > .card-body{padding:.6rem 1rem}
+    .cashbox-compact label{margin-bottom:.15rem;font-size:.92rem}
+    .cashbox-compact hr{margin:.55rem 0}
+    .cashbox-compact h5{margin-bottom:.35rem;font-size:1.05rem}
+    .cashbox-compact .alert{padding:.4rem .75rem;margin-bottom:.5rem}
+    .cashbox-compact #productTable{margin-bottom:.4rem}
+    .cashbox-compact #productTable th,.cashbox-compact #productTable td{padding:.35rem .5rem;vertical-align:middle}
+    .cashbox-compact #instant_address_div{margin-top:0 !important}
+    .cashbox-compact #instant_address_div textarea{height:calc(2.25rem + 2px);min-height:calc(2.25rem + 2px);resize:vertical}
+    .cashbox-compact textarea[name="notes"]{height:calc(2.25rem + 2px);min-height:calc(2.25rem + 2px);resize:vertical}
+    .cashbox-compact .form-group{margin-bottom:.5rem}
+    /* Customer row: no labels, each box says what goes in it. Previous Due keeps its name
+       inside its box (left), the amount on the right. */
+    .cashbox-compact .cashbox-customer-row > div > label{display:none}
+    .cashbox-compact .cashbox-customer-row > #previous_due_div{position:relative}
+    .cashbox-compact .cashbox-customer-row > #previous_due_div > label{display:block;position:absolute;left:calc(7.5px + .75rem);top:50%;transform:translateY(-50%);margin:0 !important;font-size:.8rem;font-weight:600;color:#6c757d;pointer-events:none;z-index:1}
+    .cashbox-compact .cashbox-customer-row > #previous_due_div > input{text-align:right}
+    /* Pay & Print first (left), Save Invoice after it (right). */
+    .cashbox-compact .cashbox-bottom > .d-flex .btn-success{order:-1}
+    .cashbox-compact .cashbox-due-hidden{display:none !important}
+    /* Invoice charges (Discount, ...): each label beside its box, less space. */
+    .cashbox-compact .col-md-3.mb-3{margin-bottom:.35rem !important;display:flex;align-items:center;gap:8px}
+    .cashbox-compact .col-md-3.mb-3 > label{margin:0;white-space:nowrap}
+    .cashbox-compact .col-md-3.mb-3 > .charge{height:calc(1.95rem + 2px);padding:.25rem .65rem;flex:1 1 auto;min-width:0}
+    .cashbox-compact .cashbox-summary{row-gap:6px}
+    .cashbox-compact .cashbox-summary .form-control{height:calc(1.95rem + 2px);padding:.25rem .65rem}
+    /* "Products" and the barcode box on one line. */
+    .cashbox-compact .cashbox-products-head{display:flex;flex-wrap:wrap;align-items:center;column-gap:16px}
+    .cashbox-compact .cashbox-products-head h5{margin:0 0 .4rem}
+    .cashbox-compact .cashbox-products-head > .d-flex{margin-bottom:.4rem !important}
+    .cashbox-compact .cashbox-products-head .input-group{width:420px;max-width:100%}
+    @media (min-width:768px){
+        .cashbox-compact .cashbox-customer-row > [class*="col-md-"]{flex:0 0 25%;max-width:25%}
+    }
+    /* Summary in the middle; Notes and the buttons to its right. */
+    @media (min-width:992px){
+        .cashbox-compact .cashbox-bottom{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr);column-gap:24px;align-items:start}
+        .cashbox-compact .cashbox-bottom > .row{grid-column:2;grid-row:1 / span 2;margin:0}
+        .cashbox-compact .cashbox-bottom > .row > .cashbox-summary{flex:0 0 100%;max-width:100%;padding:0}
+        .cashbox-compact .cashbox-bottom > br{display:none}
+        .cashbox-compact .cashbox-bottom > .form-group{grid-column:3;grid-row:1}
+        .cashbox-compact .cashbox-bottom > .d-flex{grid-column:3;grid-row:2;flex-direction:row !important;flex-wrap:wrap;gap:8px}
+        .cashbox-compact .cashbox-bottom > .d-flex .btn{margin:0 !important;flex:1 1 0;padding:.45rem .5rem;font-size:1.05rem;white-space:nowrap}
+        .cashbox-compact .cashbox-bottom > .row.mt-3{grid-column:1 / -1;grid-row:auto}
+        .cashbox-compact .cashbox-bottom textarea[name="notes"]{height:calc(3.4rem + 2px)}
+    }
+</style>
+<?php } ?>
+
+<div class="card<?= $compact_invoice_layout ? ' cashbox-compact' : '' ?>">
 
     <div class="card-header">
 
@@ -230,7 +289,7 @@ require_once '../includes/sidebar.php';
 
             <!-- Customer Section -->
 
-            <div class="row">
+            <div class="row<?= $compact_invoice_layout ? ' cashbox-customer-row' : '' ?>">
 
                 <div class="col-md-<?= $table_system_is_enabled ? '6' : '4' ?>">
 
@@ -281,6 +340,7 @@ require_once '../includes/sidebar.php';
 
                         </option>
 
+                        <?php $invoice_partner_map = partner_shop_contact_map($conn, (int)$user_id, 'customer'); ?>
                         <?php while($c=mysqli_fetch_assoc($customers)){ ?>
                             <?php
                             $customer_option_label = $c['customer_name'];
@@ -294,10 +354,16 @@ require_once '../includes/sidebar.php';
                             if(!empty($c['phone'])){
                                 $customer_option_label .= ' (Ph. ' . $c['phone'] . ')';
                             }
+                            // A Partner Shop's customer record: marked, and its sales go to the Partner Ledger.
+                            $option_partner = $invoice_partner_map[(int)$c['id']] ?? null;
+                            if($option_partner){
+                                $customer_option_label .= ' (Partner)';
+                            }
                             ?>
 
                             <option
                                 value="<?= $c['id']; ?>"
+                                <?php if($option_partner){ ?>data-partner-name="<?= htmlspecialchars($option_partner['name']); ?>" data-partner-url="<?= htmlspecialchars($option_partner['url']); ?>"<?php } ?>
                                 <?= $pay_customer_id === (int)$c['id'] ? 'selected' : ''; ?>
                                 data-customer-balance="<?= number_format(customer_signed_balance_total($conn, $user_id, (int)$c['id']), 2, '.', ''); ?>"
                                 data-customer-previous-due="<?= number_format(customer_previous_due_total($conn, $user_id, (int)$c['id']), 2, '.', ''); ?>">
@@ -309,6 +375,8 @@ require_once '../includes/sidebar.php';
                         <?php } ?>
 
                     </select>
+                    <?= partner_shop_choice_note_html('partner_customer_note'); ?>
+                    <?= partner_shop_choice_note_script('select.customer-select', 'partner_customer_note', 'sale'); ?>
 
                 </div>
 
@@ -344,6 +412,7 @@ require_once '../includes/sidebar.php';
         type="text"
         name="customer_name"
         class="form-control"
+        placeholder="Instant Customer Name"
         minlength="2"
         pattern=".*[A-Za-z].*">
 
@@ -361,6 +430,7 @@ require_once '../includes/sidebar.php';
         type="text"
         name="customer_phone"
         class="form-control"
+        placeholder="Phone Number"
         inputmode="numeric">
 
 </div>
@@ -376,6 +446,7 @@ require_once '../includes/sidebar.php';
     <textarea
         name="customer_address"
         class="form-control"
+        placeholder="Address"
         rows="2"></textarea>
 
 </div><?php } ?>
@@ -463,11 +534,12 @@ require_once '../includes/sidebar.php';
 
             <!-- Product Table -->
 
+            <?php if($compact_invoice_layout){ ?><div class="cashbox-products-head"><?php }else{ // Compact layout: no "Products" heading, the barcode box starts the section. ?>
             <h5>
 
                 <?= $exchange_invoice ? 'New Products' : 'Products'; ?>
 
-            </h5>
+            </h5><?php } ?>
 
             <style>
                 /* Columns keep a usable width however many invoice charge columns there are;
@@ -487,6 +559,7 @@ require_once '../includes/sidebar.php';
             </style>
 
             <?= $barcode_scan_enabled ? barcode_scan_input_html() : ''; ?>
+            <?php if($compact_invoice_layout){ ?></div><?php } ?>
 
             <div class="table-responsive">
 
@@ -733,10 +806,30 @@ require_once '../includes/sidebar.php';
             <hr>
 
             <!-- Summary -->
+            <?php
+            // Compact layout: Grand Total, Paid / Receive Amount, Due / Return Amount and Receive To
+            // Wallet one under another in a single centred column, each label to the left of its box.
+            $cash_box_row = $compact_invoice_layout && !$table_system_is_enabled;
+            $summary_col = $table_system_is_enabled ? '6' : '4';
+            ?>
+            <?php if($cash_box_row){ ?>
+            <style>
+                /* Two columns: labels on the left, boxes on the right. Warnings, the Multi-wallet
+                   panel and the cheque details use the full width under them. */
+                .cashbox-summary{display:grid;grid-template-columns:160px minmax(0,1fr);column-gap:12px;row-gap:10px;align-items:center}
+                .cashbox-summary label{margin:0 !important}
+                .cashbox-summary > div,.cashbox-summary .cashbox-wallet > div{grid-column:1 / -1}
+                .cashbox-summary .cashbox-wallet{display:contents}
+                @media (max-width:575.98px){.cashbox-summary{grid-template-columns:120px minmax(0,1fr)}}
+            </style>
+            <?php } ?>
 
-            <div class="row">
+            <?php // Compact layout: Notes and the Save / Pay & Print buttons sit to the right of the summary. ?>
+            <?php if($cash_box_row){ ?><div class="cashbox-bottom"><?php } ?>
 
-                <div class="col-md-<?= $table_system_is_enabled ? '6' : '4' ?>">
+            <div class="row<?= $cash_box_row ? ' justify-content-center' : '' ?>">
+
+                <div class="<?= $cash_box_row ? 'col-md-8 col-lg-6 cashbox-summary' : 'col-md-' . $summary_col ?>">
 
                     <label>
 
@@ -752,13 +845,15 @@ require_once '../includes/sidebar.php';
                         class="form-control"
                         readonly>
 
+                <?php if(!$cash_box_row){ ?>
                 </div>
 
-                <div class="col-md-<?= $table_system_is_enabled ? '6' : '4' ?>">
+                <div class="col-md-<?= $summary_col ?>">
+                <?php } ?>
 
     <?php if($invoice_cash_box_mode){ ?>
     <?php // Cash Box: the cash handed over; Paid is worked out from it and sent hidden. ?>
-    <label for="cash_received">
+    <label for="cash_received"<?= $cash_box_row ? ' class="mt-2"' : '' ?>>
         Receive Amount
     </label>
 
@@ -807,7 +902,31 @@ require_once '../includes/sidebar.php';
         <?= $invoice_cash_box_mode ? 'For instant customers, the Receive Amount must cover the Grand Total.' : 'For instant customers, the Paid Amount must be equal to the Grand Total.'; ?>
     </div>
 
-    <?php if(!$restaurant_invoice_reference_enabled){ ?><div class="mt-2">
+    <?php if($cash_box_row && $invoice_cash_box_mode){ ?>
+    <label for="cash_return" class="mt-2">Return Amount</label>
+
+    <input
+        type="number"
+        step="0.01"
+        id="cash_return"
+        class="form-control"
+        readonly>
+
+    <input type="hidden" id="due_amount" name="due_amount">
+    <span id="due_amount_label" class="d-none"></span>
+    <?php }elseif($cash_box_row){ ?>
+    <label for="due_amount"><span id="due_amount_label">Due Amount</span></label>
+
+    <input
+        type="number"
+        step="0.01"
+        id="due_amount"
+        name="due_amount"
+        class="form-control"
+        readonly>
+    <?php } ?>
+
+    <?php if(!$restaurant_invoice_reference_enabled){ ?><div class="<?= $cash_box_row ? 'cashbox-wallet' : 'mt-2' ?>">
 
         <label>
 
@@ -849,21 +968,7 @@ require_once '../includes/sidebar.php';
 
 </div>
 
-                <?php if(!$table_system_is_enabled && $invoice_cash_box_mode){ ?><div class="col-md-4">
-
-                    <label for="cash_return">Return Amount</label>
-
-                    <input
-                        type="number"
-                        step="0.01"
-                        id="cash_return"
-                        class="form-control"
-                        readonly>
-
-                    <input type="hidden" id="due_amount" name="due_amount">
-                    <span id="due_amount_label" class="d-none"></span>
-
-                </div><?php }elseif(!$table_system_is_enabled){ ?><div class="col-md-4">
+                <?php if($cash_box_row){ ?><?php // Due / Return Amount is already in the column above. ?><?php }elseif(!$table_system_is_enabled){ ?><div class="col-md-4">
 
                     <label>
 
@@ -950,6 +1055,28 @@ require_once '../includes/sidebar.php';
 
 </div>
 
+<?php if($cash_box_row){ ?></div><?php } ?>
+
+<script>
+// Compact layout: the Due Amount row shows only when there is a due (or an advance) to show.
+// The page's own code fills #due_amount without events, so its value is checked a few times a second.
+(function () {
+    var box = document.querySelector('.cashbox-summary #due_amount');
+    if (!box || box.type === 'hidden') return;
+    var label = document.querySelector('.cashbox-summary label[for="due_amount"]');
+    var shown = null;
+    function sync() {
+        var show = Math.abs(parseFloat(box.value) || 0) > 0.004;
+        if (show === shown) return;
+        shown = show;
+        box.classList.toggle('cashbox-due-hidden', !show);
+        if (label) label.classList.toggle('cashbox-due-hidden', !show);
+    }
+    sync();
+    window.setInterval(sync, 250);
+})();
+</script>
+
         </form>
 
     </div>
@@ -959,7 +1086,6 @@ require_once '../includes/sidebar.php';
 <div class="card" id="recent-invoices-card">
     <div class="card-header d-flex align-items-center">
         <h3 class="card-title"><i class="fas fa-history mr-2"></i>Recent 5 Invoices</h3>
-        <a href="invoice_list.php" class="btn btn-sm btn-outline-primary ml-auto">View All Invoices</a>
     </div>
     <div class="card-body table-responsive p-0">
         <table class="table table-bordered table-striped mb-0">
@@ -1304,6 +1430,15 @@ if($(this).val()=="instant"){
             prependRecentInvoice(result.invoice);
             resetInvoiceFormAfterAjax();
             showInvoiceAjaxMessage(result.message + " Invoice: " + result.invoice_no, true);
+            // Sold to a Partner Shop: the invoice is on its Partner Ledger (not in the Invoice List).
+            if(result.partner){
+                const partnerBox = $("#invoiceAjaxMessage");
+                partnerBox.stop(true, true).show().append(
+                    $("<span>").text(" Added to the Partner Ledger of " + result.partner.name + ". "),
+                    $("<a class=\"btn btn-sm btn-light text-success font-weight-bold ml-1\" target=\"_blank\">").attr("href", result.partner.url).html("<i class=\"fas fa-book mr-1\"></i>Open Ledger")
+                );
+                window.setTimeout(function(){ partnerBox.fadeOut(250); }, 9000);
+            }
 
             if(currentAction === "print" && result.print_url){
                 if(printWindow && !printWindow.closed){

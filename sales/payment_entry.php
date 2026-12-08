@@ -6,6 +6,13 @@ require_once '../includes/wallet_helper.php';
 require_once '../includes/wallet_split_helper.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
+require_once '../includes/partner_shop_flag_helper.php';
+// A Partner Shop is received from on its Partner Ledger.
+partner_shop_redirect_to_ledger($conn, (int)$_SESSION['user_id'], 'customer', (int)($_GET['customer_id'] ?? 0));
+if ((int)($_GET['id'] ?? 0) > 0) {
+    $partner_invoice = mysqli_fetch_row(mysqli_query($conn, 'SELECT customer_id FROM invoices WHERE id=' . (int)$_GET['id'] . ' AND user_id=' . (int)$_SESSION['user_id'] . ' LIMIT 1'));
+    partner_shop_redirect_to_ledger($conn, (int)$_SESSION['user_id'], 'customer', (int)($partner_invoice[0] ?? 0));
+}
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';

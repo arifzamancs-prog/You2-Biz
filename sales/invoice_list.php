@@ -56,6 +56,9 @@ if($return_module_list){
     sales_return_schema($conn);
     $date_scope .= " AND COALESCE(created_by_type,'')<>'sales_refund'";
 }
+// Partner Shop invoices (Given) are on the Partner Ledger, not here.
+require_once __DIR__ . '/../includes/partner_shop_flag_helper.php';
+$date_scope .= partner_shop_exclude_sql($conn, (int)$user_id, 'customer_id', 'customer');
 // Every invoice is loaded; the list shows its first rows at once and the rest follow
 // in the background (includes/quick_load_helper.php).
 if(is_agent_user()){
@@ -115,20 +118,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
         <div class="container-fluid">
 
-            <div class="row mb-2">
-
-                <div class="col-sm-6">
-                    <h1>Invoice List</h1>
-                </div>
-
-                <div class="col-sm-6 text-right">
-                    <a href="create_invoice.php"
-                       class="btn btn-primary">
-                        Create Invoice
-                    </a>
-                </div>
-
-            </div>
+            <?php // No page title or Create Invoice button here: the sidebar has both pages. ?>
 
         </div>
     </section>

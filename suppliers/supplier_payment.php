@@ -3,6 +3,8 @@
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/company_settings_helper.php';
+// Partner Shops are paid on their Partner Ledger, so their purchases are not listed here.
+require_once '../includes/partner_shop_flag_helper.php';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
@@ -36,7 +38,7 @@ $sql = "SELECT
         LEFT JOIN suppliers s
             ON s.id = p.supplier_id
             AND s.user_id = p.user_id
-        WHERE p.user_id=?" . restaurant_catalog_scope_sql($conn, 'p') . "
+        WHERE p.user_id=?" . restaurant_catalog_scope_sql($conn, 'p') . partner_shop_exclude_sql($conn, (int)$user_id, 'p.supplier_id', 'supplier') . "
         AND p.due_amount > 0
         ORDER BY p.purchase_date DESC, p.id DESC";
 

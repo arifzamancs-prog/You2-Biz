@@ -179,7 +179,8 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('stock_sales_return', 'Sales Return', app_path('sales/sales_return.php'), 'stock_sales', 8),
         sidebar_setting_item('stock_partner_shops', 'Partner Shops', app_path('sales/partner_shops.php'), 'stock_sales', 9),
         sidebar_setting_item('supplier_list', supplier_display_text('Suppliers'), app_path('suppliers/index.php'), 'suppliers', 101),
-        sidebar_setting_item('purchases', 'Purchases', app_path('purchases/index.php'), 'suppliers', 102),
+        sidebar_setting_item('purchase_create', 'Purchase', app_path('purchases/create.php'), 'suppliers', 102),
+        sidebar_setting_item('purchases', 'Purchase List', app_path('purchases/index.php'), 'suppliers', 102),
         sidebar_setting_item('supplier_due_payment', supplier_display_text('Supplier Due Payment'), app_path('suppliers/supplier_payment.php'), 'suppliers', 103),
         sidebar_setting_item('lead_management', 'Lead Management', '', '', 110, '', $lead_management_visible),
         sidebar_setting_item('new_lead', 'New Lead', app_path('lead_management/index.php?filter=lead'), 'lead_management', 111),
@@ -650,7 +651,8 @@ function sidebar_rendered_layout($html, $conn, $user_id, $labels = [])
     mysqli_stmt_close($stmt);
     foreach (json_decode($row['layout_json'] ?? '[]', true) ?: [] as $item) $saved[$item['id']] = $item;
     $result = [];
-    $walk = function ($list, $parent = '', $section = 'MAIN') use (&$walk, &$result, $xpath, $known, $saved) {
+    $last_sort = [];
+    $walk = function ($list, $parent = '', $section = 'MAIN') use (&$walk, &$result, &$last_sort, $xpath, $known, $saved) {
         foreach ($list->childNodes as $node) {
             if (!($node instanceof DOMElement) || $node->tagName !== 'li') continue;
             if (strpos($node->getAttribute('class'), 'nav-header') !== false) {
@@ -679,9 +681,16 @@ function sidebar_rendered_layout($html, $conn, $user_id, $labels = [])
                 $item['sort'] = $match['sort'];
                 $item['visible'] = $match['visible'];
             }
-            if (isset($saved[$id])) foreach (['parent','sort','visible','section'] as $key) {
-                if (isset($saved[$id][$key])) $item[$key] = $saved[$id][$key];
+            if (isset($saved[$id])) {
+                foreach (['parent','sort','visible','section'] as $key) {
+                    if (isset($saved[$id][$key])) $item[$key] = $saved[$id][$key];
+                }
+            } elseif ($saved && $match && isset($last_sort[$parent])) {
+                // A known menu added after the layout was saved (e.g. Purchase): right after the
+                // menu drawn before it, instead of at its default place among the saved ones.
+                $item['sort'] = $last_sort[$parent] + 1;
             }
+            $last_sort[$parent] = (int)$item['sort'];
             if ($id === 'sidebar_settings') $item['visible'] = 1;
             $result[$id] = $item;
             $children = $xpath->query('./ul', $node)->item(0);

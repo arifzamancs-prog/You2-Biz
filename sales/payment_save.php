@@ -6,6 +6,7 @@ require_once '../includes/transaction_helper.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/wallet_split_helper.php';
+require_once '../includes/partner_shop_flag_helper.php';
 // Money comes in: the Cheque Payment wallet is allowed (also as a Multi-wallet part).
 $GLOBALS['wallet_list_include_cheque'] = true;
 
@@ -62,6 +63,12 @@ try{
 
     if($payment_mode === 'customer'){
         $customer_id = (int)($_POST['customer_id'] ?? 0);
+
+        // A Partner Shop is received from on its Partner Ledger (Receive from Partner) only.
+        $receiving_partner = partner_shop_for_contact($conn, $user_id, 'customer', $customer_id);
+        if($receiving_partner && $receiving_partner['id'] !== $return_partner_id){
+            throw new Exception(partner_shop_payment_message($receiving_partner, 'customer'));
+        }
 
         $sql = "SELECT id, customer_name
                 FROM customers
@@ -323,7 +330,10 @@ try{
             $remaining_amount -= $pay_amount;
         }
 
-        $wallet_note = 'Customer Due Collection - ' . $customer['customer_name'];
+        // A Partner Shop's money shows as the partner's in the wallet's transactions.
+        $wallet_note = $receiving_partner
+            ? 'Partner: ' . $receiving_partner['name'] . ' - Received'
+            : 'Customer Due Collection - ' . $customer['customer_name'];
         $wallet_reference_id = $first_payment_id > 0 ? $first_payment_id : $customer_id;
 
     }else{
@@ -343,6 +353,11 @@ try{
 
         if(!$invoice){
             throw new Exception("Invoice Not Found");
+        }
+
+        // A Partner Shop's invoice is received on its Partner Ledger.
+        if(($invoice_partner = partner_shop_for_contact($conn, $user_id, 'customer', (int)$invoice['customer_id'])) && $invoice_partner['id'] !== $return_partner_id){
+            throw new Exception(partner_shop_payment_message($invoice_partner, 'customer'));
         }
 
         if($amount > (float)$invoice['due_amount']){

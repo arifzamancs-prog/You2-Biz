@@ -18,6 +18,11 @@ if($_SERVER['REQUEST_METHOD']!='POST'){
 
 $purchase_id = (int)$_POST['purchase_id'];
 
+// A Partner Shop's purchase is paid on its Partner Ledger (Pay Partner), never here.
+require_once '../includes/partner_shop_flag_helper.php';
+$partner_purchase = mysqli_fetch_row(mysqli_query($conn, 'SELECT supplier_id FROM purchases WHERE id=' . $purchase_id . ' AND user_id=' . (int)$user_id . ' LIMIT 1'));
+partner_shop_redirect_to_ledger($conn, (int)$user_id, 'supplier', (int)($partner_purchase[0] ?? 0));
+
 $amount = (float)$_POST['amount'];
 
 $payment_wallet_id = (int)$_POST['payment_wallet_id'];

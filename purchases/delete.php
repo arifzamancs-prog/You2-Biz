@@ -33,6 +33,11 @@ mysqli_begin_transaction($conn);
 
 try{
 
+// Part of a Partner Shop settlement: deleting it would undo only one side of the settlement.
+require_once '../includes/partner_shop_flag_helper.php';
+if(($settle_lock = partner_settlement_lock_message($conn, (int)$user_id, 'purchase', $purchase_id)) !== ''){
+    throw new Exception($settle_lock);
+}
 if(($_SESSION['company_type'] ?? '') !== 'Housing' && !fifo_inventory_purchase_is_editable($conn, $purchase_id)){
     throw new Exception("This purchase already affected FIFO stock usage. Delete is not allowed.");
 }

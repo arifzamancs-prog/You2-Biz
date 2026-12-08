@@ -12,19 +12,14 @@ ensure_supplier_code_column($conn);
 ensure_contact_note_column($conn, 'suppliers', 'supplier_note');
 $next_supplier_code = supplier_code_suggest($conn, (int)$_SESSION['user_id']);
 
-$recent_vendors = [];
-$recent_stmt = mysqli_prepare($conn, 'SELECT supplier_code, supplier_name, phone, email FROM suppliers WHERE user_id=?' . restaurant_catalog_scope_sql($conn) . ' ORDER BY id DESC LIMIT 5');
-mysqli_stmt_bind_param($recent_stmt, 'i', $_SESSION['user_id']);
-mysqli_stmt_execute($recent_stmt);
-$recent_result = mysqli_stmt_get_result($recent_stmt);
-while ($recent_vendor = mysqli_fetch_assoc($recent_result)) {
-    $recent_vendors[] = $recent_vendor;
-}
-mysqli_stmt_close($recent_stmt);
+// ?modal=1: only the form, loaded into the Add popup on the vendor list (suppliers/index.php).
+$vendor_modal = isset($_GET['modal']);
 
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+if (!$vendor_modal) {
+    require_once '../includes/header.php';
+    require_once '../includes/navbar.php';
+    require_once '../includes/sidebar.php';
+}
 
 ?>
 
@@ -34,6 +29,7 @@ require_once '../includes/sidebar.php';
     .vendor-form label{margin-bottom:.2rem}
 </style>
 
+<?php if (!$vendor_modal) { ?>
 <div class="card">
 
     <div class="card-header py-2">
@@ -47,6 +43,7 @@ require_once '../includes/sidebar.php';
     </div>
 
 <div class="card-body py-3">
+<?php } ?>
 
         <?php if(isset($_SESSION['error'])){ ?>
 
@@ -65,6 +62,9 @@ require_once '../includes/sidebar.php';
             action="save.php"
             id="vendor-create-form"
             class="vendor-form">
+
+            <?php // The popup's form arrives after the page loaded, so it carries its own form token. ?>
+            <?php if ($vendor_modal && function_exists('stock_csrf_token')) { ?><input type="hidden" name="stock_csrf" value="<?= htmlspecialchars(stock_csrf_token()); ?>"><?php } ?>
 
             <div class="row">
 
@@ -114,44 +114,22 @@ require_once '../includes/sidebar.php';
 
             </button>
 
+            <?php if ($vendor_modal) { ?>
+            <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button>
+            <?php } else { ?>
             <a href="index.php" class="btn btn-secondary">Back</a>
+            <?php } ?>
 
         </form>
 
-        <hr class="my-4">
-        <h5 class="mb-3"><?= supplier_display_text('Last 5 Suppliers'); ?></h5>
-        <div class="table-responsive">
-            <table class="table table-bordered table-sm mb-0">
-                <thead>
-                    <tr>
-                        <th><?= htmlspecialchars(supplier_code_label()); ?></th>
-                        <th><?= supplier_display_text('Supplier Name'); ?></th>
-                        <th>Phone</th>
-                        <th>Email</th>
-                    </tr>
-                </thead>
-                <tbody id="recent-vendors-list">
-                    <?php if (!$recent_vendors) { ?>
-                        <tr class="recent-vendors-empty"><td colspan="4" class="text-center text-muted"><?= supplier_display_text('No suppliers found.'); ?></td></tr>
-                    <?php } ?>
-                    <?php foreach ($recent_vendors as $recent_vendor) { ?>
-                        <tr>
-                            <td><?= htmlspecialchars($recent_vendor['supplier_code'] ?: '-'); ?></td>
-                            <td><?= htmlspecialchars($recent_vendor['supplier_name']); ?></td>
-                            <td><?= htmlspecialchars($recent_vendor['phone'] ?: '-'); ?></td>
-                            <td><?= htmlspecialchars($recent_vendor['email'] ?: '-'); ?></td>
-                        </tr>
-                    <?php } ?>
-                </tbody>
-            </table>
-        </div>
-
+<?php if (!$vendor_modal) { ?>
     </div>
 
 </div>
 
 <?php
 require_once '../includes/footer.php';
+}
 ?>
 <script>
 (function(){
@@ -178,20 +156,10 @@ require_once '../includes/footer.php';
             message.innerHTML = '<div class="alert alert-' + (result.success ? 'success' : 'danger') + '"></div>';
             message.firstChild.textContent = result.message || 'Unable to save vendor.';
             if (result.success) {
-                if (result.supplier) {
-                    const list = document.getElementById('recent-vendors-list');
-                    if (list) {
-                        const empty = list.querySelector('.recent-vendors-empty');
-                        if (empty) empty.remove();
-                        const row = document.createElement('tr');
-                        [result.supplier.code || '-', result.supplier.name || '-', result.supplier.phone || '-', result.supplier.email || '-'].forEach(function(value){
-                            const cell = document.createElement('td');
-                            cell.textContent = value;
-                            row.appendChild(cell);
-                        });
-                        list.prepend(row);
-                        while (list.rows.length > 5) list.deleteRow(-1);
-                    }
+                // In the popup on the vendor list: the list reloads with the new vendor.
+                if (form.closest('.modal')) {
+                    window.setTimeout(function(){ window.location.reload(); }, 700);
+                    return;
                 }
                 form.reset();
                 // The Note switch goes back to off and hides its box.

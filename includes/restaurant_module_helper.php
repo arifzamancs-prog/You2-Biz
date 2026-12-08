@@ -19,7 +19,8 @@ function restaurant_module_menu($label, $items)
         ],
         'Suppliers' => [
             ['suppliers/index.php', 'Suppliers'],
-            ['purchases/index.php', 'Purchases'],
+            ['purchases/create.php', 'Purchase'],
+            ['purchases/index.php', 'Purchase List'],
             ['suppliers/supplier_payment.php', 'Supplier Due Payment'],
             ['suppliers/supplier_payment_history.php', 'Due Payment History'],
         ],

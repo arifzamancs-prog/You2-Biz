@@ -99,7 +99,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pay')
     }
 }
 
+// Settle: what you owe and what they owe, cleared against each other (no wallet money moves).
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['settle', 'settle_undo'], true)) {
+    if (!$can_pay) {
+        $message = 'Settle with this partner from its own branch.';
+    } else {
+        mysqli_begin_transaction($conn);
+        try {
+            if ($_POST['action'] === 'settle') {
+                $settle_no = partner_shop_settle($conn, $user_id, $branch_id, $partner, $_POST['amount'] ?? 0, $_POST['note'] ?? '');
+                $_SESSION['partner_success'] = 'Settled (' . $settle_no . '): both dues went down by BDT ' . number_format(round((float)($_POST['amount'] ?? 0), 2), 2) . '. No wallet money moved.';
+            } else {
+                $settle_no = partner_shop_settle_undo($conn, $user_id, $partner, (int)($_POST['settlement_id'] ?? 0));
+                $_SESSION['partner_success'] = 'Settlement ' . $settle_no . ' undone: both dues are back as they were.';
+            }
+            mysqli_commit($conn);
+            header('Location: partner_ledger.php?id=' . $partner_id);
+            exit;
+        } catch (Throwable $e) {
+            mysqli_rollback($conn);
+            $message = $e->getMessage();
+        }
+    }
+}
+
 $balance = partner_shop_balances($conn, $user_id, $partner);
+$settle_limit = partner_shop_settle_limit($conn, $user_id, $partner);
 $rows = partner_shop_ledger_rows($conn, $user_id, $partner);
 $profit_rows = partner_shop_profit_rows($conn, $user_id, $partner);
 $profit_total = array_sum(array_column($profit_rows, 'profit'));
@@ -146,7 +171,7 @@ require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 
-$type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 'Received' => 'success', 'Opening Due' => 'secondary'];
+$type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 'Received' => 'success', 'Opening Due' => 'secondary', 'Settled' => 'dark'];
 ?>
 
 <style>
@@ -188,12 +213,12 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
         <div class="row">
             <div class="col-md-4 mb-2"><div class="partner-stat">
                 <small>Brought from them</small><strong><?= number_format($balance['brought'], 2); ?></strong>
-                <small>Paid to them: <?= number_format($balance['paid'], 2); ?></small>
+                <small>Paid to them: <?= number_format($balance['paid'], 2); ?><?= $balance['settled'] > 0 ? ' · Settled: ' . number_format($balance['settled'], 2) : ''; ?></small>
                 <small class="text-danger font-weight-bold">You owe: <?= number_format($balance['we_owe'], 2); ?></small>
             </div></div>
             <div class="col-md-4 mb-2"><div class="partner-stat">
                 <small>Given to them</small><strong><?= number_format($balance['given'], 2); ?></strong>
-                <small>Received from them: <?= number_format($balance['received'], 2); ?></small>
+                <small>Received from them: <?= number_format($balance['received'], 2); ?><?= $balance['settled'] > 0 ? ' · Settled: ' . number_format($balance['settled'], 2) : ''; ?></small>
                 <small class="text-success font-weight-bold">They owe: <?= number_format($balance['they_owe'], 2); ?></small>
             </div></div>
             <div class="col-md-4 mb-2"><div class="partner-stat">
@@ -211,6 +236,9 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
             <?php } ?>
             <?php if ($balance['they_owe'] > 0) { ?>
                 <button type="button" class="btn btn-success btn-sm" data-toggle="collapse" data-target="#partner-receive-box"><i class="fas fa-hand-holding-usd mr-1"></i>Receive from Partner</button>
+            <?php } ?>
+            <?php if ($can_pay && $settle_limit > 0) { ?>
+                <button type="button" class="btn btn-dark btn-sm" data-toggle="collapse" data-target="#partner-settle-box" title="Clear what you owe against what they owe, without money"><i class="fas fa-balance-scale mr-1"></i>Settle</button>
             <?php } ?>
             <?php if ($can_pay) { ?>
                 <button type="button" class="btn btn-warning btn-sm" data-toggle="collapse" data-target="#partner-bring-box"><i class="fas fa-dolly mr-1"></i>Bring Product (Stock In)</button>
@@ -255,7 +283,9 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                     <div class="col-md-6"><div class="form-group mb-2"><label class="mb-1" for="bring_note">Note</label><input type="text" name="note" id="bring_note" class="form-control" maxlength="255" value="<?= htmlspecialchars((string)($bring_post['note'] ?? '')); ?>"></div></div>
                 </div>
                 <button type="submit" class="btn btn-warning btn-sm"><i class="fas fa-check mr-1"></i>Save Stock In</button>
-                <small class="text-muted ml-2">The product goes into this branch's stock; you owe the partner its cost until it is paid.</small>
+                <?php // The branch the stock goes into: the selected branch (the partner's own; see partner_shop_bring). ?>
+                <span class="badge badge-light border ml-2 px-2 py-1" style="font-size:.85rem"><i class="fas fa-warehouse mr-1 text-warning"></i>Stock goes into: <strong><?= htmlspecialchars($bring_branch_names[(int)$branch_id] ?? ('Branch #' . (int)$branch_id)); ?></strong></span>
+                <small class="text-muted ml-2">You owe the partner its cost until it is paid.</small>
             </form>
         </div>
         <script>
@@ -498,6 +528,21 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
         </div>
         <?php } ?>
 
+        <?php if ($can_pay && $settle_limit > 0) { ?>
+        <div id="partner-settle-box" class="collapse<?= ($_POST['action'] ?? '') === 'settle' && $message !== '' ? ' show' : ''; ?> mt-3">
+            <form method="post" class="border rounded p-3 bg-light" autocomplete="off">
+                <input type="hidden" name="action" value="settle">
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-balance-scale mr-1"></i>Settle with <?= htmlspecialchars($partner['name']); ?></h6>
+                <p class="small text-muted mb-2">You owe them <strong><?= number_format($balance['we_owe'], 2); ?></strong> and they owe you <strong><?= number_format($balance['they_owe'], 2); ?></strong>. Settling clears the same amount from both dues; no wallet money moves. Pay or receive only what is left.</p>
+                <div class="row">
+                    <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1">Amount</label><input type="number" step="0.01" min="0.01" max="<?= htmlspecialchars(number_format($settle_limit, 2, '.', '')); ?>" name="amount" class="form-control" value="<?= htmlspecialchars(number_format($settle_limit, 2, '.', '')); ?>" required><small class="form-text text-muted">Up to <?= number_format($settle_limit, 2); ?></small></div></div>
+                    <div class="col-md-9"><div class="form-group mb-2"><label class="mb-1">Note</label><input type="text" name="note" class="form-control" maxlength="200" placeholder="Optional"></div></div>
+                </div>
+                <button type="submit" class="btn btn-dark btn-sm" onclick="return confirm('Settle this amount? Both dues go down by it; no money moves.');"><i class="fas fa-check mr-1"></i>Save Settlement</button>
+            </form>
+        </div>
+        <?php } ?>
+
         <?php if ($can_pay && $balance['we_owe'] > 0) { ?>
         <div id="partner-pay-box" class="collapse<?= $message_type === 'danger' && $message !== '' && !$bring_failed ? ' show' : ''; ?> mt-3">
             <form method="post" class="border rounded p-3 bg-light" autocomplete="off">
@@ -546,15 +591,22 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                         <td><span class="badge badge-<?= $type_badges[$row['type']] ?? 'secondary'; ?>"><?= htmlspecialchars($row['type']); ?></span></td>
                         <td class="ledger-ref"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>" target="_blank" title="Print"><i class="fas fa-print mr-1 small"></i><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
                         <td class="ledger-details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
-                        <td class="amount"><?= abs($row['we_owe']) > 0.004 ? ($row['we_owe'] > 0 ? '+' : '−') . number_format(abs($row['we_owe']), 2) : ''; ?></td>
-                        <td class="amount"><?= abs($row['they_owe']) > 0.004 ? ($row['they_owe'] > 0 ? '+' : '−') . number_format(abs($row['they_owe']), 2) : ''; ?></td>
+                        <?php // ▲ red: the due grew; ▼ green: it went down. data-order keeps sorting by the amount. ?>
+                        <td class="amount" data-order="<?= number_format((float)$row['we_owe'], 2, '.', ''); ?>"><?= partner_owe_change_html($row['we_owe']); ?></td>
+                        <td class="amount" data-order="<?= number_format((float)$row['they_owe'], 2, '.', ''); ?>"><?= partner_owe_change_html($row['they_owe']); ?></td>
                         <td class="amount <?= $row['net'] > 0.004 ? 'text-success' : ($row['net'] < -0.004 ? 'text-danger' : ''); ?>"><?= abs($row['net']) < 0.005 ? '0.00' : ($row['net'] > 0 ? 'They owe ' : 'You owe ') . number_format(abs($row['net']), 2); ?></td>
                         <td class="text-center">
                             <?php
                             // Del works only from this partner's branch, for those who may change records,
                             // and when the record itself may be deleted; otherwise the button is greyed out.
                             $delete_reason = !$can_pay ? 'Delete from this partner\'s own branch.' : (string)($row['delete_reason'] ?? '');
-                            if ($delete_reason === '' && ($row['delete_url'] ?? '') !== '') { ?>
+                            if (!empty($row['settlement_id']) && $can_pay) { ?>
+                                <form method="post" class="d-inline" onsubmit="return confirm('Undo settlement <?= htmlspecialchars($row['ref']); ?>? Both dues come back as they were.');">
+                                    <input type="hidden" name="action" value="settle_undo">
+                                    <input type="hidden" name="settlement_id" value="<?= (int)$row['settlement_id']; ?>">
+                                    <button type="submit" class="btn btn-outline-dark btn-sm" title="Undo this settlement">Undo</button>
+                                </form>
+                            <?php } elseif ($delete_reason === '' && ($row['delete_url'] ?? '') !== '') { ?>
                                 <a href="<?= htmlspecialchars($row['delete_url']); ?>" class="btn btn-danger btn-sm" title="Delete" onclick="return confirm('Delete this <?= htmlspecialchars(strtolower($row['type'])); ?> entry (<?= htmlspecialchars($row['ref']); ?>)? Stock and wallet balances are reversed.');">Del</a>
                             <?php } else { ?>
                                 <span class="d-inline-block" tabindex="0" title="<?= htmlspecialchars($delete_reason !== '' ? $delete_reason : 'Cannot be deleted.'); ?>"><button type="button" class="btn btn-secondary btn-sm" disabled style="pointer-events:none">Del</button></span>
@@ -602,7 +654,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
 <?php
 $page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner-ledger td{white-space:normal;word-break:break-word}#partner-ledger .amount{text-align:right}#partner-ledger th.ledger-ref,#partner-ledger td.ledger-ref{white-space:nowrap;word-break:normal}</style><script>$(function(){
     // Pay, Receive, Bring and Give: opening one form closes the others.
-    var partnerBoxes = $("#partner-pay-box, #partner-receive-box, #partner-bring-box, #partner-give-box");
+    var partnerBoxes = $("#partner-pay-box, #partner-receive-box, #partner-bring-box, #partner-give-box, #partner-settle-box");
     partnerBoxes.on("show.bs.collapse", function (event) { if (event.target !== this) return; partnerBoxes.not(this).filter(".show").collapse("hide"); });
 });
 $(function(){ if (!$.fn.DataTable) return;
@@ -610,7 +662,7 @@ $(function(){ if (!$.fn.DataTable) return;
         dom: "<\"row align-items-center\"<\"col-sm-4\"l><\"col-sm-4 text-center ledger-type-slot\"><\"col-sm-4\"f>>rt<\"row\"<\"col-sm-5\"i><\"col-sm-7\"p>>"});
     // Type filter between Show and Search: only Brought, Paid, Given, Received or Opening Due rows.
     var typeFilter = $("<select class=\"form-control form-control-sm d-inline-block w-auto\"><option value=\"\">All types</option></select>");
-    ["Brought", "Paid", "Given", "Received", "Opening Due"].forEach(function (type) { typeFilter.append($("<option>").val(type).text(type)); });
+    ["Brought", "Paid", "Given", "Received", "Opening Due", "Settled"].forEach(function (type) { typeFilter.append($("<option>").val(type).text(type)); });
     $(".ledger-type-slot").append($("<label class=\"mb-0\">Type: </label>").append(typeFilter));
     typeFilter.on("change", function () { var type = this.value; ledger.column(1).search(type ? "^" + $.fn.dataTable.util.escapeRegex(type) + "$" : "", true, false).draw();
         // Print follows the chosen type.

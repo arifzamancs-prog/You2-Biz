@@ -23,6 +23,13 @@ if($payment_id <= 0){
     exit;
 }
 
+// A Partner Shop settlement is undone on its Partner Ledger, both sides together.
+require_once '../includes/partner_shop_flag_helper.php';
+if(($settle_lock = partner_settlement_lock_message($conn, $user_id, 'supplier_payment', $payment_id)) !== ''){
+    header('Location:supplier_payment.php?error=' . urlencode($settle_lock));
+    exit;
+}
+
 ensure_expense_support_tables($conn, $user_id);
 ensure_recycle_bin_table($conn); // before the transaction (CREATE TABLE would commit it)
 mysqli_begin_transaction($conn);

@@ -44,6 +44,22 @@ function ensure_partner_shop_schema($conn, $user_id)
         UNIQUE KEY uq_partner_customer (user_id, customer_id),
         KEY idx_partner_branch (user_id, branch_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // Settle: what you owe a partner and what it owes you, cleared against each other (no cash).
+    mysqli_query($conn, "CREATE TABLE IF NOT EXISTS partner_settlements (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        branch_id INT NOT NULL DEFAULT 0,
+        partner_id INT NOT NULL,
+        settle_no VARCHAR(50) NOT NULL,
+        amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+        settle_date DATE NOT NULL,
+        note VARCHAR(255) NULL,
+        supplier_payment_ids TEXT NULL,
+        customer_payment_ids TEXT NULL,
+        created_by INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_partner_settlement (user_id, partner_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     // Secret key of the partner's public ledger link (no login needed to open it).
     $share_column = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops LIKE 'share_token'");
     if ($share_column && mysqli_num_rows($share_column) === 0) {
@@ -249,14 +265,17 @@ function partner_shop_balances($conn, $user_id, array $partner)
     $sales += (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}"))[0];
     $received = (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM customer_payments WHERE user_id={$user_id} AND customer_id={$customer_id}"))[0];
     $they_owe = round($sales - $received, 2);
+    // Settled amounts lower both dues without cash: shown apart from Paid / Received.
+    $settled = partner_shop_settled_total($conn, $user_id, (int)$partner['id']);
 
     return [
         'brought' => $brought,
-        'paid' => round($brought - $we_owe, 2),
+        'paid' => round($brought - $we_owe - $settled, 2),
         'we_owe' => $we_owe,
         'given' => round($sales, 2),
-        'received' => round($received, 2),
+        'received' => round($received - $settled, 2),
         'they_owe' => $they_owe,
+        'settled' => $settled,
         'net' => round($they_owe - $we_owe, 2),
     ];
 }
@@ -294,9 +313,11 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             'ref' => $row['purchase_no'], 'ref_url' => app_path('purchases/print_purchase.php') . '?id=' . (int)$row['id'],
             'details' => $items_text("SELECT p.product_name, pi.variant_name, pi.quantity FROM purchase_items pi INNER JOIN products p ON p.id=pi.product_id WHERE pi.purchase_id=" . (int)$row['id']),
             'we_owe' => (float)$row['total_amount'], 'they_owe' => 0.0,
-        ] + ($purchase_editable
-            ? $delete(app_path('purchases/delete.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id)
-            : $no_delete('Some of these products are already sold, so this purchase cannot be deleted.'));
+        ] + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'purchase', (int)$row['id'])) !== ''
+            ? $no_delete($settle_lock)
+            : ($purchase_editable
+                ? $delete(app_path('purchases/delete.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id)
+                : $no_delete('Some of these products are already sold, so this purchase cannot be deleted.')));
         // Paid on the purchase itself (not through a due payment).
         $paid_at_purchase = (float)$row['paid_amount'] - (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM supplier_payments WHERE user_id={$user_id} AND purchase_id=" . (int)$row['id']))[0];
         if ($paid_at_purchase > 0.004) {
@@ -305,7 +326,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         }
     }
 
-    $result = mysqli_query($conn, "SELECT sp.id, sp.purchase_id, sp.amount, sp.payment_date, sp.created_at, sp.note, p.purchase_no, w.wallet_name FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id}");
+    $result = mysqli_query($conn, "SELECT sp.id, sp.purchase_id, sp.amount, sp.payment_date, sp.created_at, sp.note, p.purchase_no, w.wallet_name FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id} AND COALESCE(sp.note, '') NOT LIKE 'Partner settlement PSET-%'");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $details = trim(($row['wallet_name'] ? 'From ' . $row['wallet_name'] : '') . (trim((string)$row['note']) !== '' ? ' — ' . trim((string)$row['note']) : ''), ' —');
         $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => (string)$row['purchase_no'], 'ref_url' => app_path('suppliers/print_payment_voucher.php') . '?id=' . (int)$row['id'], 'details' => $details, 'we_owe' => -(float)$row['amount'], 'they_owe' => 0.0]
@@ -321,9 +342,11 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             'ref' => $row['invoice_no'], 'ref_url' => app_path('sales/print_invoice.php') . '?id=' . (int)$row['id'],
             'details' => $items_text("SELECT p.product_name, ii.variant_name, ii.quantity FROM invoice_items ii INNER JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=" . (int)$row['id']),
             'we_owe' => 0.0, 'they_owe' => (float)$row['total_amount'],
-        ] + ($invoice_editable
+        ] + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'invoice', (int)$row['id'])) !== ''
+            ? $no_delete($settle_lock)
+            : ($invoice_editable
             ? $delete(app_path('sales/delete_invoice.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id)
-            : $no_delete(function_exists('customer_invoice_modify_lock_message') ? customer_invoice_modify_lock_message() : 'This invoice cannot be deleted.'));
+            : $no_delete(function_exists('customer_invoice_modify_lock_message') ? customer_invoice_modify_lock_message() : 'This invoice cannot be deleted.')));
     }
 
     $result = mysqli_query($conn, "SELECT amount, created_at FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}");
@@ -332,7 +355,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             + $no_delete('An opening due cannot be deleted here.');
     }
 
-    $result = mysqli_query($conn, "SELECT cp.amount, cp.payment_date, cp.created_at, cp.receipt_no, cp.note, i.id AS invoice_id, i.invoice_no FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id}");
+    $result = mysqli_query($conn, "SELECT cp.amount, cp.payment_date, cp.created_at, cp.receipt_no, cp.note, i.id AS invoice_id, i.invoice_no FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id} AND COALESCE(cp.receipt_no, '') NOT LIKE 'PSET-%'");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $ref = trim((string)($row['receipt_no'] ?? '')) !== '' ? (string)$row['receipt_no'] : (string)($row['invoice_no'] ?? '');
         $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => trim((string)($row['receipt_no'] ?? '')) !== ''
@@ -341,6 +364,17 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             + $no_delete(trim((string)($row['receipt_no'] ?? '')) === '' && trim((string)($row['invoice_no'] ?? '')) !== ''
                 ? 'Received with invoice ' . $row['invoice_no'] . ': edit or delete that invoice instead.'
                 : 'A received payment cannot be deleted here.');
+    }
+
+    // Settle: one row, both dues down by the amount (no money moved). Undo reverses it.
+    if (partner_shop_settlement_table_exists($conn)) {
+        $result = mysqli_query($conn, "SELECT id, settle_no, amount, settle_date, note, created_at FROM partner_settlements WHERE user_id={$user_id} AND partner_id={$partner_id}");
+        while ($result && ($row = mysqli_fetch_assoc($result))) {
+            $details = 'Both dues cleared against each other (no cash)' . (trim((string)$row['note']) !== '' ? ' — ' . trim((string)$row['note']) : '');
+            $rows[] = ['date' => $row['settle_date'], 'sort' => $row['created_at'], 'type' => 'Settled', 'ref' => $row['settle_no'], 'ref_url' => '', 'details' => $details,
+                'we_owe' => -(float)$row['amount'], 'they_owe' => -(float)$row['amount'], 'settlement_id' => (int)$row['id']]
+                + $no_delete('Use Undo to reverse this settlement.');
+        }
     }
 
     usort($rows, function ($a, $b) {
@@ -458,6 +492,189 @@ function partner_shop_bring($conn, $user_id, $branch_id, array $partner, $produc
  * Pay the partner in cash from one wallet of the branch: its due purchases are cleared oldest
  * first, each part saved as a normal vendor due payment. Call inside a transaction.
  */
+function partner_shop_settlement_table_exists($conn)
+{
+    static $exists = null;
+    if ($exists === null) {
+        $table = mysqli_query($conn, "SHOW TABLES LIKE 'partner_settlements'");
+        $exists = $table && mysqli_num_rows($table) > 0;
+    }
+    return $exists;
+}
+
+function partner_shop_settled_total($conn, $user_id, $partner_id)
+{
+    if (!partner_shop_settlement_table_exists($conn)) return 0.0;
+    $result = mysqli_query($conn, 'SELECT COALESCE(SUM(amount),0) FROM partner_settlements WHERE user_id=' . (int)$user_id . ' AND partner_id=' . (int)$partner_id);
+    return round((float)($result ? mysqli_fetch_row($result)[0] : 0), 2);
+}
+
+// Purchases from the partner still due, and its invoices / opening dues still due (oldest first),
+// locked for the settlement.
+function partner_shop_open_dues($conn, $user_id, array $partner)
+{
+    $user_id = (int)$user_id;
+    $supplier_id = (int)$partner['supplier_id'];
+    $customer_id = (int)$partner['customer_id'];
+    $result = mysqli_query($conn, "SELECT id, purchase_no, paid_amount, due_amount FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id} AND due_amount>0 ORDER BY purchase_date ASC, id ASC FOR UPDATE");
+    $purchases = $result ? mysqli_fetch_all($result, MYSQLI_ASSOC) : [];
+    $entries = [];
+    $result = mysqli_query($conn, "SELECT id, branch_id, invoice_no AS ref, invoice_date AS entry_date, paid_amount, due_amount FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND accounting_status='posted' AND due_amount>0 FOR UPDATE");
+    while ($result && ($row = mysqli_fetch_assoc($result))) $entries[] = ['type' => 'invoice'] + $row;
+    $result = mysqli_query($conn, "SELECT id, branch_id, due_no AS ref, entry_date, paid_amount, due_amount FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id} AND due_amount>0 FOR UPDATE");
+    while ($result && ($row = mysqli_fetch_assoc($result))) $entries[] = ['type' => 'opening_due'] + $row;
+    usort($entries, static fn($a, $b) => [(string)$a['entry_date'], (int)$a['id']] <=> [(string)$b['entry_date'], (int)$b['id']]);
+    return [$purchases, $entries];
+}
+
+// The most that can be settled now: the smaller of the two dues.
+function partner_shop_settle_limit($conn, $user_id, array $partner)
+{
+    $user_id = (int)$user_id;
+    $we_owe = (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(due_amount),0) FROM purchases WHERE user_id={$user_id} AND supplier_id=" . (int)$partner['supplier_id'] . " AND due_amount>0"))[0];
+    $they_owe = (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(due_amount),0) FROM invoices WHERE user_id={$user_id} AND customer_id=" . (int)$partner['customer_id'] . " AND accounting_status='posted' AND due_amount>0"))[0];
+    $they_owe += (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(due_amount),0) FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id=" . (int)$partner['customer_id'] . " AND due_amount>0"))[0];
+    return round(max(0, min($we_owe, $they_owe)), 2);
+}
+
+/*
+ * Settle: clear $amount of what you owe the partner against the same amount of what it owes you.
+ * Vendor side: payments on its purchases (oldest first) with no wallet; customer side: payments
+ * on its invoices / opening dues (oldest first). No wallet, no expense: no money moved.
+ * Call inside a transaction (after ensure_partner_shop_schema). Returns the settlement number.
+ */
+function partner_shop_settle($conn, $user_id, $branch_id, array $partner, $amount, $note = '')
+{
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $amount = round((float)$amount, 2);
+    if (!is_finite($amount) || $amount <= 0) throw new RuntimeException('Enter the amount to settle.');
+    [$purchases, $entries] = partner_shop_open_dues($conn, $user_id, $partner);
+    $we_owe = round(array_sum(array_map(static fn($p) => (float)$p['due_amount'], $purchases)), 2);
+    $they_owe = round(array_sum(array_map(static fn($e) => (float)$e['due_amount'], $entries)), 2);
+    $limit = round(min($we_owe, $they_owe), 2);
+    if ($limit <= 0) throw new RuntimeException('Nothing to settle: one side owes nothing.');
+    if ($amount > $limit + 0.004) throw new RuntimeException('You can settle up to BDT ' . number_format($limit, 2) . ' (the smaller of the two dues).');
+
+    $settle_no = generate_short_unique_txn_no($conn, 'PSET');
+    $note = trim(mb_substr((string)$note, 0, 200));
+    $text = partner_settlement_note($settle_no) . ($note !== '' ? ' - ' . $note : '');
+    $date = date('Y-m-d');
+    $supplier_id = (int)$partner['supplier_id'];
+    $customer_id = (int)$partner['customer_id'];
+    $no_wallet = 0;
+
+    // What you owe: purchases, oldest first.
+    $supplier_ids = [];
+    $left = $amount;
+    foreach ($purchases as $purchase) {
+        if ($left <= 0.004) break;
+        $part = round(min($left, (float)$purchase['due_amount']), 2);
+        $left = round($left - $part, 2);
+        $paid = round((float)$purchase['paid_amount'] + $part, 2);
+        $due = round((float)$purchase['due_amount'] - $part, 2);
+        $status = $due <= 0.004 ? 'paid' : 'partial';
+        $purchase_id = (int)$purchase['id'];
+        $stmt = mysqli_prepare($conn, 'UPDATE purchases SET paid_amount=?, due_amount=?, payment_status=? WHERE id=? AND user_id=?');
+        mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $purchase_id, $user_id);
+        mysqli_stmt_execute($stmt);
+        $stmt = mysqli_prepare($conn, 'INSERT INTO supplier_payments (branch_id, user_id, supplier_id, purchase_id, wallet_id, amount, payment_date, note) VALUES (?,?,?,?,?,?,?,?)');
+        mysqli_stmt_bind_param($stmt, 'iiiiidss', $branch_id, $user_id, $supplier_id, $purchase_id, $no_wallet, $part, $date, $text);
+        if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The settlement could not be saved.');
+        $supplier_ids[] = (int)mysqli_insert_id($conn);
+    }
+
+    // What they owe: invoices and opening dues, oldest first.
+    $customer_ids = [];
+    $left = $amount;
+    foreach ($entries as $entry) {
+        if ($left <= 0.004) break;
+        $part = round(min($left, (float)$entry['due_amount']), 2);
+        $left = round($left - $part, 2);
+        $paid = round((float)$entry['paid_amount'] + $part, 2);
+        $due = round((float)$entry['due_amount'] - $part, 2);
+        $status = $due <= 0.004 ? 'paid' : 'partial';
+        $due = max(0, $due);
+        $entry_id = (int)$entry['id'];
+        $entry_branch = (int)$entry['branch_id'] > 0 ? (int)$entry['branch_id'] : $branch_id;
+        $invoice_id = $entry['type'] === 'invoice' ? $entry_id : null;
+        $opening_id = $entry['type'] === 'invoice' ? null : $entry_id;
+        $stmt = mysqli_prepare($conn, 'INSERT INTO customer_payments (branch_id, user_id, customer_id, invoice_id, opening_due_id, amount, payment_date, note, receipt_no) VALUES (?,?,?,?,?,?,?,?,?)');
+        mysqli_stmt_bind_param($stmt, 'iiiiidsss', $entry_branch, $user_id, $customer_id, $invoice_id, $opening_id, $part, $date, $text, $settle_no);
+        if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The settlement could not be saved.');
+        $customer_ids[] = (int)mysqli_insert_id($conn);
+        if ($entry['type'] === 'invoice') {
+            $stmt = mysqli_prepare($conn, 'UPDATE invoices SET paid_amount=?, due_amount=?, payment_status=? WHERE id=? AND user_id=?');
+        } else {
+            $stmt = mysqli_prepare($conn, 'UPDATE customer_opening_dues SET paid_amount=?, due_amount=?, status=? WHERE id=? AND user_id=?');
+        }
+        mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $entry_id, $user_id);
+        mysqli_stmt_execute($stmt);
+    }
+
+    $partner_id = (int)$partner['id'];
+    $created_by = (int)($_SESSION['login_user_id'] ?? $user_id);
+    $supplier_json = json_encode($supplier_ids);
+    $customer_json = json_encode($customer_ids);
+    $stmt = mysqli_prepare($conn, 'INSERT INTO partner_settlements (user_id, branch_id, partner_id, settle_no, amount, settle_date, note, supplier_payment_ids, customer_payment_ids, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    mysqli_stmt_bind_param($stmt, 'iiisdssssi', $user_id, $branch_id, $partner_id, $settle_no, $amount, $date, $note, $supplier_json, $customer_json, $created_by);
+    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The settlement could not be saved.');
+    return $settle_no;
+}
+
+// Undo a settlement: both dues come back exactly as they were. Call inside a transaction.
+function partner_shop_settle_undo($conn, $user_id, array $partner, $settlement_id)
+{
+    $user_id = (int)$user_id;
+    $settlement_id = (int)$settlement_id;
+    $result = mysqli_query($conn, 'SELECT * FROM partner_settlements WHERE id=' . $settlement_id . ' AND user_id=' . $user_id . ' AND partner_id=' . (int)$partner['id'] . ' LIMIT 1 FOR UPDATE');
+    $settlement = $result ? mysqli_fetch_assoc($result) : null;
+    if (!$settlement) throw new RuntimeException('Settlement not found.');
+    $status_of = static fn($paid, $due) => $due <= 0.004 ? 'paid' : ($paid > 0.004 ? 'partial' : 'due');
+
+    $ids = array_filter(array_map('intval', json_decode((string)$settlement['supplier_payment_ids'], true) ?: []));
+    if ($ids) {
+        $result = mysqli_query($conn, 'SELECT id, purchase_id, amount FROM supplier_payments WHERE user_id=' . $user_id . ' AND id IN (' . implode(',', $ids) . ') FOR UPDATE');
+        while ($result && ($payment = mysqli_fetch_assoc($result))) {
+            $purchase = mysqli_fetch_assoc(mysqli_query($conn, 'SELECT paid_amount, due_amount FROM purchases WHERE id=' . (int)$payment['purchase_id'] . ' AND user_id=' . $user_id . ' FOR UPDATE'));
+            if ($purchase) {
+                $paid = max(0, round((float)$purchase['paid_amount'] - (float)$payment['amount'], 2));
+                $due = round((float)$purchase['due_amount'] + (float)$payment['amount'], 2);
+                $status = $status_of($paid, $due);
+                $purchase_id = (int)$payment['purchase_id'];
+                $stmt = mysqli_prepare($conn, 'UPDATE purchases SET paid_amount=?, due_amount=?, payment_status=? WHERE id=? AND user_id=?');
+                mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $purchase_id, $user_id);
+                mysqli_stmt_execute($stmt);
+            }
+            mysqli_query($conn, 'DELETE FROM supplier_payments WHERE id=' . (int)$payment['id'] . ' AND user_id=' . $user_id);
+        }
+    }
+
+    $ids = array_filter(array_map('intval', json_decode((string)$settlement['customer_payment_ids'], true) ?: []));
+    if ($ids) {
+        $result = mysqli_query($conn, 'SELECT id, invoice_id, opening_due_id, amount FROM customer_payments WHERE user_id=' . $user_id . ' AND id IN (' . implode(',', $ids) . ') FOR UPDATE');
+        while ($result && ($payment = mysqli_fetch_assoc($result))) {
+            $is_invoice = (int)$payment['invoice_id'] > 0;
+            $doc_id = $is_invoice ? (int)$payment['invoice_id'] : (int)$payment['opening_due_id'];
+            $table = $is_invoice ? 'invoices' : 'customer_opening_dues';
+            $status_column = $is_invoice ? 'payment_status' : 'status';
+            $doc = $doc_id > 0 ? mysqli_fetch_assoc(mysqli_query($conn, "SELECT paid_amount, due_amount FROM {$table} WHERE id={$doc_id} AND user_id={$user_id} FOR UPDATE")) : null;
+            if ($doc) {
+                $paid = max(0, round((float)$doc['paid_amount'] - (float)$payment['amount'], 2));
+                $due = round((float)$doc['due_amount'] + (float)$payment['amount'], 2);
+                $status = $status_of($paid, $due);
+                $stmt = mysqli_prepare($conn, "UPDATE {$table} SET paid_amount=?, due_amount=?, {$status_column}=? WHERE id=? AND user_id=?");
+                mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $doc_id, $user_id);
+                mysqli_stmt_execute($stmt);
+            }
+            mysqli_query($conn, 'DELETE FROM customer_payments WHERE id=' . (int)$payment['id'] . ' AND user_id=' . $user_id);
+        }
+    }
+
+    mysqli_query($conn, 'DELETE FROM partner_settlements WHERE id=' . $settlement_id . ' AND user_id=' . $user_id);
+    return (string)$settlement['settle_no'];
+}
+
 function partner_shop_pay($conn, $user_id, $branch_id, array $partner, $amount, $wallet_id, $note = '', &$payment_ids = [])
 {
     $payment_ids = [];
@@ -502,7 +719,7 @@ function partner_shop_pay($conn, $user_id, $branch_id, array $partner, $amount, 
         $line++;
         $line_txn_no = $line === 1 ? $txn_no : $txn_no . '-' . $line;
         debit_wallet($conn, $wallet_id, $user_id, $part);
-        $text = 'Partner Shop Payment - ' . $purchase['purchase_no'];
+        $text = 'Partner: ' . (string)($partner['name'] ?? '') . ' - Paid (' . $purchase['purchase_no'] . ')';
         record_wallet_transaction($conn, $line_txn_no, $user_id, $wallet_id, 'supplier_payment', $payment_id, $part, $text, $date);
         record_supplier_payment_expense($conn, $user_id, $wallet_id, $part, $date, $text, 'supplier_payment', $payment_id);
     }
@@ -563,4 +780,16 @@ $(function () {
     });
 });
 </script>';
+}
+
+
+// Ledger amount (You Owe / They Owe): an arrow instead of + / −. ▲ red: that due grew;
+// ▼ green: it went down (paid, received or settled). '' for no change.
+function partner_owe_change_html($value)
+{
+    $value = (float)$value;
+    if (abs($value) <= 0.004) return '';
+    $up = $value > 0;
+    return '<span style="white-space:nowrap;color:' . ($up ? '#b91c1c' : '#15803d') . '" title="' . ($up ? 'Due went up' : 'Due went down') . '">'
+        . '<small>' . ($up ? '&#9650;' : '&#9660;') . '</small> ' . number_format(abs($value), 2) . '</span>';
 }

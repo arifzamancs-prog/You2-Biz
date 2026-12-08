@@ -199,6 +199,12 @@ if($receive_splits){
 }
 
 // Cheque Payment: a passed / bounced cheque locks the invoice; a new cheque needs its details.
+// Part of a Partner Shop settlement: saving would drop its settled payment on one side only.
+require_once '../includes/partner_shop_flag_helper.php';
+$settle_lock = partner_settlement_lock_message($conn, $user_id, 'invoice', $invoice_id);
+if($settle_lock !== ''){
+    throw new Exception($settle_lock);
+}
 $cheque_lock = cheque_document_lock_message($conn, $user_id, 'invoice', $invoice_id);
 if($cheque_lock !== ''){
     throw new Exception($cheque_lock);

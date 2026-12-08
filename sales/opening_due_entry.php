@@ -46,12 +46,7 @@ $recent_entries = mysqli_query(
 
 ?>
 
-<section class="content-header">
-    <div class="container-fluid">
-        <h1>Previous Due Entry</h1>
-    </div>
-</section>
-
+<?php // No page title: the sidebar shows which page this is, and the space goes to the form. ?>
 <section class="content">
     <div class="container-fluid">
 

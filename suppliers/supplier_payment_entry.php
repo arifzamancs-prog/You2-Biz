@@ -4,6 +4,10 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/wallet_helper.php';
 require_once '../includes/wallet_split_helper.php';
+require_once '../includes/partner_shop_flag_helper.php';
+// A Partner Shop's purchase is paid on its Partner Ledger.
+$partner_purchase = mysqli_fetch_row(mysqli_query($conn, 'SELECT supplier_id FROM purchases WHERE id=' . (int)($_GET['id'] ?? 0) . ' AND user_id=' . (int)$_SESSION['user_id'] . ' LIMIT 1'));
+partner_shop_redirect_to_ledger($conn, (int)$_SESSION['user_id'], 'supplier', (int)($partner_purchase[0] ?? 0));
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';

@@ -19,6 +19,8 @@ require_once '../includes/sales_return_helper.php';
 require_once '../includes/activity_notification_helper.php';
 require_once '../includes/service_warranty_helper.php';
 require_once '../includes/wallet_split_helper.php';
+// Sold to a Partner Shop: the reply names it and links its Partner Ledger.
+require_once '../includes/partner_shop_flag_helper.php';
 // Money comes in: the Cheque Payment wallet is allowed (also as a Multi-wallet part).
 $GLOBALS['wallet_list_include_cheque'] = true;
 
@@ -1315,6 +1317,10 @@ if($is_ajax){
         // An exchange prints the exchange slip (returned and new products together).
         'print_url' => $exchange_return ? 'sales_return_print.php?id=' . (int)$exchange_return['id'] : ($should_post ? 'print_invoice.php?id=' . (int)$invoice_id : null),
         'invoice' => $recent_invoice,
+        // Sold to a Partner Shop: the page links its Partner Ledger.
+        'partner' => function_exists('partner_shop_for_contact') && ($sold_partner = partner_shop_for_contact($conn, (int)$user_id, 'customer', (int)$customer_id))
+            ? ['name' => $sold_partner['name'], 'url' => app_path('sales/partner_ledger.php') . '?id=' . $sold_partner['id']]
+            : null,
     ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
