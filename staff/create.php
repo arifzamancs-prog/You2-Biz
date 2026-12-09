@@ -121,9 +121,13 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST' && $staff_code === '' && $last_staff_co
     $staff_code = code_sequence_next($last_staff_code, function($code) use ($staff_codes_lower){ return in_array(mb_strtolower($code), $staff_codes_lower, true); });
 }
 
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+// ?modal=1: only the form, opened in the Add popup on the list page (assets/js/modal_create.js).
+$modal_form = isset($_GET['modal']);
+if (!$modal_form) {
+    require_once '../includes/header.php';
+    require_once '../includes/navbar.php';
+    require_once '../includes/sidebar.php';
+}
 ?>
 <style>
     /* Compact form: fits on one screen without scrolling. */
@@ -201,6 +205,7 @@ require_once '../includes/sidebar.php';
     </div>
 </div>
 
+<?php if (!$modal_form) { // The Add popup shows only the form. ?>
 <div class="card">
     <div class="card-header"><h3 class="card-title">Designation List</h3></div>
     <div class="card-body">
@@ -234,6 +239,7 @@ require_once '../includes/sidebar.php';
         </div>
     </div>
 </div>
+<?php } ?>
 
 <script>
 document.getElementById('designation').addEventListener('change', function () {
@@ -267,4 +273,4 @@ staffCode.addEventListener('input', updateStaffCodeStatus);
 staffCode.addEventListener('blur', updateStaffCodeStatus);
 (function(){const input=document.querySelector('input[name="photo"][type="file"]'),preview=document.getElementById('staff-photo-preview');if(!input||!preview)return;const original=preview.getAttribute('src')||'';let objectUrl='';input.addEventListener('change',function(){if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl='';}const file=input.files&&input.files[0];if(file&&/^image\//.test(file.type)){objectUrl=URL.createObjectURL(file);preview.src=objectUrl;preview.classList.remove('d-none');}else if(original){preview.src=original;preview.classList.remove('d-none');}else{preview.removeAttribute('src');preview.classList.add('d-none');}});})();
 </script>
-<?php require_once '../includes/footer.php'; ?>
+<?php if (!$modal_form) require_once '../includes/footer.php'; ?>

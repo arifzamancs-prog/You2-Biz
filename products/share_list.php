@@ -1,0 +1,172 @@
+<?php
+
+// Public product list of a company (Products → Share List): photo, name, code, price and stock,
+// for customers, without a login. The secret key in the link (?t=) is the only access; a New
+// Link from the Products page stops the old one. No session is started and nothing is written.
+require_once __DIR__ . '/../includes/db.php';
+require_once __DIR__ . '/../includes/app_config.php';
+require_once __DIR__ . '/../includes/date_helper.php';
+require_once __DIR__ . '/../includes/product_share_helper.php';
+
+header('X-Robots-Tag: noindex, nofollow');
+header('Referrer-Policy: no-referrer');
+
+$user_id = product_share_company($conn, (string)($_GET['t'] ?? ''));
+$company = $user_id > 0
+    ? mysqli_fetch_assoc(mysqli_query($conn, "SELECT name, phone, address, avatar, status FROM users WHERE id={$user_id} AND role='admin' LIMIT 1"))
+    : null;
+if (!$company || ($company['status'] ?? 'active') !== 'active') {
+    http_response_code(404);
+    echo '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Link not found</title></head>'
+        . '<body style="font-family:Arial,sans-serif;background:#eef1f5;color:#1f2933;text-align:center;padding:60px 16px">'
+        . '<h2>This product list link is not valid any more.</h2><p>Please ask the shop for a new link.</p>'
+        . '<p style="margin-top:40px;font-size:12px;color:#6b7280">Powered by You2 Technologies &middot; www.you2technologies.com</p></body></html>';
+    exit;
+}
+
+$root = dirname(__DIR__);
+$file_url = function ($folder, $file) use ($root) {
+    $file = basename(trim((string)$file));
+    return $file !== '' && is_file($root . '/uploads/' . $folder . '/' . $file) ? app_path('uploads/' . $folder . '/' . rawurlencode($file)) : '';
+};
+// The company's own picture (profile photo), else the You2 Biz logo; also used for products
+// without a photo, as in the app.
+$company_logo = (string)$company['avatar'] !== 'default-avatar.png' ? $file_url('avatars', $company['avatar']) : '';
+$fallback_photo = $company_logo !== '' ? $company_logo : app_path('assets/you2biz-logo.png');
+$products = product_share_rows($conn, $user_id);
+$qty = fn($value) => rtrim(rtrim(number_format((float)$value, 2, '.', ','), '0'), '.');
+$y2_site = 'https://www.you2technologies.com';
+$y2_ad = '<div class="y2-ad">'
+    . '<div class="y2-head"><div class="y2-name"><span class="logo"><img src="' . htmlspecialchars(app_path('assets/you2biz-logo.png')) . '" alt="You2 Biz"></span><span class="brand">You2 Biz</span></div><small class="tag">Business software for every shop</small></div>'
+    // Phone and globe icons drawn inline (this public page loads no icon font).
+    . '<a class="contact call" href="tel:+8801977592783"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg><span>+8801977592783</span></a>'
+    . '<a class="contact site" href="' . $y2_site . '" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>www.you2technologies.com</span></a>'
+    . '</div>';
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Product List - <?= htmlspecialchars($company['name']); ?></title>
+<style>
+/* Dark header bars print exactly as on screen (browsers drop background colours otherwise). */
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;margin:0;font-size:13px}
+.toolbar{width:210mm;margin:12px auto 0;display:flex;justify-content:space-between;gap:10px}
+.toolbar input{flex:1;max-width:320px;border:1px solid #cbd2da;border-radius:4px;padding:8px 10px;font-size:14px}
+.toolbar button{background:#2563eb;border:0;border-radius:4px;color:#fff;cursor:pointer;font-size:14px;padding:8px 16px}
+.page{width:210mm;min-height:297mm;margin:10px auto 20px;background:#fff;box-sizing:border-box;padding:16mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111827;padding-bottom:10px;gap:12px}
+.company{display:flex;gap:10px;align-items:center}
+.company img{max-height:52px;max-width:90px;object-fit:contain}
+.company h1{margin:0;font-size:22px}
+.muted{color:#6b7280}
+.title{text-align:right}
+.title h2{margin:0 0 4px;font-size:18px;letter-spacing:.5px}
+table{width:100%;border-collapse:collapse;margin-top:14px}
+th{background:#111827;color:#fff;font-size:11px;text-transform:uppercase;letter-spacing:.3px;padding:8px 6px;text-align:left}
+td{border-bottom:1px solid #e5e7eb;padding:7px 6px;vertical-align:middle}
+td.photo{width:58px}
+td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1px solid #e5e7eb;display:block}
+.num{text-align:right;white-space:nowrap}
+.code{white-space:nowrap;color:#374151}
+.variants{display:block;font-size:11px;color:#6b7280;margin-top:2px;white-space:normal}
+.out{color:#b91c1c;font-weight:bold}
+.empty{text-align:center;color:#6b7280;padding:24px 6px}
+.powered{margin-top:18px;text-align:center;font-size:10px;color:#6b7280}
+/* You2 Biz card left of the paper (screen only), below it on narrower screens. */
+.y2-ad{box-sizing:border-box;background:#fff;color:#111827;border:1px solid #d7dde5;border-radius:6px;padding:16px;text-align:center;-webkit-font-smoothing:antialiased}
+.y2-ad .y2-head{padding-bottom:10px;border-bottom:1px solid #e5e7eb}
+.y2-ad .y2-name{display:flex;align-items:center;justify-content:center;gap:8px}
+.y2-ad .logo img{width:100%;height:100%;object-fit:contain;display:block}
+.y2-ad .logo{flex:0 0 36px;width:36px;height:36px;display:flex;align-items:center;justify-content:center}
+.y2-ad .brand{font-size:17px;font-weight:700;line-height:1.2;color:#111827}
+.y2-ad .tag{display:block;font-size:12px;font-weight:400;color:#374151;margin-top:4px}
+.y2-ad .contact{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;font-size:14px;line-height:1.3;color:#111827;text-decoration:none}
+.y2-ad .contact + .contact{margin-top:6px}
+.y2-ad .contact svg{flex:0 0 16px;width:16px;height:16px;fill:none;stroke:#374151;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.y2-ad .call{font-weight:700;letter-spacing:.2px}
+.y2-ad .site{font-size:13px;font-weight:600;color:#1d4ed8}
+.y2-ad .site svg{stroke:#1d4ed8}
+.y2-ad .contact:hover span{text-decoration:underline}
+.y2-side{position:fixed;top:50%;transform:translateY(-50%);width:236px;left:calc((100vw - 210mm) / 4 - 118px)}
+.y2-bottom{display:none;width:210mm;max-width:calc(100% - 20px);margin:0 auto 20px}
+.y2-bottom .y2-ad{max-width:420px;margin:0 auto}
+@media (max-width:1340px){.y2-side{display:none}.y2-bottom{display:block}}
+@media (max-width:820px){.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0}}
+@media (max-width:600px){.head{flex-direction:column}.title{text-align:left}.company h1{font-size:18px}td,th{padding:6px 4px}td.photo img{width:42px;height:42px}}
+@media print{body{background:#fff}.toolbar,.y2-side,.y2-bottom{display:none!important}.page{box-shadow:none;margin:0;width:auto;min-height:auto;padding:0}@page{size:A4;margin:12mm}}
+</style>
+</head>
+<body>
+<div class="toolbar">
+    <input type="search" id="product-search" placeholder="Search product or code" aria-label="Search product or code">
+    <button type="button" onclick="window.print()">Print</button>
+</div>
+<main class="page">
+    <section class="head">
+        <div class="company">
+            <?php if ($company_logo !== '') { ?><img src="<?= htmlspecialchars($company_logo); ?>" alt=""><?php } ?>
+            <div>
+                <h1><?= htmlspecialchars($company['name']); ?></h1>
+                <?php if (trim((string)$company['address']) !== '' && $company['address'] !== 'None') { ?><div class="muted"><?= htmlspecialchars($company['address']); ?></div><?php } ?>
+                <?php if (trim((string)$company['phone']) !== '' && $company['phone'] !== 'None') { ?><div class="muted">Phone: <?= htmlspecialchars($company['phone']); ?></div><?php } ?>
+            </div>
+        </div>
+        <div class="title">
+            <h2>PRODUCT LIST</h2>
+            <div class="muted">Updated: <?= htmlspecialchars(app_date(date('Y-m-d'))); ?> <?= date('h:i A'); ?></div>
+            <div class="muted"><?= count($products); ?> products</div>
+        </div>
+    </section>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Photo</th>
+                <th>Product Name</th>
+                <th>Code</th>
+                <th class="num">Price</th>
+                <th class="num">Stock</th>
+            </tr>
+        </thead>
+        <tbody id="product-rows">
+            <?php if (!$products) { ?><tr><td colspan="5" class="empty">No products yet.</td></tr><?php } ?>
+            <?php foreach ($products as $product) {
+                $photo = $file_url('products', $product['photo_path']);
+                $search = strtolower($product['product_name'] . ' ' . $product['sku'] . ' ' . implode(' ', array_keys($product['variants'])));
+            ?>
+                <tr data-search="<?= htmlspecialchars($search); ?>">
+                    <td class="photo"><img src="<?= htmlspecialchars($photo !== '' ? $photo : $fallback_photo); ?>" alt="" loading="lazy"></td>
+                    <td>
+                        <?= htmlspecialchars($product['product_name']); ?>
+                        <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . $qty($count), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
+                    </td>
+                    <td class="code"><?= htmlspecialchars(trim((string)$product['sku']) !== '' ? $product['sku'] : '-'); ?></td>
+                    <td class="num">BDT <?= number_format((float)$product['sale_price'], 2); ?></td>
+                    <td class="num">
+                        <?php if (!$product['tracks_stock']) { ?>-
+                        <?php } elseif ((float)$product['stock'] <= 0) { ?><span class="out">Out of stock</span>
+                        <?php } else { ?><?= $qty($product['stock']); ?><?php } ?>
+                    </td>
+                </tr>
+            <?php } ?>
+        </tbody>
+    </table>
+    <div class="powered">Powered by You2 Technologies</div>
+</main>
+<aside class="y2-side"><?= $y2_ad; ?></aside>
+<div class="y2-bottom"><?= $y2_ad; ?></div>
+<script>
+// Search: only the rows whose name, code or variant contains the text.
+document.getElementById('product-search').addEventListener('input', function () {
+    var text = this.value.trim().toLowerCase();
+    document.querySelectorAll('#product-rows tr[data-search]').forEach(function (row) {
+        row.style.display = !text || row.getAttribute('data-search').indexOf(text) !== -1 ? '' : 'none';
+    });
+});
+</script>
+</body>
+</html>

@@ -331,9 +331,13 @@ if($_SERVER['REQUEST_METHOD'] !== 'POST' && $last_product_code !== ''){
     $form_data['sku'] = code_sequence_next($last_product_code, function($code) use ($conn, $user_id){ return product_sku_exists($conn, $user_id, $code, 0); });
 }
 
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+// ?modal=1: only the form, opened in the Add popup on the list page (assets/js/modal_create.js).
+$modal_form = isset($_GET['modal']);
+if (!$modal_form) {
+    require_once '../includes/header.php';
+    require_once '../includes/navbar.php';
+    require_once '../includes/sidebar.php';
+}
 
 ?>
 
@@ -365,11 +369,12 @@ require_once '../includes/sidebar.php';
 
         <?php } ?>
 
-        <form method="post" enctype="multipart/form-data" id="product-form">
+        <form method="post" action="create.php" enctype="multipart/form-data" id="product-form">
+            <?php if ($modal_form && function_exists('stock_csrf_token')) { ?><input type="hidden" name="stock_csrf" value="<?= htmlspecialchars(stock_csrf_token()); ?>"><?php } ?>
 
             <div class="row">
 
-                <div class="col-md-6">
+                <div class="col-md-3">
 
                     <div class="form-group">
 
@@ -399,14 +404,14 @@ require_once '../includes/sidebar.php';
 
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-3">
                     <div class="form-group">
                         <label>Sub Cat.</label>
                         <select name="sub_category" id="sub_category" class="form-control" data-selected="<?= htmlspecialchars((string)($form_data['sub_category'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"><option value="">Select Sub Cat.</option></select>
                     </div>
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-4">
 
                     <div class="form-group">
 
@@ -425,13 +430,8 @@ require_once '../includes/sidebar.php';
 
                 </div>
 
-            </div>
-
-            <?php if($product_photos_enabled){ ?><div class="row"><div class="col-md-4"><div class="form-group"><label>Product Photo <small class="text-muted">(Optional)</small></label><input type="file" name="product_photo" id="product_photo" accept="image/jpeg,image/png,image/webp" class="form-control"><small id="product-photo-status" class="form-text text-muted"></small><img id="product-photo-preview" class="d-none mt-2" alt="Selected product photo" style="width:70px;height:70px;object-fit:cover;border:1px solid #ddd;border-radius:4px"></div></div></div><?php } ?>
-
-            <div class="row">
-
-                <div class="col-md-4">
+                <?php // Code right of the product name. ?>
+                <div class="col-md-2">
 
                     <div class="form-group">
 
@@ -444,11 +444,19 @@ require_once '../includes/sidebar.php';
                             name="sku"
                             class="form-control"
                             value="<?= htmlspecialchars((string)($form_data['sku'] ?? ''), ENT_QUOTES, 'UTF-8') ?>">
-                        <?= code_sequence_last_hint($last_product_code, 'product code'); ?>
+                        <?= $modal_form ? '' : code_sequence_last_hint($last_product_code, 'product code'); ?>
 
                     </div>
 
                 </div>
+
+            </div>
+
+
+            <div class="row">
+
+                <?php // Photo first on the second line (the Add popup stays short). ?>
+                <?php if($product_photos_enabled){ ?><div class="col-md-4"><div class="form-group"><label>Product Photo <small class="text-muted">(Optional)</small></label><input type="file" name="product_photo" id="product_photo" accept="image/jpeg,image/png,image/webp" class="form-control"><small id="product-photo-status" class="form-text text-muted"></small><img id="product-photo-preview" class="d-none mt-2" alt="Selected product photo" style="width:70px;height:70px;object-fit:cover;border:1px solid #ddd;border-radius:4px"></div></div><?php } ?>
 
                 <div class="col-md-8 d-none" id="variant-opening-wrap">
                     <label>Variant Opening Stock</label>
@@ -613,10 +621,12 @@ require_once '../includes/sidebar.php';
 
         </form>
 
+        <?php if (!$modal_form) { // "Added on this page" list (not in the Add popup). ?>
         <div id="recent-products-wrap" class="mt-4 d-none">
             <h6 class="font-weight-bold mb-2"><i class="fas fa-check-circle text-success mr-1"></i>Added on this page</h6>
             <ul class="list-group" id="recent-products-list"></ul>
         </div>
+        <?php } ?>
 
     </div>
 
@@ -632,7 +642,7 @@ function syncVariants(){
   subCategory.innerHTML='<option value="">'+(subCategories.length?'Select Sub Cat.':'No Sub Cat.')+'</option>';
   subCategories.forEach(name=>{const item=document.createElement('option');item.value=name;item.textContent=name;if(name===subCategory.dataset.selected)item.selected=true;subCategory.appendChild(item);});
   subCategory.disabled=subCategories.length===0;
-  subCategory.closest('.col-md-6').classList.toggle('d-none',subCategories.length===0);
+  subCategory.closest('[class*="col-md-"]').classList.toggle('d-none',subCategories.length===0);
   try{variants=JSON.parse(option.dataset.variants||'[]')}catch(e){}
   fields.innerHTML=''; wrap.classList.toggle('d-none',variants.length===0); opening.disabled=variants.length>0;
   const nonStock=option?.dataset.productType==='non_stock';
@@ -675,7 +685,7 @@ category.addEventListener('change',syncVariants); syncVariants();
     document.querySelectorAll('.card-body > .alert').forEach(a=>a.remove());
     button.disabled=true; button.innerHTML='<span class="spinner-border spinner-border-sm mr-1" role="status"></span>Saving…';
     try{
-      const response=await fetch(window.location.href,{method:'POST',body:new FormData(form),headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'});
+      const response=await fetch(form.getAttribute('action')||window.location.href,{method:'POST',body:new FormData(form),headers:{'X-Requested-With':'XMLHttpRequest'},credentials:'same-origin'});
       const raw=await response.text();
       let result;
       try{ result=JSON.parse(raw); }
@@ -687,6 +697,8 @@ category.addEventListener('change',syncVariants); syncVariants();
       }
       show(!!result.ok,result.message||'Product could not be saved. Please try again.');
       if(result.ok){
+        // In the Add popup on the list: the list reloads with the new product.
+        if(form.closest('.modal')){ window.setTimeout(function(){ window.location.reload(); },700); return; }
         const p=result.product||{};
         recentWrap.classList.remove('d-none');
         recentList.insertAdjacentHTML('afterbegin','<li class="list-group-item d-flex justify-content-between align-items-center py-2"><span>'+esc(p.name)+(p.sku?' <small class="text-muted">('+esc(p.sku)+')</small>':'')+'</span><span class="badge badge-light">Stock: '+esc(p.stock)+'</span></li>');
@@ -755,5 +767,5 @@ if($variant_photos_enabled) echo eshop_variant_photo_script('#variant-opening-fi
 <script src="<?= htmlspecialchars(app_path('assets/js/file_drop.js') . '?v=' . @filemtime(__DIR__ . '/../assets/js/file_drop.js')); ?>"></script>
 <script>if (window.FileDrop) FileDrop.attach(document.getElementById('product_photo'), { text: 'Drag & drop the product photo here, or choose a file', wrongType: 'Use a JPG, PNG or WEBP photo.' });</script>
 <?php
-require_once '../includes/footer.php';
+if (!$modal_form) require_once '../includes/footer.php';
 ?>

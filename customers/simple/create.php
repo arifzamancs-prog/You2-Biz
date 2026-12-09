@@ -92,9 +92,13 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     }
 }
 
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+// ?modal=1: only the form, opened in the Add popup on the list page (assets/js/modal_create.js).
+$modal_form = isset($_GET['modal']);
+if (!$modal_form) {
+    require_once '../includes/header.php';
+    require_once '../includes/navbar.php';
+    require_once '../includes/sidebar.php';
+}
 
 ?>
 
@@ -205,5 +209,5 @@ require_once '../includes/sidebar.php';
 </div>
 
 <?php
-require_once '../includes/footer.php';
+if (!$modal_form) require_once '../includes/footer.php';
 ?>

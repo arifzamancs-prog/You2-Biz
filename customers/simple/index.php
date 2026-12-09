@@ -48,7 +48,7 @@ require_once '../includes/sidebar.php';
         <div class="card-tools">
 
             <a
-                href="create.php"
+                href="create.php" id="customer-add-open"
                 class="btn btn-primary btn-sm">
 
                 <i class="fas fa-plus"></i>
@@ -190,3 +190,7 @@ require_once '../includes/sidebar.php';
 <?php
 require_once '../includes/footer.php';
 ?>
+<?php // Add opens the create form in a popup here, as on the Vendor list. ?>
+<script src="<?= htmlspecialchars(app_path('assets/js/modal_create.js') . '?v=' . @filemtime(dirname(__DIR__, 2) . '/assets/js/modal_create.js')); ?>"></script>
+<script>if (window.ModalCreate) ModalCreate.bind('#customer-add-open', {url: 'create.php', title: 'Add Customer', focus: '[name=customer_name]'});</script>
+

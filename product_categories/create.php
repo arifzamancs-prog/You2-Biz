@@ -136,9 +136,13 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     }
 }
 
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+// ?modal=1: only the form, opened in the Add popup on the list page (assets/js/modal_create.js).
+$modal_form = isset($_GET['modal']);
+if (!$modal_form) {
+    require_once '../includes/header.php';
+    require_once '../includes/navbar.php';
+    require_once '../includes/sidebar.php';
+}
 
 ?>
 
@@ -170,7 +174,8 @@ require_once '../includes/sidebar.php';
 
         <?php } ?>
 
-        <form method="post" id="category-create-form">
+        <form method="post" action="create.php" id="category-create-form">
+            <?php if ($modal_form && function_exists('stock_csrf_token')) { ?><input type="hidden" name="stock_csrf" value="<?= htmlspecialchars(stock_csrf_token()); ?>"><?php } ?>
             <div class="form-group">
 
                 <label for="category_name">
@@ -263,6 +268,7 @@ require_once '../includes/sidebar.php';
 
 </div>
 
+<?php if (!$modal_form) { // The Add popup shows only the form. ?>
 <div class="card">
     <div class="card-header">
         <h3 class="card-title"><i class="fas fa-history mr-2"></i>Recently Added Categories</h3>
@@ -286,6 +292,7 @@ require_once '../includes/sidebar.php';
         </table>
     </div>
 </div>
+<?php } ?>
 
 <?php if (!$is_restaurant_catalog) { ?>
 <script>
@@ -334,7 +341,9 @@ require_once '../includes/sidebar.php';
             feedback.textContent = result.message || 'Unable to save category.';
             feedback.className = 'alert alert-' + (result.success ? 'success' : 'danger');
             if (result.success) {
-                if (result.recent_html) document.getElementById('recent-category-rows').innerHTML = result.recent_html;
+                // In the Add popup on the list: the list reloads with the new category.
+                if (form.closest('.modal')) { window.setTimeout(function(){ window.location.reload(); }, 700); return; }
+                if (result.recent_html && document.getElementById('recent-category-rows')) document.getElementById('recent-category-rows').innerHTML = result.recent_html;
                 form.reset();
                 document.dispatchEvent(new Event('category-form-reset'));
                 document.getElementById('category_name').focus();
@@ -351,5 +360,5 @@ require_once '../includes/sidebar.php';
 </script>
 
 <?php
-require_once '../includes/footer.php';
+if (!$modal_form) require_once '../includes/footer.php';
 ?>

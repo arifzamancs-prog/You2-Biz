@@ -8,6 +8,7 @@ require_once '../includes/product_category_helper.php';
 require_once '../includes/product_image_helper.php';
 require_once '../includes/project_package_helper.php';
 require_once '../includes/barcode_helper.php';
+require_once '../includes/product_share_helper.php';
 
 // Use the company's saved type so the Restaurant & Cafe catalogue is shown
 // even if an older staff session has not yet refreshed its session value.
@@ -43,6 +44,19 @@ $stock_filter = $stock_branch_id > 0 ? ' AND sb.branch_id=' . $stock_branch_id :
 if (empty($_SESSION['product_delete_csrf'])) $_SESSION['product_delete_csrf'] = bin2hex(random_bytes(32));
 // The pencil beside Sale Price (AJAX, products/update_sale_price.php) for those who see Edit.
 $can_edit_sale_price = manager_can_modify() && stock_can_manage_warehouse($conn);
+// Share List: a public link to the product list (photo, name, code, price, stock) for customers.
+$can_share_list = manager_can_modify() && stock_can_manage_warehouse($conn);
+if ($can_share_list && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share_list_renew') {
+    // New Link: a new secret key; the old public link stops opening.
+    $_SESSION['product_share_flash'] = product_share_token($conn, $user_id, true) !== ''
+        ? 'New product list link made. The old link no longer opens.'
+        : 'A new link could not be made. Please try again.';
+    header('Location: index.php');
+    exit;
+}
+$product_share_link = $can_share_list ? product_share_url(product_share_token($conn, $user_id)) : '';
+$product_share_flash = (string)($_SESSION['product_share_flash'] ?? '');
+unset($_SESSION['product_share_flash']);
 if (empty($_SESSION['product_price_token'])) $_SESSION['product_price_token'] = bin2hex(random_bytes(32));
 
 // Filter: Category and Sub Category (the sub-category list follows the chosen category).
@@ -125,7 +139,7 @@ require_once '../includes/sidebar.php';
         <div class="card-tools">
 
             <a
-                href="create.php"
+                href="create.php" id="product-add-open"
                 class="btn btn-primary btn-sm">
 
                 <i class="fas fa-plus"></i>
@@ -134,6 +148,10 @@ require_once '../includes/sidebar.php';
 
             </a>
 
+            <?php if ($can_share_list && $product_share_link !== '') { ?>
+            <button type="button" class="btn btn-success btn-sm ml-1" id="product-share-open" title="Product list link for customers: opens without login"><i class="fas fa-share-alt mr-1"></i>Share List</button>
+            <?php } ?>
+
         </div>
 
         <?php } ?>
@@ -141,6 +159,7 @@ require_once '../includes/sidebar.php';
     </div>
 
     <div class="card-body">
+        <?php if ($product_share_flash !== '') { ?><div class="alert alert-success py-2"><?= htmlspecialchars($product_share_flash); ?></div><?php } ?>
         <div id="product-message" role="status"></div>
 
         <?php if(isset($_SESSION['error'])){ ?>
@@ -450,6 +469,30 @@ require_once '../includes/sidebar.php';
 
 </div>
 
+<?php if ($can_share_list && $product_share_link !== '') { ?>
+<div class="modal fade" id="product-share-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-share-alt mr-1"></i>Product List Link</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <p class="small text-muted mb-2">Send this link to customers. It opens your product list (photo, name, code, price and stock) with the latest prices and stock, and they can print it. No login is needed.</p>
+                <div class="input-group mb-2">
+                    <input type="text" id="product_share_url" class="form-control" readonly value="<?= htmlspecialchars($product_share_link); ?>">
+                    <div class="input-group-append"><button type="button" class="btn btn-primary" id="product_share_copy"><i class="fas fa-copy mr-1"></i>Copy</button></div>
+                </div>
+                <a href="<?= htmlspecialchars($product_share_link); ?>" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener"><i class="fas fa-external-link-alt mr-1"></i>Open</a>
+                <a href="https://wa.me/?text=<?= rawurlencode('Our product list: ' . $product_share_link); ?>" class="btn btn-outline-success btn-sm" target="_blank" rel="noopener"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>
+            </div>
+            <form method="post" class="modal-footer py-2 d-flex justify-content-between" onsubmit="return confirm('Make a new link? The old link will stop opening.');">
+                <input type="hidden" name="action" value="share_list_renew">
+                <span class="small text-muted">Do not want the old link to open any more?</span>
+                <button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sync-alt mr-1"></i>New Link</button>
+            </form>
+        </div>
+    </div>
+</div>
+<?php } ?>
+
 <div class="modal fade" id="product-photo-preview-modal" tabindex="-1" role="dialog" aria-labelledby="product-photo-preview-title" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
         <div class="modal-content">
@@ -501,6 +544,14 @@ $(function () {
         } catch(error) { $('#product-message').attr('class','alert alert-danger').text(error.message); }
         finally {button.disabled=false;}
     });
+    $('#product-share-open').on('click', function () { $('#product_share_copy').html('<i class="fas fa-copy mr-1"></i>Copy'); $('#product-share-modal').modal('show'); });
+    $('#product_share_copy').on('click', function () {
+        var input = document.getElementById('product_share_url'), button = $(this);
+        var done = function () { button.html('<i class="fas fa-check mr-1"></i>Copied'); };
+        input.select();
+        if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(input.value).then(done, function () { document.execCommand('copy'); done(); });
+        else { document.execCommand('copy'); done(); }
+    });
     $(document).on('click', '.product-photo-preview', function () {
         $('#product-photo-preview-image').attr({src: this.dataset.photoSrc, alt: this.dataset.photoAlt || 'Product photo'});
         $('#product-photo-preview-title').text(this.dataset.photoAlt || 'Product Photo');
@@ -512,3 +563,7 @@ SCRIPT
 );
 require_once '../includes/footer.php';
 ?>
+<?php // Add opens the create form in a popup here, as on the Vendor list. ?>
+<script src="<?= htmlspecialchars(app_path('assets/js/modal_create.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/modal_create.js')); ?>"></script>
+<script>if (window.ModalCreate) ModalCreate.bind('#product-add-open', {url: 'create.php', title: 'Add Product', focus: '[name=product_name]', size: 'xl', width: 980});</script>
+
