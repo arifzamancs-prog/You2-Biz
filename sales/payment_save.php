@@ -56,6 +56,25 @@ try{
 
     // One receipt number ties the wallet entry to every due entry this payment clears.
     $receipt_no = generate_short_unique_txn_no($conn, 'RCV');
+
+    // Partner Ledger Edit: the old receipt is taken back first, then this amount is received
+    // again under the same receipt number and date.
+    $replace_receipt = $return_partner_id > 0 ? trim((string)($_POST['replace_receipt'] ?? '')) : '';
+    if($replace_receipt !== ''){
+        require_once __DIR__ . '/../includes/partner_shop_helper.php';
+        if(function_exists('manager_can_modify') && !manager_can_modify()){
+            throw new Exception('You cannot change this receipt.');
+        }
+        $replace_partner = partner_shop_get($conn, $user_id, $return_partner_id);
+        if(!$replace_partner || (int)$replace_partner['customer_id'] !== (int)($_POST['customer_id'] ?? 0)){
+            throw new Exception('Partner not found.');
+        }
+        $replaced = partner_shop_receipt_delete($conn, $user_id, $replace_partner, $replace_receipt, false);
+        $receipt_no = $replace_receipt;
+        $payment_date = $replaced['date'] !== '' ? $replaced['date'] : $payment_date;
+    }
+    // An edited receipt keeps its own date; a new one is dated today.
+    $payment_date_sql = $replace_receipt !== '' ? "'" . mysqli_real_escape_string($conn, $payment_date) . "'" : 'CURDATE()';
     $remaining_amount = $amount;
     $first_payment_id = 0;
     $wallet_note = '';
@@ -229,7 +248,7 @@ try{
                             ?,
                             ?,
                             ?,
-                            CURDATE(),
+                            {$payment_date_sql},
                             ?,
                             ?
                         )";
@@ -264,7 +283,7 @@ try{
                             NULL,
                             ?,
                             ?,
-                            CURDATE(),
+                            {$payment_date_sql},
                             ?,
                             ?
                         )";
@@ -389,7 +408,7 @@ try{
                         ?,
                         ?,
                         ?,
-                        CURDATE(),
+                        {$payment_date_sql},
                         ?,
                         ?
                     )";

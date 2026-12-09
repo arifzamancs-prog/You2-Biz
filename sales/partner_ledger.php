@@ -100,13 +100,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pay')
 }
 
 // Settle: what you owe and what they owe, cleared against each other (no wallet money moves).
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['settle', 'settle_undo'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['settle', 'settle_undo', 'receipt_delete', 'opening_edit', 'opening_delete'], true)) {
     if (!$can_pay) {
-        $message = 'Settle with this partner from its own branch.';
+        $message = 'Change this partner\'s records from its own branch.';
     } else {
         mysqli_begin_transaction($conn);
         try {
-            if ($_POST['action'] === 'settle') {
+            if ($_POST['action'] === 'receipt_delete') {
+                // The whole receipt goes: its dues come back and the wallet goes down.
+                $receipt = trim((string)($_POST['receipt_no'] ?? ''));
+                $deleted = partner_shop_receipt_delete($conn, $user_id, $partner, $receipt);
+                $_SESSION['partner_success'] = 'Receipt ' . $receipt . ' (BDT ' . number_format($deleted['amount'], 2) . ') deleted: the due is back and the wallet went down.';
+            } elseif ($_POST['action'] === 'opening_edit') {
+                partner_shop_opening_due_change($conn, $user_id, $partner, (int)($_POST['opening_id'] ?? 0), $_POST['amount'] ?? 0);
+                $_SESSION['partner_success'] = 'Opening due changed to BDT ' . number_format(round((float)($_POST['amount'] ?? 0), 2), 2) . '.';
+            } elseif ($_POST['action'] === 'opening_delete') {
+                partner_shop_opening_due_change($conn, $user_id, $partner, (int)($_POST['opening_id'] ?? 0));
+                $_SESSION['partner_success'] = 'Opening due deleted.';
+            } elseif ($_POST['action'] === 'settle') {
                 $settle_no = partner_shop_settle($conn, $user_id, $branch_id, $partner, $_POST['amount'] ?? 0, $_POST['note'] ?? '');
                 $_SESSION['partner_success'] = 'Settled (' . $settle_no . '): both dues went down by BDT ' . number_format(round((float)($_POST['amount'] ?? 0), 2), 2) . '. No wallet money moved.';
             } else {
@@ -166,6 +177,13 @@ if ($can_pay) {
 $wallets = [];
 $result = mysqli_query($conn, "SELECT id, wallet_name, balance FROM wallets WHERE user_id={$user_id} AND branch_id={$branch_id} AND status='active' ORDER BY wallet_name");
 while ($result && ($wallet = mysqli_fetch_assoc($result))) $wallets[] = $wallet;
+
+// Edit on a receipt: its whole amount (all the dues it cleared) and the wallet it went into.
+$receipt_info = [];
+$result = mysqli_query($conn, "SELECT cp.receipt_no, SUM(cp.amount) AS amount,
+        (SELECT t.wallet_id FROM transactions t WHERE t.user_id=cp.user_id AND t.transaction_type='receive_payment' AND (t.txn_no=cp.receipt_no OR t.txn_no LIKE CONCAT(cp.receipt_no, '-%')) ORDER BY t.id LIMIT 1) AS wallet_id
+    FROM customer_payments cp WHERE cp.user_id={$user_id} AND cp.customer_id=" . (int)$partner['customer_id'] . " AND COALESCE(cp.receipt_no, '')<>'' GROUP BY cp.receipt_no");
+while ($result && ($info = mysqli_fetch_assoc($result))) $receipt_info[$info['receipt_no']] = ['amount' => round((float)$info['amount'], 2), 'wallet_id' => (int)$info['wallet_id']];
 
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
@@ -606,11 +624,33 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                                     <input type="hidden" name="settlement_id" value="<?= (int)$row['settlement_id']; ?>">
                                     <button type="submit" class="btn btn-outline-dark btn-sm" title="Undo this settlement">Undo</button>
                                 </form>
-                            <?php } elseif ($delete_reason === '' && ($row['delete_url'] ?? '') !== '') { ?>
-                                <a href="<?= htmlspecialchars($row['delete_url']); ?>" class="btn btn-danger btn-sm" title="Delete" onclick="return confirm('Delete this <?= htmlspecialchars(strtolower($row['type'])); ?> entry (<?= htmlspecialchars($row['ref']); ?>)? Stock and wallet balances are reversed.');">Del</a>
+                            <?php } else {
+                                // Edit: invoices and purchases on their own edit pages; receipts and the opening due here.
+                                $receipt_no = (string)($row['receipt_no'] ?? '');
+                                if ($can_pay && ($row['edit_url'] ?? '') !== '') { ?>
+                                <a href="<?= htmlspecialchars($row['edit_url']); ?>" class="btn btn-info btn-sm mb-1" title="Edit">Edit</a>
+                                <?php } elseif ($can_pay && $receipt_no !== '' && isset($receipt_info[$receipt_no])) { ?>
+                                <button type="button" class="btn btn-info btn-sm mb-1 partner-receipt-edit" title="Edit this receipt" data-receipt="<?= htmlspecialchars($receipt_no); ?>" data-amount="<?= number_format($receipt_info[$receipt_no]['amount'], 2, '.', ''); ?>" data-wallet="<?= (int)$receipt_info[$receipt_no]['wallet_id']; ?>">Edit</button>
+                                <?php } elseif ($can_pay && !empty($row['opening_id'])) { ?>
+                                <button type="button" class="btn btn-info btn-sm mb-1 partner-opening-edit" title="Edit the opening due" data-id="<?= (int)$row['opening_id']; ?>" data-amount="<?= number_format((float)$row['they_owe'], 2, '.', ''); ?>" data-paid="<?= number_format((float)($row['opening_paid'] ?? 0), 2, '.', ''); ?>">Edit</button>
+                                <?php }
+                                if ($delete_reason === '' && $receipt_no !== '') { ?>
+                                <form method="post" class="d-inline" onsubmit="return confirm('Delete receipt <?= htmlspecialchars($receipt_no); ?><?= isset($receipt_info[$receipt_no]) ? ' (BDT ' . number_format($receipt_info[$receipt_no]['amount'], 2) . ')' : ''; ?>? Every line of this receipt is removed, the due comes back and the wallet goes down.');">
+                                    <input type="hidden" name="action" value="receipt_delete">
+                                    <input type="hidden" name="receipt_no" value="<?= htmlspecialchars($receipt_no); ?>">
+                                    <button type="submit" class="btn btn-danger btn-sm mb-1" title="Delete this receipt">Del</button>
+                                </form>
+                                <?php } elseif ($delete_reason === '' && !empty($row['opening_id'])) { ?>
+                                <form method="post" class="d-inline" onsubmit="return confirm('Delete this opening due (BDT <?= number_format((float)$row['they_owe'], 2); ?>)?');">
+                                    <input type="hidden" name="action" value="opening_delete">
+                                    <input type="hidden" name="opening_id" value="<?= (int)$row['opening_id']; ?>">
+                                    <button type="submit" class="btn btn-danger btn-sm mb-1" title="Delete the opening due">Del</button>
+                                </form>
+                                <?php } elseif ($delete_reason === '' && ($row['delete_url'] ?? '') !== '') { ?>
+                                <a href="<?= htmlspecialchars($row['delete_url']); ?>" class="btn btn-danger btn-sm mb-1" title="Delete" onclick="return confirm('Delete this <?= htmlspecialchars(strtolower($row['type'])); ?> entry (<?= htmlspecialchars($row['ref']); ?>)? Stock and wallet balances are reversed.');">Del</a>
                             <?php } else { ?>
-                                <span class="d-inline-block" tabindex="0" title="<?= htmlspecialchars($delete_reason !== '' ? $delete_reason : 'Cannot be deleted.'); ?>"><button type="button" class="btn btn-secondary btn-sm" disabled style="pointer-events:none">Del</button></span>
-                            <?php } ?>
+                                <span class="d-inline-block" tabindex="0" title="<?= htmlspecialchars($delete_reason !== '' ? $delete_reason : 'Cannot be deleted.'); ?>"><button type="button" class="btn btn-secondary btn-sm mb-1" disabled style="pointer-events:none">Del</button></span>
+                            <?php } } ?>
                         </td>
                     </tr>
                 <?php } ?>
@@ -651,11 +691,70 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
     </div>
 </div>
 
+<?php if ($can_pay) { ?>
+<div class="modal fade" id="partner-receipt-modal" tabindex="-1" role="dialog" aria-labelledby="partner-receipt-title">
+    <div class="modal-dialog" role="document">
+        <form method="post" action="payment_save.php" class="modal-content" autocomplete="off">
+            <div class="modal-header py-2"><h5 class="modal-title" id="partner-receipt-title">Edit receipt <span></span></h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <input type="hidden" name="payment_mode" value="customer">
+                <input type="hidden" name="customer_id" value="<?= (int)$partner['customer_id']; ?>">
+                <input type="hidden" name="return_to" value="partner">
+                <input type="hidden" name="partner_id" value="<?= (int)$partner_id; ?>">
+                <input type="hidden" name="replace_receipt">
+                <div class="form-group mb-2"><label class="mb-1" for="partner-receipt-amount">Amount</label><input type="number" step="0.01" min="0.01" name="amount" id="partner-receipt-amount" class="form-control" required></div>
+                <div class="form-group mb-2"><label class="mb-1" for="partner-receipt-wallet">Receive To Wallet</label>
+                    <select name="receive_wallet_id" id="partner-receipt-wallet" class="form-control" required>
+                        <option value="">Select wallet</option>
+                        <?php foreach ($wallets as $wallet) { ?><option value="<?= (int)$wallet['id']; ?>"><?= htmlspecialchars($wallet['wallet_name']); ?></option><?php } ?>
+                    </select>
+                </div>
+                <div class="form-group mb-2"><label class="mb-1" for="partner-receipt-note">Note</label><input type="text" name="note" id="partner-receipt-note" class="form-control" maxlength="255"></div>
+                <small class="text-muted">The receipt keeps its number and date. The new amount clears what this partner owes you, oldest first.</small>
+            </div>
+            <div class="modal-footer py-2"><button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cancel</button><button type="submit" class="btn btn-success btn-sm"><i class="fas fa-check mr-1"></i>Update Receipt</button></div>
+        </form>
+    </div>
+</div>
+<div class="modal fade" id="partner-opening-modal" tabindex="-1" role="dialog" aria-labelledby="partner-opening-title">
+    <div class="modal-dialog modal-sm" role="document">
+        <form method="post" class="modal-content" autocomplete="off">
+            <div class="modal-header py-2"><h5 class="modal-title" id="partner-opening-title">Edit opening due</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <input type="hidden" name="action" value="opening_edit">
+                <input type="hidden" name="opening_id">
+                <div class="form-group mb-2"><label class="mb-1" for="partner-opening-amount">Amount</label><input type="number" step="0.01" min="0.01" name="amount" id="partner-opening-amount" class="form-control" required></div>
+                <small class="text-muted partner-opening-paid"></small>
+            </div>
+            <div class="modal-footer py-2"><button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cancel</button><button type="submit" class="btn btn-success btn-sm"><i class="fas fa-check mr-1"></i>Update</button></div>
+        </form>
+    </div>
+</div>
+<?php } ?>
+
 <?php
 $page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner-ledger td{white-space:normal;word-break:break-word}#partner-ledger .amount{text-align:right}#partner-ledger th.ledger-ref,#partner-ledger td.ledger-ref{white-space:nowrap;word-break:normal}</style><script>$(function(){
     // Pay, Receive, Bring and Give: opening one form closes the others.
     var partnerBoxes = $("#partner-pay-box, #partner-receive-box, #partner-bring-box, #partner-give-box, #partner-settle-box");
     partnerBoxes.on("show.bs.collapse", function (event) { if (event.target !== this) return; partnerBoxes.not(this).filter(".show").collapse("hide"); });
+    // Edit a receipt: up to what they owe now plus this receipt itself.
+    var theyOwe = ' . json_encode(round((float)$balance['they_owe'], 2)) . ';
+    $(document).on("click", ".partner-receipt-edit", function () {
+        var modal = $("#partner-receipt-modal"), amount = parseFloat($(this).data("amount")) || 0;
+        modal.find(".modal-title span").text($(this).data("receipt"));
+        modal.find("[name=replace_receipt]").val($(this).data("receipt"));
+        modal.find("[name=amount]").val(amount.toFixed(2)).attr("max", (Math.max(theyOwe, 0) + amount).toFixed(2));
+        modal.find("[name=receive_wallet_id]").val(String($(this).data("wallet") || ""));
+        modal.modal("show");
+    });
+    // Edit the opening due: not below what is already received against it.
+    $(document).on("click", ".partner-opening-edit", function () {
+        var modal = $("#partner-opening-modal"), paid = parseFloat($(this).data("paid")) || 0;
+        modal.find("[name=opening_id]").val($(this).data("id"));
+        modal.find("[name=amount]").val((parseFloat($(this).data("amount")) || 0).toFixed(2)).attr("min", Math.max(paid, 0.01).toFixed(2));
+        modal.find(".partner-opening-paid").text(paid > 0 ? "Already received against it: " + paid.toFixed(2) + ". It cannot be less than that." : "");
+        modal.modal("show");
+    });
 });
 $(function(){ if (!$.fn.DataTable) return;
     var ledger = $("#partner-ledger").DataTable({order: [[0, "desc"]], autoWidth: false, pageLength: 25, columnDefs: [{targets: -1, orderable: false, searchable: false}], language: {emptyTable: "Nothing with this partner yet."},

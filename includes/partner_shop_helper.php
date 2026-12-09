@@ -316,7 +316,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         ] + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'purchase', (int)$row['id'])) !== ''
             ? $no_delete($settle_lock)
             : ($purchase_editable
-                ? $delete(app_path('purchases/delete.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id)
+                ? $delete(app_path('purchases/delete.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id) + ['edit_url' => app_path('purchases/edit.php') . '?id=' . (int)$row['id']]
                 : $no_delete('Some of these products are already sold, so this purchase cannot be deleted.')));
         // Paid on the purchase itself (not through a due payment).
         $paid_at_purchase = (float)$row['paid_amount'] - (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM supplier_payments WHERE user_id={$user_id} AND purchase_id=" . (int)$row['id']))[0];
@@ -345,25 +345,49 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         ] + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'invoice', (int)$row['id'])) !== ''
             ? $no_delete($settle_lock)
             : ($invoice_editable
-            ? $delete(app_path('sales/delete_invoice.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id)
+            ? $delete(app_path('sales/delete_invoice.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id) + ['edit_url' => app_path('sales/edit_invoice.php') . '?id=' . (int)$row['id']]
             : $no_delete(function_exists('customer_invoice_modify_lock_message') ? customer_invoice_modify_lock_message() : 'This invoice cannot be deleted.')));
     }
 
-    $result = mysqli_query($conn, "SELECT amount, created_at FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}");
+    $result = mysqli_query($conn, "SELECT id, amount, paid_amount, created_at FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
-        $rows[] = ['date' => substr((string)$row['created_at'], 0, 10), 'sort' => $row['created_at'], 'type' => 'Opening Due', 'ref' => '', 'ref_url' => '', 'details' => 'Opening due', 'we_owe' => 0.0, 'they_owe' => (float)$row['amount']]
-            + $no_delete('An opening due cannot be deleted here.');
+        // Edit / Del on the ledger page itself; Del only while nothing is received against it.
+        $rows[] = ['date' => substr((string)$row['created_at'], 0, 10), 'sort' => $row['created_at'], 'type' => 'Opening Due', 'ref' => '', 'ref_url' => '', 'details' => 'Opening due', 'we_owe' => 0.0, 'they_owe' => (float)$row['amount'],
+            'opening_id' => (int)$row['id'], 'opening_paid' => round((float)$row['paid_amount'], 2)]
+            + ((float)$row['paid_amount'] > 0.004
+                ? $no_delete('BDT ' . number_format((float)$row['paid_amount'], 2) . ' is received against this opening due: delete those receipts first.')
+                : $delete(''));
     }
 
-    $result = mysqli_query($conn, "SELECT cp.amount, cp.payment_date, cp.created_at, cp.receipt_no, cp.note, i.id AS invoice_id, i.invoice_no FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id} AND COALESCE(cp.receipt_no, '') NOT LIKE 'PSET-%'");
+    // One row per receipt with its whole amount: a receipt may clear several dues (opening due,
+    // invoices), but the partner paid one sum. Payments without a receipt (made with an invoice)
+    // stay one row each.
+    $result = mysqli_query($conn, "SELECT COALESCE(NULLIF(cp.receipt_no, ''), CONCAT('#', cp.id)) AS group_key, MAX(cp.receipt_no) AS receipt_no,
+            SUM(cp.amount) AS amount, MIN(cp.payment_date) AS payment_date, MIN(cp.created_at) AS created_at,
+            MAX(i.id) AS invoice_id, MAX(i.invoice_no) AS invoice_no, COUNT(*) AS line_count, MAX(cp.note) AS note,
+            (SELECT w.wallet_name FROM transactions t INNER JOIN wallets w ON w.id=t.wallet_id AND w.user_id=t.user_id
+              WHERE t.user_id=cp.user_id AND t.transaction_type='receive_payment' AND COALESCE(cp.receipt_no, '')<>''
+              AND (t.txn_no=MAX(cp.receipt_no) OR t.txn_no LIKE CONCAT(MAX(cp.receipt_no), '-%')) ORDER BY t.id LIMIT 1) AS wallet_name
+        FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id
+        WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id} AND COALESCE(cp.receipt_no, '') NOT LIKE 'PSET-%'
+        GROUP BY group_key, cp.user_id");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
-        $ref = trim((string)($row['receipt_no'] ?? '')) !== '' ? (string)$row['receipt_no'] : (string)($row['invoice_no'] ?? '');
-        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => trim((string)($row['receipt_no'] ?? '')) !== ''
-            ? app_path('sales/print_money_receipt.php') . '?no=' . rawurlencode((string)$row['receipt_no']) . '&style=voucher'
-            : ((int)($row['invoice_id'] ?? 0) > 0 ? app_path('sales/print_invoice.php') . '?id=' . (int)$row['invoice_id'] : ''), 'details' => trim((string)$row['note']), 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']]
-            + $no_delete(trim((string)($row['receipt_no'] ?? '')) === '' && trim((string)($row['invoice_no'] ?? '')) !== ''
-                ? 'Received with invoice ' . $row['invoice_no'] . ': edit or delete that invoice instead.'
-                : 'A received payment cannot be deleted here.');
+        $receipt_no = trim((string)($row['receipt_no'] ?? ''));
+        $ref = $receipt_no !== '' ? $receipt_no : (string)($row['invoice_no'] ?? '');
+        if ($receipt_no !== '') {
+            $details = 'Payment received' . ($row['wallet_name'] ? ' (' . $row['wallet_name'] . ')' : '');
+        } else {
+            $details = trim((string)$row['note']);
+        }
+        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => $receipt_no !== ''
+            ? app_path('sales/print_money_receipt.php') . '?no=' . rawurlencode($receipt_no) . '&style=voucher'
+            : ((int)($row['invoice_id'] ?? 0) > 0 ? app_path('sales/print_invoice.php') . '?id=' . (int)$row['invoice_id'] : ''), 'details' => $details, 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']]
+            + ($receipt_no !== ''
+                // A receipt: Edit / Del on the ledger page.
+                ? $delete('') + ['receipt_no' => $receipt_no]
+                : $no_delete(trim((string)($row['invoice_no'] ?? '')) !== ''
+                    ? 'Received with invoice ' . $row['invoice_no'] . ': edit or delete that invoice instead.'
+                    : 'A received payment cannot be deleted here.'));
     }
 
     // Settle: one row, both dues down by the amount (no money moved). Undo reverses it.
@@ -673,6 +697,99 @@ function partner_shop_settle_undo($conn, $user_id, array $partner, $settlement_i
 
     mysqli_query($conn, 'DELETE FROM partner_settlements WHERE id=' . $settlement_id . ' AND user_id=' . $user_id);
     return (string)$settlement['settle_no'];
+}
+
+/*
+ * Remove a receipt received from the partner (Receive from Partner): every due line it cleared
+ * gets its due back and the money comes out of the wallet(s) it went into. With
+ * $check_wallet the wallet must still hold the money (a plain delete); an edit takes it out
+ * and puts the new amount straight back. Call inside a transaction.
+ * Returns ['amount' => total, 'date' => payment date, 'wallet_id' => first wallet].
+ */
+function partner_shop_receipt_delete($conn, $user_id, array $partner, $receipt_no, $check_wallet = true)
+{
+    $user_id = (int)$user_id;
+    $customer_id = (int)$partner['customer_id'];
+    $receipt_no = trim((string)$receipt_no);
+    if ($receipt_no === '' || strncmp($receipt_no, 'PSET-', 5) === 0) throw new RuntimeException('Receipt not found.');
+    $status_of = static fn($paid, $due) => $due <= 0.004 ? 'paid' : ($paid > 0.004 ? 'partial' : 'due');
+
+    $stmt = mysqli_prepare($conn, 'SELECT id, invoice_id, opening_due_id, amount, payment_date FROM customer_payments WHERE user_id=? AND customer_id=? AND receipt_no=? FOR UPDATE');
+    mysqli_stmt_bind_param($stmt, 'iis', $user_id, $customer_id, $receipt_no);
+    mysqli_stmt_execute($stmt);
+    $payments = mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
+    if (!$payments) throw new RuntimeException('Receipt ' . $receipt_no . ' was not found for this partner.');
+
+    $like = $receipt_no . '-%';
+    $stmt = mysqli_prepare($conn, "SELECT t.id, t.wallet_id, t.amount, w.wallet_name, w.balance FROM transactions t LEFT JOIN wallets w ON w.id=t.wallet_id AND w.user_id=t.user_id WHERE t.user_id=? AND t.transaction_type='receive_payment' AND (t.txn_no=? OR t.txn_no LIKE ?) ORDER BY t.id FOR UPDATE");
+    mysqli_stmt_bind_param($stmt, 'iss', $user_id, $receipt_no, $like);
+    mysqli_stmt_execute($stmt);
+    $transactions = mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
+
+    if ($check_wallet) {
+        foreach ($transactions as $txn) {
+            if ($txn['balance'] !== null && (float)$txn['balance'] + 0.004 < (float)$txn['amount']) {
+                throw new RuntimeException(($txn['wallet_name'] ?: 'The wallet') . ' has only ' . number_format((float)$txn['balance'], 2) . ', so this receipt of ' . number_format((float)$txn['amount'], 2) . ' cannot be taken out of it.');
+            }
+        }
+    }
+
+    $total = 0.0;
+    foreach ($payments as $payment) {
+        $total += (float)$payment['amount'];
+        $is_invoice = (int)$payment['invoice_id'] > 0;
+        $doc_id = $is_invoice ? (int)$payment['invoice_id'] : (int)$payment['opening_due_id'];
+        $table = $is_invoice ? 'invoices' : 'customer_opening_dues';
+        $status_column = $is_invoice ? 'payment_status' : 'status';
+        $doc = $doc_id > 0 ? mysqli_fetch_assoc(mysqli_query($conn, "SELECT paid_amount, due_amount FROM {$table} WHERE id={$doc_id} AND user_id={$user_id} FOR UPDATE")) : null;
+        if ($doc) {
+            $paid = max(0, round((float)$doc['paid_amount'] - (float)$payment['amount'], 2));
+            $due = round((float)$doc['due_amount'] + (float)$payment['amount'], 2);
+            $status = $status_of($paid, $due);
+            $stmt = mysqli_prepare($conn, "UPDATE {$table} SET paid_amount=?, due_amount=?, {$status_column}=? WHERE id=? AND user_id=?");
+            mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $doc_id, $user_id);
+            mysqli_stmt_execute($stmt);
+        }
+        mysqli_query($conn, 'DELETE FROM customer_payments WHERE id=' . (int)$payment['id'] . ' AND user_id=' . $user_id);
+    }
+
+    foreach ($transactions as $txn) {
+        $wallet_id = (int)$txn['wallet_id'];
+        $amount = (float)$txn['amount'];
+        $stmt = mysqli_prepare($conn, 'UPDATE wallets SET balance=balance-? WHERE id=? AND user_id=?');
+        mysqli_stmt_bind_param($stmt, 'dii', $amount, $wallet_id, $user_id);
+        mysqli_stmt_execute($stmt);
+        mysqli_query($conn, 'DELETE FROM transactions WHERE id=' . (int)$txn['id'] . ' AND user_id=' . $user_id);
+    }
+
+    return ['amount' => round($total, 2), 'date' => (string)$payments[0]['payment_date'], 'wallet_id' => (int)($transactions[0]['wallet_id'] ?? 0)];
+}
+
+// Opening due of the partner: change its amount (not below what is already paid on it) or
+// delete it (only while nothing is paid on it). Call inside a transaction.
+function partner_shop_opening_due_change($conn, $user_id, array $partner, $opening_id, $new_amount = null)
+{
+    $user_id = (int)$user_id;
+    $opening_id = (int)$opening_id;
+    $customer_id = (int)$partner['customer_id'];
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT id, amount, paid_amount FROM customer_opening_dues WHERE id={$opening_id} AND user_id={$user_id} AND customer_id={$customer_id} LIMIT 1 FOR UPDATE"));
+    if (!$row) throw new RuntimeException('Opening due not found.');
+    $paid = round((float)$row['paid_amount'], 2);
+
+    if ($new_amount === null) {
+        if ($paid > 0.004) throw new RuntimeException('BDT ' . number_format($paid, 2) . ' is already received against this opening due: delete those receipts first.');
+        mysqli_query($conn, "DELETE FROM customer_opening_dues WHERE id={$opening_id} AND user_id={$user_id}");
+        return;
+    }
+
+    $new_amount = round((float)$new_amount, 2);
+    if (!is_finite($new_amount) || $new_amount <= 0) throw new RuntimeException('Enter an opening due above 0.');
+    if ($new_amount + 0.004 < $paid) throw new RuntimeException('BDT ' . number_format($paid, 2) . ' is already received against this opening due, so it cannot be less than that.');
+    $due = round($new_amount - $paid, 2);
+    $status = $due <= 0.004 ? 'paid' : ($paid > 0.004 ? 'partial' : 'due');
+    $stmt = mysqli_prepare($conn, 'UPDATE customer_opening_dues SET amount=?, due_amount=?, status=? WHERE id=? AND user_id=?');
+    mysqli_stmt_bind_param($stmt, 'ddsii', $new_amount, $due, $status, $opening_id, $user_id);
+    mysqli_stmt_execute($stmt);
 }
 
 function partner_shop_pay($conn, $user_id, $branch_id, array $partner, $amount, $wallet_id, $note = '', &$payment_ids = [])
