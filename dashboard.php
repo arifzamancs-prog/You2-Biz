@@ -32,7 +32,9 @@ $dashboard_uses_sales_invoices = sales_module_enabled();
 $dashboard_invoice_list_url = $dashboard_uses_sales_invoices ? 'sales/invoice_list.php' : 'create_invoice/invoice_list.php';
 $dashboard_invoice_print_url = $dashboard_uses_sales_invoices ? 'sales/print_invoice.php' : 'create_invoice/print.php';
 
-if($dashboard_is_staff_login && !manager_has_permission('dashboard')){
+// Main Dashboard (company-wide) and Branch Dashboard both open this dashboard; the branch
+// scope still limits a staff member to the branches they may see.
+if($dashboard_is_staff_login && !manager_has_permission('main_dashboard') && !manager_has_permission('dashboard')){
     require_once 'staff_dashboard.php';
     exit;
 }
