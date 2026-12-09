@@ -65,11 +65,11 @@ function product_save_compressed_photo($upload, &$error = '')
     $source = $image[2] === IMAGETYPE_JPEG ? @imagecreatefromjpeg($upload['tmp_name']) : ($image[2] === IMAGETYPE_PNG ? @imagecreatefrompng($upload['tmp_name']) : @imagecreatefromwebp($upload['tmp_name']));
     if(!$source){ $error = 'Product photo could not be processed.'; return ''; }
     $source_width = imagesx($source); $source_height = imagesy($source); $saved = false;
-    // First aim for 50 KB, but never shrink a product photo below 350 px.
-    // Highly detailed food photos cannot remain clear at 40–50 KB otherwise.
-    $max_file_size = 50 * 1024;
-    $quality_steps = [100, 95, 92, 90, 88, 85, 82, 78, 74, 70];
-    $dimension_steps = [1600, 1200, 900, 700, 500];
+    // Product photos are shown large on the online shop, so they stay sharp: up to 1600 px and
+    // at most 300 KB, then smaller sizes only if needed.
+    $max_file_size = 300 * 1024;
+    $quality_steps = [92, 90, 88, 86, 84, 82];
+    $dimension_steps = [1600, 1400, 1200, 1000];
     foreach($dimension_steps as $max_dimension){
         $scale = min(1, $max_dimension / max($source_width, $source_height));
         $width = max(1, (int)round($source_width * $scale)); $height = max(1, (int)round($source_height * $scale));
@@ -78,26 +78,32 @@ function product_save_compressed_photo($upload, &$error = '')
         imagecopyresampled($canvas, $source, 0, 0, 0, 0, $width, $height, $source_width, $source_height);
         foreach($quality_steps as $quality){
             imagejpeg($canvas, $target, $quality);
+            // filesize() is cached by PHP: measure each new JPEG afresh.
+            clearstatcache(true, $target);
             if(filesize($target) <= $max_file_size){ $saved = true; break 2; }
         }
         imagedestroy($canvas);
     }
     if(!$saved){
-        // Protect visual quality if 50 KB is not realistic. Keep at least
-        // 350 px and use the best JPEG quality that stays within 120 KB.
-        $scale = min(1, 350 / max($source_width, $source_height));
-        $width = max(1, (int)round($source_width * $scale));
-        $height = max(1, (int)round($source_height * $scale));
-        $canvas = imagecreatetruecolor($width, $height);
-        imagefill($canvas, 0, 0, imagecolorallocate($canvas, 255, 255, 255));
-        imagecopyresampled($canvas, $source, 0, 0, 0, 0, $width, $height, $source_width, $source_height);
-        foreach([95, 92, 90, 88, 85, 82, 80, 78, 75, 72, 70] as $quality){
-            imagejpeg($canvas, $target, $quality);
-            if(filesize($target) <= 120 * 1024){ $saved = true; break; }
+        // A very detailed photo: still at most 300 KB, at the largest size that fits
+        // (down to 700 px) with quality no lower than 75.
+        foreach([1000, 900, 800, 700] as $max_dimension){
+            $scale = min(1, $max_dimension / max($source_width, $source_height));
+            $width = max(1, (int)round($source_width * $scale));
+            $height = max(1, (int)round($source_height * $scale));
+            $canvas = imagecreatetruecolor($width, $height);
+            imagefill($canvas, 0, 0, imagecolorallocate($canvas, 255, 255, 255));
+            imagecopyresampled($canvas, $source, 0, 0, 0, 0, $width, $height, $source_width, $source_height);
+            foreach([85, 82, 80, 78, 75] as $quality){
+                imagejpeg($canvas, $target, $quality);
+                clearstatcache(true, $target);
+                if(filesize($target) <= $max_file_size){ $saved = true; break 2; }
+            }
+            imagedestroy($canvas);
         }
-        imagedestroy($canvas);
+        if(isset($canvas) && $canvas instanceof GdImage){ @imagedestroy($canvas); }
         if(!$saved && is_file($target) && (int)filesize($target) > 0){
-            // Keep the final 350 px result instead of creating a blurry thumbnail.
+            // Keep the final 700 px result instead of creating a blurry thumbnail.
             $saved = true;
         }
         if(!$saved){

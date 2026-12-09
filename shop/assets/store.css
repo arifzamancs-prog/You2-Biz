@@ -312,7 +312,7 @@ ins{text-decoration:none;color:var(--sale);font-weight:700}
 .card{position:relative;display:flex;flex-direction:column;min-width:0}
 .card-media{position:relative;aspect-ratio:1;border-radius:var(--radius);overflow:hidden;background:var(--soft)}
 .card-photo{display:flex;align-items:center;justify-content:center;width:100%;height:100%}
-.card-photo img{width:100%;height:100%;object-fit:cover;transition:transform .45s}
+.card-photo img{width:100%;height:100%;object-fit:contain;transition:transform .45s}
 .card:hover .card-photo img{transform:scale(1.05)}
 .sale-badge{position:absolute;top:10px;left:10px;z-index:2;padding:4px 9px;border-radius:5px;background:var(--sale);color:#fff;font-size:10.5px;font-weight:800;letter-spacing:.6px}
 .card-wish{position:absolute;top:10px;right:10px;z-index:2;margin:0;opacity:0;transition:opacity .2s}
@@ -366,12 +366,12 @@ ins{text-decoration:none;color:var(--sale);font-weight:700}
 /* Product detail */
 .product-detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:56px;margin-bottom:48px}
 .gallery-main{position:relative;display:flex;align-items:center;justify-content:center;aspect-ratio:1;border-radius:18px;overflow:hidden;background:var(--soft)}
-.gallery-main img{width:100%;height:100%;object-fit:cover}
+.gallery-main img{width:100%;height:100%;object-fit:contain}
 .gallery-main .sale-badge{top:14px;left:14px;font-size:12px;padding:5px 11px}
 .gallery-thumbs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-top:12px}
 .gallery-thumbs button{aspect-ratio:1;padding:0;border:2px solid transparent;border-radius:12px;background:var(--soft);cursor:pointer;overflow:hidden}
 .gallery-thumbs button.is-active,.gallery-thumbs button:hover{border-color:var(--dark)}
-.gallery-thumbs img{width:100%;height:100%;object-fit:cover}
+.gallery-thumbs img{width:100%;height:100%;object-fit:contain}
 .product-info{padding-top:6px}
 .product-info h1{font-size:clamp(28px,3vw,44px);margin:0 0 18px}
 .product-price{display:flex;align-items:baseline;flex-wrap:wrap;gap:12px;margin-bottom:8px}
