@@ -54,6 +54,25 @@ if ($can_share_list && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'
     header('Location: index.php');
     exit;
 }
+// Partner Shop companies: the Active badge in Status hides / shows the product on the shared list.
+$can_share_hide = $can_share_list && product_share_hide_enabled($conn, $user_id);
+if ($can_share_hide) product_share_ensure_hidden_column($conn);
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share_toggle') {
+    header('Content-Type: application/json');
+    $hide = ($_POST['hide'] ?? '') === '1';
+    if (!$can_share_hide) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Not allowed.']);
+    } elseif (!hash_equals((string)($_SESSION['product_delete_csrf'] ?? ''), (string)($_POST['csrf'] ?? ''))) {
+        http_response_code(403);
+        echo json_encode(['success' => false, 'message' => 'Request could not be verified. Reload this page and try again.']);
+    } elseif (!product_share_set_hidden($conn, $user_id, (int)($_POST['id'] ?? 0), $hide)) {
+        echo json_encode(['success' => false, 'message' => 'Only an Active product can be hidden or shown.']);
+    } else {
+        echo json_encode(['success' => true, 'hidden' => $hide]);
+    }
+    exit;
+}
 $product_share_link = $can_share_list ? product_share_url(product_share_token($conn, $user_id)) : '';
 $product_share_flash = (string)($_SESSION['product_share_flash'] ?? '');
 unset($_SESSION['product_share_flash']);
@@ -392,7 +411,11 @@ require_once '../includes/sidebar.php';
 
                 <td>
 
-                    <?php if($row['status']=='active'){ ?>
+                    <?php if($row['status']=='active' && $can_share_hide){ $share_hidden = (int)($row['share_hidden'] ?? 0) === 1; ?>
+
+                        <button type="button" class="badge border-0 product-share-toggle <?= $share_hidden ? 'badge-secondary' : 'badge-success'; ?>" data-product-id="<?= (int)$row['id']; ?>" data-hidden="<?= $share_hidden ? '1' : '0'; ?>" title="<?= $share_hidden ? 'Hidden from the shared Product List. Click to show it.' : 'Shown on the shared Product List. Click to hide it.'; ?>" style="cursor:pointer"><?= $share_hidden ? 'Hide' : 'Active'; ?></button>
+
+                    <?php } elseif($row['status']=='active'){ ?>
 
                         <span class="badge badge-success">
                             Active
@@ -543,6 +566,24 @@ $(function () {
             $('#product-message').attr('class','alert alert-success').text('Product deleted.');
         } catch(error) { $('#product-message').attr('class','alert alert-danger').text(error.message); }
         finally {button.disabled=false;}
+    });
+    // Status: Active <-> Hide on the shared Product List (Partner Shop companies).
+    $(document).on('click', '.product-share-toggle', async function () {
+        const button = this, hide = button.dataset.hidden === '1' ? '0' : '1';
+        button.disabled = true;
+        try {
+            const response = await fetch('index.php', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'}, body: new URLSearchParams({action: 'share_toggle', id: button.dataset.productId, hide: hide, csrf: $('#product-list').attr('data-csrf'), stock_csrf: $('#product-list').attr('data-stock-csrf')})});
+            let data;
+            try { data = await response.json(); } catch (_) { throw new Error('Unexpected server response. Reload this page and try again.'); }
+            if (!response.ok || !data.success) throw new Error(data.message || 'Status could not be changed.');
+            button.dataset.hidden = data.hidden ? '1' : '0';
+            button.textContent = data.hidden ? 'Hide' : 'Active';
+            button.classList.toggle('badge-secondary', data.hidden);
+            button.classList.toggle('badge-success', !data.hidden);
+            button.title = data.hidden ? 'Hidden from the shared Product List. Click to show it.' : 'Shown on the shared Product List. Click to hide it.';
+            $('#product-message').attr('class', 'alert alert-success').text(data.hidden ? 'Product hidden from the shared Product List.' : 'Product shown on the shared Product List again.');
+        } catch (error) { $('#product-message').attr('class', 'alert alert-danger').text(error.message); }
+        finally { button.disabled = false; }
     });
     $('#product-share-open').on('click', function () { $('#product_share_copy').html('<i class="fas fa-copy mr-1"></i>Copy'); $('#product-share-modal').modal('show'); });
     $('#product_share_copy').on('click', function () {

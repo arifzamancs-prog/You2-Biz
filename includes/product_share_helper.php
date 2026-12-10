@@ -7,6 +7,7 @@
  */
 
 require_once __DIR__ . '/app_config.php';
+require_once __DIR__ . '/partner_shop_flag_helper.php';
 
 // Runs before any transaction (CREATE TABLE would commit it).
 function ensure_product_share_table($conn)
@@ -64,11 +65,13 @@ function product_share_rows($conn, $user_id)
 {
     $user_id = (int)$user_id;
     $rows = [];
+    product_share_ensure_hidden_column($conn);
+    $hidden_sql = product_share_hide_enabled($conn, $user_id) ? ' AND p.share_hidden=0' : '';
     $result = mysqli_query($conn, "SELECT p.id, p.product_name, p.sku, p.sale_price, p.photo_path, c.category_name, c.category_type,
             (SELECT COALESCE(SUM(sb.remaining_quantity),0) FROM stock_batches sb WHERE sb.product_id=p.id AND sb.user_id=p.user_id) AS stock
         FROM products p
         LEFT JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id
-        WHERE p.user_id={$user_id} AND p.status='active'
+        WHERE p.user_id={$user_id} AND p.status='active'{$hidden_sql}
         ORDER BY p.product_name ASC");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $row['tracks_stock'] = ($row['category_type'] ?? '') !== 'non_stock';
@@ -83,4 +86,45 @@ function product_share_rows($conn, $user_id)
         }
     }
     return array_values($rows);
+}
+
+/*
+ * Hide a product from the public list (Products → Status, Partner Shop companies only): the
+ * product stays Active everywhere in the app; only the shared Product List leaves it out.
+ * With Partner Shop off, every Active product is listed again.
+ */
+function product_share_ensure_hidden_column($conn)
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $column = mysqli_query($conn, "SHOW COLUMNS FROM products LIKE 'share_hidden'");
+    if ($column && mysqli_num_rows($column) === 0) {
+        mysqli_query($conn, "ALTER TABLE products ADD COLUMN share_hidden TINYINT(1) NOT NULL DEFAULT 0");
+    }
+}
+
+function product_share_hide_enabled($conn, $user_id)
+{
+    return partner_shop_enabled($conn, (int)$user_id);
+}
+
+// Hides (true) or shows (false) one Active product of the company; false when there is none.
+function product_share_set_hidden($conn, $user_id, $product_id, $hidden)
+{
+    product_share_ensure_hidden_column($conn);
+    $hidden = $hidden ? 1 : 0;
+    $user_id = (int)$user_id;
+    $product_id = (int)$product_id;
+    $stmt = mysqli_prepare($conn, "SELECT id FROM products WHERE id=? AND user_id=? AND status='active' LIMIT 1");
+    mysqli_stmt_bind_param($stmt, 'ii', $product_id, $user_id);
+    mysqli_stmt_execute($stmt);
+    $found = mysqli_fetch_row(mysqli_stmt_get_result($stmt));
+    mysqli_stmt_close($stmt);
+    if (!$found) return false;
+    $stmt = mysqli_prepare($conn, 'UPDATE products SET share_hidden=? WHERE id=? AND user_id=?');
+    mysqli_stmt_bind_param($stmt, 'iii', $hidden, $product_id, $user_id);
+    $ok = mysqli_stmt_execute($stmt);
+    mysqli_stmt_close($stmt);
+    return $ok;
 }
