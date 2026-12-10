@@ -136,7 +136,35 @@ while($line = mysqli_fetch_assoc($items)){
 }
 ?>
 
-<div class="card">
+<style>
+    /* Same compact layout as Create Purchase. */
+    .purchase-compact > .card-header{padding:.45rem 1rem}
+    .purchase-compact > .card-body{padding:.6rem 1rem}
+    .purchase-compact label{margin-bottom:.15rem;font-size:.92rem}
+    .purchase-compact hr{margin:.55rem 0}
+    .purchase-compact .alert{padding:.4rem .75rem;margin-bottom:.5rem}
+    .purchase-compact #purchaseTable{margin-bottom:.4rem}
+    .purchase-compact #purchaseTable th,.purchase-compact #purchaseTable td{padding:.35rem .5rem;vertical-align:middle}
+    .pc-summary{display:grid;grid-template-columns:160px minmax(0,1fr);column-gap:12px;row-gap:6px;align-items:center}
+    .pc-summary label{margin:0 !important}
+    .pc-summary > div{grid-column:1 / -1}
+    .pc-summary .form-control{height:calc(1.95rem + 2px);padding:.25rem .65rem}
+    .pc-due-hidden{display:none !important}
+    .purchase-compact textarea[name="notes"]{height:calc(2.25rem + 2px);min-height:calc(2.25rem + 2px);resize:vertical}
+    .purchase-compact .form-group{margin-bottom:.5rem}
+    @media (max-width:575.98px){.pc-summary{grid-template-columns:120px minmax(0,1fr)}}
+    @media (min-width:992px){
+        .purchase-compact .pc-bottom{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr);column-gap:24px;align-items:start}
+        .purchase-compact .pc-bottom > .row{grid-column:2;grid-row:1 / span 2;margin:0}
+        .purchase-compact .pc-bottom > .row > .pc-summary{flex:0 0 100%;max-width:100%;padding:0}
+        .purchase-compact .pc-bottom > .form-group{grid-column:3;grid-row:1}
+        .purchase-compact .pc-bottom > .pc-actions{grid-column:3;grid-row:2}
+        .purchase-compact .pc-bottom > .pc-actions .btn{flex:1 1 auto;padding:.45rem .5rem;font-size:1.05rem;white-space:nowrap}
+        .purchase-compact .pc-bottom textarea[name="notes"]{height:calc(3.4rem + 2px)}
+    }
+</style>
+
+<div class="card purchase-compact">
 
 <div class="card-header">
 
@@ -373,127 +401,64 @@ Add Product
 </button>
 
 <hr>
-<div class="row">
 
-<div class="col-md-4">
+<?php // Same layout as Create Purchase: summary in a centred column (each label left of its box);
+      // Notes and Update Purchase to its right. ?>
+<div class="pc-bottom">
+<div class="row justify-content-center">
+    <div class="col-md-8 col-lg-6 pc-summary">
+        <label for="grand_total">Grand Total</label>
+        <input type="number" step="0.01" id="grand_total" name="grand_total" value="<?= $purchase['total_amount']; ?>" class="form-control" readonly>
 
-<label>
-Grand Total
-</label>
+        <label for="paid_amount">Paid Amount</label>
+        <input type="number" step="0.01" id="paid_amount" name="paid_amount" value="<?= $purchase['paid_amount']; ?>" class="form-control">
+        <input type="hidden" id="payment_status" name="payment_status" value="<?= $purchase['payment_status']; ?>">
 
-<input
-type="number"
-step="0.01"
-id="grand_total"
-name="grand_total"
-value="<?= $purchase['total_amount']; ?>"
-class="form-control"
-readonly>
+        <label for="due_amount">Due Amount</label>
+        <input type="number" step="0.01" id="due_amount" name="due_amount" value="<?= $purchase['due_amount']; ?>" class="form-control" readonly>
 
+        <label for="payment_wallet_id">Pay From Wallet</label>
+        <select name="payment_wallet_id" id="payment_wallet_id" class="form-control">
+            <?php
+            mysqli_data_seek($wallets,0);
+            while($wallet=mysqli_fetch_assoc($wallets)){
+            ?>
+            <option value="<?= $wallet['id']; ?>" <?= !$purchase_wallet_splits && $wallet['id']==$purchase['payment_wallet_id'] ? 'selected' : ''; ?>><?= htmlspecialchars($wallet['wallet_name']); ?></option>
+            <?php } ?>
+            <?= multi_wallet_option_html($conn, $user_id, (bool)$purchase_wallet_splits); ?>
+        </select>
+        <?= multi_wallet_panel_html($conn, $user_id, 'payment_wallet_id', '#paid_amount', true, $purchase_wallet_splits); ?>
+    </div>
 </div>
-
-<div class="col-md-4">
-
-<label>
-Paid Amount
-</label>
-
-<input
-type="number"
-step="0.01"
-id="paid_amount"
-name="paid_amount"
-value="<?= $purchase['paid_amount']; ?>"
-class="form-control">
-
-<input
-type="hidden"
-id="payment_status"
-name="payment_status"
-value="<?= $purchase['payment_status']; ?>">
-
-<div class="mt-2">
-
-<label>
-
-Pay From Wallet
-
-</label>
-
-<select
-    name="payment_wallet_id"
-    id="payment_wallet_id"
-    class="form-control">
-
-<?php
-
-mysqli_data_seek($wallets,0);
-
-while($wallet=mysqli_fetch_assoc($wallets)){
-
-?>
-
-<option
-value="<?= $wallet['id']; ?>"
-
-<?= !$purchase_wallet_splits && $wallet['id']==$purchase['payment_wallet_id'] ? 'selected' : ''; ?>>
-
-<?= htmlspecialchars($wallet['wallet_name']); ?>
-
-</option>
-
-<?php } ?>
-
-<?= multi_wallet_option_html($conn, $user_id, (bool)$purchase_wallet_splits); ?>
-
-</select>
-
-<?= multi_wallet_panel_html($conn, $user_id, 'payment_wallet_id', '#paid_amount', true, $purchase_wallet_splits); ?>
-
-</div>
-
-</div>
-
-<div class="col-md-4">
-
-<label>
-Due Amount
-</label>
-
-<input
-type="number"
-step="0.01"
-id="due_amount"
-name="due_amount"
-value="<?= $purchase['due_amount']; ?>"
-class="form-control"
-readonly>
-
-</div>
-
-</div>
-
-<br>
 
 <div class="form-group">
-
-<label>
-Notes
-</label>
-
-<textarea
-name="notes"
-class="form-control"><?= htmlspecialchars($purchase['notes']); ?></textarea>
-
+    <label>Notes</label>
+    <textarea name="notes" class="form-control" rows="3"><?= htmlspecialchars($purchase['notes']); ?></textarea>
 </div>
 
-<button
-type="submit"
-class="btn btn-primary">
+<div class="d-flex pc-actions">
+<button type="submit" class="btn btn-primary"><i class="fas fa-save mr-1"></i>Update Purchase</button>
+</div>
+</div>
 
-Update Purchase
-
-</button>
+<script>
+// Due Amount shows only when there is a due (as on Create Purchase).
+(function () {
+    var box = document.querySelector('.pc-summary #due_amount');
+    if (!box) return;
+    var label = document.querySelector('.pc-summary label[for="due_amount"]');
+    var shown = null;
+    function sync() {
+        var show = Math.abs(parseFloat(box.value) || 0) > 0.004;
+        if (show === shown) return;
+        shown = show;
+        box.classList.toggle('pc-due-hidden', !show);
+        if (label) label.classList.toggle('pc-due-hidden', !show);
+    }
+    sync();
+    window.setInterval(sync, 250);
+})();
+</script>
 
 </form>
 

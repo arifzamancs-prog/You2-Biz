@@ -111,7 +111,41 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 .owe-you{color:#b91c1c}.owe-them{color:#15803d}
 .sign{display:flex;justify-content:space-between;margin-top:60px}
 .sign div{width:40%;border-top:1px solid #111827;text-align:center;padding-top:6px}
-@media print{body{background:#fff}.toolbar{display:none}.page{box-shadow:none;margin:0;width:auto;min-height:auto;padding:0}@page{size:A4;margin:12mm}}
+/* Paper: whatever size is chosen in the print window (A4, A5, Letter...); the page fills the
+   printable area (inside the 10 mm page margins) and nothing is
+   clipped; the screen-only rules below are for screens, never for printing. */
+@media print{html,body{margin:0;padding:0;background:#fff}.toolbar{display:none}.page{box-shadow:none;margin:0!important;width:auto!important;min-height:auto;padding:0!important;overflow:visible!important}@page{margin:10mm}
+    /* The Total row prints once, at the end (browsers otherwise repeat a tfoot at the foot of every
+       page); the column heads still repeat. A row, the Total and the signatures are never cut in
+       two by a page break; the signatures stay with the Total. */
+    tfoot{display:table-row-group}thead{display:table-header-group}
+    tr{break-inside:avoid;page-break-inside:avoid}
+    tfoot tr{break-before:avoid;page-break-before:avoid}
+    .sign{margin-top:40px;break-inside:avoid;page-break-inside:avoid;break-before:avoid;page-break-before:avoid}
+    .powered{break-before:avoid;page-break-before:avoid}}
+/* Small paper (A5 and smaller; the printable width is then about 128 mm): the same ledger in a
+   smaller type, the Type shown under the date (as on phones), so every column fits the width. */
+@media print and (max-width:160mm){
+    body{font-size:10px}
+    .head{padding-bottom:6px}
+    .header-image{height:20mm;margin-right:8px}
+    .company h1{font-size:16px}
+    .company img{max-height:36px;max-width:60px}
+    .title h2{font-size:13px}
+    .title .muted{font-size:8.5px}
+    .partner{margin:8px 0 6px;gap:6px}
+    .partner .box{padding:5px 7px;font-size:9.5px}
+    .partner .box strong{font-size:10.5px}
+    th{font-size:8.5px;padding:4px 3px;letter-spacing:0}
+    td{padding:4px 3px;font-size:9.5px}
+    .ref{font-size:9px}
+    td .muted{font-size:8px!important}
+    td div[style*="font-size:11px"]{font-size:8.5px!important}
+    table.ledger thead th:nth-child(2),table.ledger tbody td:nth-child(2),table.ledger tfoot td:nth-child(2){display:none}
+    .type-in-date{display:block;margin-top:2px;font-weight:bold;font-size:9px}
+    .sign{margin-top:30px}
+    .sign div{width:44%;font-size:9.5px}
+}
 <?php if ($public_view) { ?>
 /* Public link: one You2 Technologies card in the empty space left of the paper (screen only);
    below the paper on narrower screens. */
@@ -137,12 +171,12 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 .y2-side{position:fixed;top:50%;transform:translateY(-50%);width:236px;left:calc((100vw - 210mm) / 4 - 118px)}
 .y2-bottom{display:none;width:210mm;max-width:calc(100% - 20px);margin:0 auto 20px}
 .y2-bottom .y2-ad{max-width:420px;margin:0 auto}
-@media (max-width:1340px){.y2-side{display:none}.y2-bottom{display:block}}
-@media (max-width:820px){.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0;overflow-x:auto}}
+@media screen and (max-width:1340px){.y2-side{display:none}.y2-bottom{display:block}}
+@media screen and (max-width:820px){.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0;overflow-x:auto}}
 @media print{.y2-side,.y2-bottom{display:none!important}}
 /* Phones: the same lines as on paper, only smaller: the header image and PARTNER LEDGER side by
    side, and the Partner Shop and balance boxes side by side. */
-@media (max-width:600px){
+@media screen and (max-width:600px){
     .head{align-items:center}
     .head{gap:8px;padding-bottom:10px}
     .header-image{height:auto !important}

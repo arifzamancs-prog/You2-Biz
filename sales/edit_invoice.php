@@ -196,13 +196,46 @@ require_once '../includes/sidebar.php';
 
 ?>
 
-<div class="card">
+<style>
+    /* Same compact layout as Create Invoice. */
+    .cashbox-compact > .card-header{padding:.45rem 1rem}
+    .cashbox-compact > .card-body{padding:.6rem 1rem}
+    .cashbox-compact label{margin-bottom:.15rem;font-size:.92rem}
+    .cashbox-compact hr{margin:.55rem 0}
+    .cashbox-compact h5{margin-bottom:.35rem;font-size:1.05rem}
+    .cashbox-compact .alert{padding:.4rem .75rem;margin-bottom:.5rem}
+    .cashbox-compact #edit-invoice-items{margin-bottom:.4rem}
+    .cashbox-compact #edit-invoice-items th,.cashbox-compact #edit-invoice-items td{padding:.35rem .5rem;vertical-align:middle}
+    .cashbox-compact .form-group{margin-bottom:.5rem}
+    .cashbox-compact textarea[name="notes"]{height:calc(3.4rem + 2px);min-height:calc(2.25rem + 2px);resize:vertical}
+    /* Invoice charges: each label beside its box. */
+    .cashbox-compact .cashbox-charges > div{margin-bottom:.35rem;display:flex;align-items:center;gap:8px}
+    .cashbox-compact .cashbox-charges > div > label{margin:0;white-space:nowrap}
+    .cashbox-compact .cashbox-charges .charge{height:calc(1.95rem + 2px);padding:.25rem .65rem;flex:1 1 auto;min-width:0}
+    /* Summary: labels on the left, boxes on the right; warnings and wallet panels full width. */
+    .cashbox-summary{display:grid;grid-template-columns:160px minmax(0,1fr);column-gap:12px;row-gap:6px;align-items:center}
+    .cashbox-summary label{margin:0 !important}
+    .cashbox-summary .form-control{height:calc(1.95rem + 2px);padding:.25rem .65rem}
+    .cashbox-summary > div,.cashbox-summary .cashbox-wallet > div{grid-column:1 / -1}
+    .cashbox-summary .cashbox-wallet{display:contents}
+    .cashbox-due-hidden{display:none !important}
+    .cashbox-side{margin-top:.75rem}
+    @media (max-width:575.98px){.cashbox-summary{grid-template-columns:120px minmax(0,1fr)}}
+    /* Summary in the middle; Notes and the button to its right. */
+    @media (min-width:992px){
+        .cashbox-compact .cashbox-bottom{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr);column-gap:24px;align-items:start}
+        .cashbox-compact .cashbox-summary{grid-column:2}
+        .cashbox-compact .cashbox-side{grid-column:3;margin-top:0}
+    }
+</style>
+
+<div class="card cashbox-compact">
 
     <div class="card-header">
 
         <h3 class="card-title">
 
-            Edit Invoice
+            <i class="fas fa-file-invoice mr-2"></i>Edit Invoice
 
         </h3>
 
@@ -466,7 +499,7 @@ require_once '../includes/sidebar.php';
 
             <?php if($charge_rows){ ?><h5>Charges</h5>
 
-            <div class="row">
+            <div class="row cashbox-charges">
 
             <?php foreach($charge_rows as $charge){ ?>
 
@@ -502,11 +535,13 @@ require_once '../includes/sidebar.php';
             </div>
             <hr><?php } ?>
 
-<div class="row">
+<?php // Same layout as Create Invoice: the summary in the middle (each label left of its box),
+      // Notes and Update Invoice to its right. ?>
+<div class="cashbox-bottom">
 
-    <div class="col-md-4">
+<div class="cashbox-summary">
 
-        <label>Grand Total</label>
+        <label for="grand_total">Grand Total</label>
 
         <?php // step="any": a saved total such as 320.01 must not block a new total such as 320.00. ?>
         <input type="number"
@@ -515,7 +550,7 @@ require_once '../includes/sidebar.php';
             step="any"
             class="form-control"
             value="<?php echo $invoice['total_amount']; ?>">
-        
+
         <input
             type="hidden"
             name="payment_status"
@@ -524,16 +559,6 @@ require_once '../includes/sidebar.php';
             type="hidden"
             id="customer_balance_amount"
             value="<?= number_format($customer_balance_before_invoice, 2, '.', ''); ?>">
-
-        <div
-            id="paid_amount_warning"
-            class="text-danger small mt-2"
-            style="display:none;">
-            For instant customers, the Paid Amount must be equal to the Grand Total.
-        </div>
-    </div>
-
-    <div class="col-md-4">
 
         <?php if($invoice_cash_box_mode){ ?>
         <label for="cash_received">Receive Amount</label>
@@ -547,18 +572,19 @@ require_once '../includes/sidebar.php';
             value="<?= number_format((float)$invoice['cash_received'], 2, '.', ''); ?>"
             class="form-control">
 
-        <div id="cash_received_warning" class="text-danger small mt-1" style="display:none;">
+        <div id="cash_received_warning" class="text-danger small" style="display:none;">
             Receive Amount is less than the Grand Total.
         </div>
 
         <input type="hidden" name="paid_amount" id="paid_amount" value="<?= number_format($display_paid_amount, 2, '.', ''); ?>">
 
-        <?php if($restaurant_catalog_is_enabled){ ?>
-        <label for="cash_return" class="mt-2">Return Amount</label>
+        <label for="cash_return">Return Amount</label>
         <input type="number" step="0.01" id="cash_return" class="form-control" readonly>
-        <?php } ?>
+
+        <input type="hidden" name="due_amount" id="due_amount" value="<?= $invoice['due_amount']; ?>">
+        <span id="due_amount_label" class="d-none"></span>
         <?php }else{ ?>
-        <label>Paid Amount</label>
+        <label for="paid_amount">Paid Amount</label>
 
         <input
             type="number"
@@ -568,15 +594,32 @@ require_once '../includes/sidebar.php';
             id="paid_amount"
             value="<?= number_format($display_paid_amount, 2, '.', ''); ?>"
             class="form-control">
+
+        <?php if($restaurant_catalog_is_enabled){ ?><input type="hidden" name="due_amount" id="due_amount" value="<?= $invoice['due_amount']; ?>">
+        <?php }else{ ?>
+        <label for="due_amount"><span id="due_amount_label">Due Amount</span></label>
+
+        <input
+            type="number"
+            step="0.01"
+            name="due_amount"
+            id="due_amount"
+            value="<?= $invoice['due_amount']; ?>"
+            class="form-control"
+            readonly>
+        <?php } ?>
         <?php } ?>
 
-    <div class="mt-2">
+        <div
+            id="paid_amount_warning"
+            class="text-danger small"
+            style="display:none;">
+            For instant customers, the Paid Amount must be equal to the Grand Total.
+        </div>
 
-<label>
+    <div class="cashbox-wallet">
 
-Receive To Wallet
-
-</label>
+<label for="receive_wallet_id">Receive To Wallet</label>
 
 <select
     name="receive_wallet_id"
@@ -610,52 +653,47 @@ value="<?= $wallet['id']; ?>"
 <?php // Cheque Payment: cheque number, date and bank (shown when that wallet is chosen). ?>
 <?= cheque_fields_html($conn, $user_id, 'receive_wallet_id', cheque_details_for_document($conn, $user_id, 'invoice', $invoice_id)); ?>
 
-</div>
-
     </div>
 
-            <?php if($restaurant_catalog_is_enabled){ ?><input type="hidden" name="due_amount" id="due_amount" value="<?= $invoice['due_amount']; ?>">
-            <?php }elseif($invoice_cash_box_mode){ ?><div class="col-md-4">
+</div>
 
-                <label for="cash_return">Return Amount</label>
-
-                <input type="number" step="0.01" id="cash_return" class="form-control" readonly>
-
-                <input type="hidden" name="due_amount" id="due_amount" value="<?= $invoice['due_amount']; ?>">
-                <span id="due_amount_label" class="d-none"></span>
-
-            </div><?php }else{ ?><div class="col-md-4">
-
-                <label><span id="due_amount_label">Due Amount</span></label>
-
-                <input
-                    type="number"
-                    step="0.01"
-                    name="due_amount"
-                    id="due_amount"
-                    value="<?= $invoice['due_amount']; ?>"
-                    class="form-control"
-                    readonly>
-
-            </div><?php } ?>
-
-        </div>
-
-            <br>
-            <?php if($show_invoice_reference){ ?><div class="form-group mt-3">
+            <div class="cashbox-side">
+            <?php if($show_invoice_reference){ ?><div class="form-group">
                 <label>Ref.</label>
                 <?php if($restaurant_invoice_reference_type === 'table'){ ?><input type="hidden" name="staff_id" id="reference_staff_id" value="<?= (int)($invoice['staff_id'] ?? 0) ?>"><select name="restaurant_table_id" id="reference_table_id" class="form-control"><option value="">Search ref.</option><?php while($table=mysqli_fetch_assoc($reference_tables)){ ?><option value="<?=$table['id']?>" data-staff-id="<?=$table['staff_id']?>" <?=((int)($invoice['restaurant_table_id'] ?? 0)===(int)$table['id'])?'selected':''?> <?= (int)$table['staff_id'] <= 0 ? 'disabled' : '' ?>><?=htmlspecialchars($table['table_name'])?></option><?php } ?></select><?php }else{ ?><select name="staff_id" id="reference_staff_id" class="form-control"><option value="">Search ref.</option><?php while($staff=mysqli_fetch_assoc($reference_staff)){ ?><option value="<?=$staff['id']?>" <?=((int)($invoice['staff_id'] ?? 0)===(int)$staff['id'])?'selected':''?>><?=htmlspecialchars($staff['name'])?><?= $staff['staff_code'] ? ' (' . htmlspecialchars($staff['staff_code']) . ')' : '' ?></option><?php } ?></select><?php } ?>
             </div><?php } ?>
 
-            <div class="form-group mt-3"><label>Notes</label><textarea name="notes" class="form-control"><?= htmlspecialchars($invoice['notes']); ?></textarea></div>
+            <div class="form-group"><label>Notes</label><textarea name="notes" class="form-control"><?= htmlspecialchars($invoice['notes']); ?></textarea></div>
 
             <button
                 type="submit"
-                class="btn btn-primary" id="update-invoice-button" <?= $show_invoice_reference ? 'disabled' : '' ?>>
+                class="btn btn-primary btn-lg btn-block" id="update-invoice-button" <?= $show_invoice_reference ? 'disabled' : '' ?>>
 
-                Update Invoice
+                <i class="fas fa-save mr-1"></i>Update Invoice
 
             </button>
+            </div>
+
+</div>
+
+<script>
+// As on Create Invoice: the Due Amount row shows only when there is a due (or an advance).
+(function () {
+    var box = document.querySelector('.cashbox-summary #due_amount');
+    if (!box || box.type === 'hidden') return;
+    var label = document.querySelector('.cashbox-summary label[for="due_amount"]');
+    var shown = null;
+    function sync() {
+        var show = Math.abs(parseFloat(box.value) || 0) > 0.004;
+        if (show === shown) return;
+        shown = show;
+        box.classList.toggle('cashbox-due-hidden', !show);
+        if (label) label.classList.toggle('cashbox-due-hidden', !show);
+    }
+    sync();
+    window.setInterval(sync, 250);
+})();
+</script>
 
         </form>
 
