@@ -10,6 +10,7 @@ $branch_id = selected_branch_id($conn, false);
 
 ensure_default_cash_wallet($conn, $user_id);
 ensure_profit_cash_out_table($conn);
+ensure_profit_cash_direction_column($conn);
 
 $sql = "SELECT p.*, w.wallet_name,
                COALESCE(NULLIF(b.branch_name, ''), 'Head Office') AS branch_name
@@ -40,7 +41,7 @@ require_once '../includes/sidebar.php';
 
 <div class="card">
     <div class="card-header">
-        <h3 class="card-title">Wallet Cash Out History <small class="text-muted">— <?= htmlspecialchars($branch_label) ?></small></h3>
+        <h3 class="card-title">Wallet Cash In/Out History <small class="text-muted">— <?= htmlspecialchars($branch_label) ?></small></h3>
     </div>
     <div class="card-body">
         <?php // SL, Transaction No., Date, Wallet and Amount only as wide as they need; Note takes the rest. ?>
@@ -54,7 +55,8 @@ require_once '../includes/sidebar.php';
                     <td><?= htmlspecialchars($row['txn_no']) ?></td>
                     <td><?= htmlspecialchars(app_date($row['txn_date'])) ?></td>
                     <td><?= htmlspecialchars($row['wallet_name'] ?: ('Missing Wallet #' . (int)$row['wallet_id'])) ?></td>
-                    <td>BDT <?= number_format((float)$row['amount'], 2) ?></td>
+                    <?php $is_in = profit_cash_direction($row['direction'] ?? 'out') === 'in'; ?>
+                    <td class="<?= $is_in ? 'text-success' : 'text-danger' ?>"><?= $is_in ? '+' : '−' ?> BDT <?= number_format((float)$row['amount'], 2) ?> <small class="badge badge-<?= $is_in ? 'success' : 'danger' ?> ml-1"><?= $is_in ? 'Cash In' : 'Cash Out' ?></small></td>
                     <td><?= htmlspecialchars($row['note'] ?? '') ?></td>
                 </tr>
             <?php } ?>

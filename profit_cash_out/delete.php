@@ -9,6 +9,7 @@ require_once '../includes/profit_cash_out_helper.php';
 require_admin_user();
 $user_id = (int)$_SESSION['user_id'];
 ensure_profit_cash_out_table($conn);
+ensure_profit_cash_direction_column($conn);
 
 $id = (int)($_GET['id'] ?? 0);
 
@@ -44,14 +45,15 @@ try{
     }
 
     if($wallet_exists){
-        credit_wallet($conn, (int)$entry['wallet_id'], $user_id, (float)$entry['amount']);
+        // Cash Out comes back into the wallet; Cash In is taken out again.
+        profit_cash_apply_wallet($conn, $user_id, (int)$entry['wallet_id'], $entry['direction'] ?? 'out', (float)$entry['amount'], false);
     }
 
     $delete_txn_stmt = mysqli_prepare(
         $conn,
         "DELETE FROM transactions
          WHERE user_id=?
-         AND transaction_type='profit_cash_out'
+         AND transaction_type IN ('profit_cash_out','profit_cash_in')
          AND reference_id=?"
     );
     mysqli_stmt_bind_param($delete_txn_stmt, 'ii', $user_id, $id);

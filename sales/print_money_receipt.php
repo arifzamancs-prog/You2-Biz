@@ -152,13 +152,13 @@ $general_top_margin = current_printing_general_top_margin($conn);
 $use_general_top_margin = should_use_general_top_margin($conn);
 $print_page_size = $custom_printing
     ? $custom_size['width'] . 'in ' . $custom_size['height'] . 'in'
-    : ($pos_printing ? '80mm auto' : 'A4');
+    : ($pos_printing ? printing_pos_width_css($conn) . ' auto' : 'A4');
 $print_page_width = $custom_printing
     ? $custom_size['width'] . 'in'
-    : ($pos_printing ? '80mm' : '210mm');
+    : ($pos_printing ? printing_pos_width_css($conn) : '210mm');
 $print_page_margin = $custom_printing
     ? $custom_top_margin . 'in 12mm 12mm 12mm'
-    : ($pos_printing ? '4mm' : ($use_general_top_margin ? $general_top_margin . 'in 12mm 12mm 12mm' : '12mm'));
+    : ($pos_printing ? printing_pos_margin_css($conn) : ($use_general_top_margin ? $general_top_margin . 'in 12mm 12mm 12mm' : '12mm'));
 $general_printing = current_printing_option($conn) === 'general';
 $general_page_padding_top = $use_general_top_margin ? ($general_top_margin . 'in') : '22mm';
 $screen_page_padding = $pos_printing

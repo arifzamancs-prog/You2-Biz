@@ -123,8 +123,8 @@ $show_notes = should_print_invoice_notes($conn);
 $show_created_by = should_print_invoice_created_by($conn);
 $show_invoice_barcode = should_print_invoice_barcode($conn);
 $created_by_name = trim((string)($invoice['created_by_name'] ?? '')) ?: trim((string)($company_profile['name'] ?? 'System'));
-$page_size = $printing_option === 'pos' ? '80mm auto' : ($printing_option === 'custom' ? number_format((float)$custom_size['width'], 2, '.', '') . 'in ' . number_format((float)$custom_size['height'], 2, '.', '') . 'in' : 'A4');
-$invoice_width = $printing_option === 'pos' ? '80mm' : ($printing_option === 'custom' ? number_format((float)$custom_size['width'], 2, '.', '') . 'in' : '900px');
+$page_size = $printing_option === 'pos' ? printing_pos_width_css($conn) . ' auto' : ($printing_option === 'custom' ? number_format((float)$custom_size['width'], 2, '.', '') . 'in ' . number_format((float)$custom_size['height'], 2, '.', '') . 'in' : 'A4');
+$invoice_width = $printing_option === 'pos' ? printing_pos_width_css($conn) : ($printing_option === 'custom' ? number_format((float)$custom_size['width'], 2, '.', '') . 'in' : '900px');
 ?>
 <!DOCTYPE html>
 <html lang="en">

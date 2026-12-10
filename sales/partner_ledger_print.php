@@ -85,16 +85,16 @@ body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;mar
 .toolbar{width:210mm;margin:12px auto 0;text-align:right}
 .toolbar button{background:#2563eb;border:0;border-radius:4px;color:#fff;cursor:pointer;font-size:13px;padding:8px 14px}
 .page{width:210mm;min-height:297mm;margin:10px auto 20px;background:#fff;box-sizing:border-box;padding:16mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.08)}
-.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111827;padding-bottom:10px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;border-bottom:2px solid #111827;padding-bottom:18px}
 .company{display:flex;gap:10px;align-items:center}
 .company img{max-height:52px;max-width:90px;object-fit:contain}
 .company h1{margin:0;font-size:22px}
 .muted{color:#6b7280}
 .title{text-align:right;margin-left:auto;flex:0 0 auto}
 /* Invoice Header image: fills the space left of the title, never stretched. */
-.header-image{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:30mm;margin-right:12px}
+.header-image{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:30mm}
 .header-image img{max-width:100%;max-height:100%;object-fit:contain;object-position:left center;display:block}
-.title h2{margin:0 0 4px;font-size:18px;letter-spacing:.5px}
+.title h2{margin:0 0 8px;font-size:24px;color:#111827;text-transform:uppercase}
 .partner{margin:14px 0 10px;display:flex;justify-content:space-between;gap:12px}
 .partner .box{border:1px solid #d7dde5;border-radius:6px;padding:8px 12px;flex:1}
 .partner .box strong{font-size:14px}
@@ -144,7 +144,8 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
    side, and the Partner Shop and balance boxes side by side. */
 @media (max-width:600px){
     .head{align-items:center}
-    .header-image{height:auto;margin-right:8px}
+    .head{gap:8px;padding-bottom:10px}
+    .header-image{height:auto !important}
     .header-image img{width:100%;height:auto;max-height:70px}
     .title h2{font-size:12px;margin-bottom:2px}
     .title .muted{font-size:9px}
@@ -176,6 +177,7 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
         </div>
         <?php } elseif ($header_image_url !== '') { ?>
         <div class="header-image"><img src="<?= htmlspecialchars($header_image_url); ?>" alt=""></div>
+        <?= print_invoice_header_fit_script('.header-image', '.head', '.title'); ?>
         <?php } ?>
         <div class="title">
             <h2>PARTNER LEDGER</h2>
@@ -257,5 +259,7 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 <aside class="y2-side"><?= $y2_ad; ?></aside>
 <div class="y2-bottom"><?= $y2_ad; ?></div>
 <?php } ?>
+<script src="<?= htmlspecialchars(app_path('assets/js/a4_pages.js')); ?>"></script>
+<script>A4Pages.init({page: 'main.page', table: 'table.ledger'});</script>
 </body>
 </html>

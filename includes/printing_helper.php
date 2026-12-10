@@ -456,6 +456,8 @@ function printing_default_system_key($column)
         'printing_general_top_margin' => 'default_printing_general_top_margin',
         'print_general_top_margin' => 'default_print_general_top_margin',
         'print_invoice_barcode' => 'default_print_invoice_barcode',
+        'pos_paper_width' => 'default_pos_paper_width',
+        'pos_paper_margin' => 'default_pos_paper_margin',
     ];
 
     return $map[$column] ?? '';
@@ -543,6 +545,8 @@ function current_printing_user_value($conn, $column, $default = '')
         'printing_general_top_margin',
         'print_general_top_margin',
         'print_invoice_barcode',
+        'pos_paper_width',
+        'pos_paper_margin',
     ];
 
     if(!in_array($column, $allowed_columns, true)){
@@ -1078,6 +1082,8 @@ function save_printing_option(
         $payload = printing_default_settings_payload($option, $custom_size['width'], $custom_size['height'], $custom_top_margin, $print_invoice_notes, $print_invoice_created_by, $company_seal_file, $paid_seal_file, $print_company_seal, $print_paid_seal, $print_company_logo, $print_company_profile, $general_top_margin, $print_general_top_margin, $print_invoice_barcode);
         $settings = [];
         foreach($payload as $key => $value) $settings[substr($key, 8)] = $value;
+        // Keep the branch's other saved values (POS paper size) that this form part does not send.
+        $settings = array_merge(printing_branch_settings($conn), $settings);
         $json = json_encode($settings, JSON_THROW_ON_ERROR);
         $stmt = mysqli_prepare($conn, 'INSERT INTO branch_printing_settings (user_id,branch_id,settings_json) SELECT user_id,id,? FROM branches WHERE user_id=? AND id=? ON DUPLICATE KEY UPDATE settings_json=VALUES(settings_json)');
         mysqli_stmt_bind_param($stmt, 'sii', $json, $user_id, $branch_id);
@@ -1134,6 +1140,104 @@ function save_printing_option(
     );
 
     return mysqli_stmt_execute($stmt);
+}
+
+// POS receipt paper: the roll width (58mm = 2 inch, 80mm = 3 inch) and the blank edge on each side.
+// Saved per company, or per branch on multi-branch companies, like the other printing settings.
+function printing_pos_ensure_columns($conn)
+{
+    if(!schema_once('printing_pos_ensure_columns')) return true;
+    $columns = ['pos_paper_width' => 'INT NOT NULL DEFAULT 80', 'pos_paper_margin' => 'DECIMAL(4,1) NOT NULL DEFAULT 4.0'];
+    foreach($columns as $column => $definition){
+        $result = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE '{$column}'");
+        if($result && mysqli_num_rows($result) === 0){
+            mysqli_query($conn, "ALTER TABLE users ADD {$column} {$definition}");
+        }
+    }
+    return true;
+}
+
+function normalize_pos_paper_width($width)
+{
+    return (int)$width === 58 ? 58 : 80;
+}
+
+function normalize_pos_paper_margin($margin)
+{
+    $margin = is_numeric($margin) ? (float)$margin : 4.0;
+    return round(min(10, max(0, $margin)) * 2) / 2;
+}
+
+function current_pos_paper_width($conn)
+{
+    printing_pos_ensure_columns($conn);
+    return normalize_pos_paper_width(current_printing_user_value($conn, 'pos_paper_width', 80));
+}
+
+function current_pos_paper_margin($conn)
+{
+    printing_pos_ensure_columns($conn);
+    return normalize_pos_paper_margin(current_printing_user_value($conn, 'pos_paper_margin', 4.0));
+}
+
+// CSS lengths for POS print pages, e.g. "80mm" and "4mm".
+function printing_pos_width_css($conn)
+{
+    return current_pos_paper_width($conn) . 'mm';
+}
+
+function printing_pos_margin_css($conn)
+{
+    $margin = current_pos_paper_margin($conn);
+    return rtrim(rtrim(number_format($margin, 1, '.', ''), '0'), '.') . 'mm';
+}
+
+// A narrow 58mm roll gets slightly smaller text and tighter number columns so the lines still fit.
+function printing_pos_narrow_css($conn, $selector = 'body')
+{
+    if(current_pos_paper_width($conn) !== 58) return '';
+    return $selector . '{font-size:10px}'
+        . '.pos-items th.num,.pos-items td.num{padding-left:4px !important}'
+        . 'h1{font-size:13px !important}';
+}
+
+function save_pos_paper_settings($conn, $width, $margin)
+{
+    $width = normalize_pos_paper_width($width);
+    $margin = normalize_pos_paper_margin($margin);
+
+    if(is_super_admin_user()){
+        $_SESSION['pos_paper_width'] = $width;
+        $_SESSION['pos_paper_margin'] = $margin;
+        return system_settings_save_many($conn, [
+            'default_pos_paper_width' => (string)$width,
+            'default_pos_paper_margin' => (string)$margin,
+        ]);
+    }
+
+    $user_id = (int)($_SESSION['user_id'] ?? 0);
+    if($user_id <= 0) return false;
+    printing_pos_ensure_columns($conn);
+
+    $branch_id = printing_branch_id($conn);
+    if($branch_id > 0){
+        if(!printing_ensure_branch_table($conn)) return false;
+        $settings = array_merge(printing_branch_settings($conn), ['pos_paper_width' => $width, 'pos_paper_margin' => $margin]);
+        $json = json_encode($settings, JSON_THROW_ON_ERROR);
+        $stmt = mysqli_prepare($conn, 'INSERT INTO branch_printing_settings (user_id,branch_id,settings_json) SELECT user_id,id,? FROM branches WHERE user_id=? AND id=? ON DUPLICATE KEY UPDATE settings_json=VALUES(settings_json)');
+        mysqli_stmt_bind_param($stmt, 'sii', $json, $user_id, $branch_id);
+        $ok = mysqli_stmt_execute($stmt);
+        mysqli_stmt_close($stmt);
+        printing_branch_settings($conn, true);
+        return $ok;
+    }
+
+    $stmt = mysqli_prepare($conn, 'UPDATE users SET pos_paper_width=?, pos_paper_margin=? WHERE id=?');
+    if(!$stmt) return false;
+    mysqli_stmt_bind_param($stmt, 'idi', $width, $margin, $user_id);
+    $ok = mysqli_stmt_execute($stmt);
+    mysqli_stmt_close($stmt);
+    return $ok;
 }
 
 // Shown at the very bottom of every printed document, POS and general layouts alike.

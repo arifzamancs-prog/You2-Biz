@@ -257,9 +257,14 @@ function balance_sheet_data($conn, $company_id)
     // Fixed assets the business already owned (not bought from a wallet) were brought in too.
     $opening_assets = balance_sheet_scalar($conn, "SELECT COALESCE(SUM(cost),0) FROM company_fixed_assets WHERE user_id={$uid} AND (wallet_id IS NULL OR wallet_id=0)");
     $starting_capital = $opening_stock + $opening_customer_dues + $opening_assets + $capital_at_start;
-    $withdrawals = balance_sheet_table_exists($conn, 'profit_cash_outs')
-        ? balance_sheet_scalar($conn, "SELECT COALESCE(SUM(amount),0) FROM profit_cash_outs WHERE user_id={$uid}")
-        : 0.0;
+    // Wallet Cash In/Out: the owner's net withdrawals (cash out less cash in); never profit or expense.
+    $withdrawals = 0.0;
+    if (balance_sheet_table_exists($conn, 'profit_cash_outs')) {
+        $direction_column = mysqli_query($conn, "SHOW COLUMNS FROM profit_cash_outs LIKE 'direction'");
+        $withdrawals = $direction_column && mysqli_num_rows($direction_column) > 0
+            ? balance_sheet_scalar($conn, "SELECT COALESCE(SUM(CASE WHEN direction='in' THEN -amount ELSE amount END),0) FROM profit_cash_outs WHERE user_id={$uid}")
+            : balance_sheet_scalar($conn, "SELECT COALESCE(SUM(amount),0) FROM profit_cash_outs WHERE user_id={$uid}");
+    }
 
     // Profit so far (same rules as the Profit Report for these companies).
     $sales = balance_sheet_scalar($conn, "SELECT COALESCE(SUM(total_amount),0) FROM invoices WHERE user_id={$uid} AND COALESCE(accounting_status,'posted')='posted'");

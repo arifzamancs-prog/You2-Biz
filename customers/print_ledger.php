@@ -496,8 +496,8 @@ if(is_pos_printing($conn)){
    background colours when printing and their white text comes out faded on white paper. */
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 @page{
-    size:80mm auto;
-    margin:4mm;
+    size:<?= printing_pos_width_css($conn); ?> auto;
+    margin:<?= printing_pos_margin_css($conn); ?>;
 }
 
 body{
@@ -513,13 +513,13 @@ body{
     background:#fff;
     margin:12px auto;
     padding:8px;
-    width:80mm;
+    width:<?= printing_pos_width_css($conn); ?>;
 }
 
 .no-print{
     margin:12px auto 0;
     text-align:right;
-    width:80mm;
+    width:<?= printing_pos_width_css($conn); ?>;
 }
 
 button{

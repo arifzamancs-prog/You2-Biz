@@ -83,7 +83,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
             $general_top_margin,
             $print_general_top_margin,
             $print_invoice_barcode
-        )){
+        ) && save_pos_paper_settings($conn, $_POST['pos_paper_width'] ?? 80, $_POST['pos_paper_margin'] ?? 4)){
             $message = 'Printing option updated successfully.';
 
             // Super admin edits only the defaults for new companies; the message is one per company (all branches).
@@ -126,6 +126,8 @@ $print_company_logo = current_print_company_logo_option($conn);
 $print_company_profile = current_print_company_profile_option($conn);
 $print_general_top_margin = current_print_general_top_margin_option($conn);
 $print_invoice_barcode = current_print_invoice_barcode_option($conn);
+$pos_paper_width = current_pos_paper_width($conn);
+$pos_paper_margin = current_pos_paper_margin($conn);
 $company_seal_url = current_company_seal_url($conn);
 $paid_seal_url = current_paid_seal_url($conn);
 $company_logo_url = current_print_company_logo_url($conn);
@@ -204,6 +206,41 @@ require_once '../includes/sidebar.php';
                     </div>
 
                     <div
+                        id="pos_size_fields"
+                        class="border rounded p-3 mb-3"
+                        style="<?= $current_option === 'pos' ? '' : 'display:none;'; ?>">
+
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="form-group mb-md-0">
+                                    <label>POS Paper Width</label>
+                                    <select name="pos_paper_width" class="form-control">
+                                        <option value="80" <?= $pos_paper_width === 80 ? 'selected' : ''; ?>>80mm (3 inch)</option>
+                                        <option value="58" <?= $pos_paper_width === 58 ? 'selected' : ''; ?>>58mm (2 inch)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="col-md-6">
+                                <div class="form-group mb-0">
+                                    <label>POS Margin (mm)</label>
+                                    <input
+                                        type="number"
+                                        step="0.5"
+                                        min="0"
+                                        max="10"
+                                        name="pos_paper_margin"
+                                        class="form-control"
+                                        value="<?= htmlspecialchars(rtrim(rtrim(number_format($pos_paper_margin, 1, '.', ''), '0'), '.')); ?>">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="text-muted small mt-2">
+                            Pick the paper roll your POS printer uses. A smaller margin fills more of the paper (0 to 10 mm, default 4).
+                        </div>
+                    </div>
+
+                    <div
                         id="custom_size_fields"
                         class="border rounded p-3 mb-3"
                         style="<?= $current_option === 'custom' ? '' : 'display:none;'; ?>">
@@ -250,7 +287,7 @@ require_once '../includes/sidebar.php';
                         </div>
                     </div>
 
-                    <div class="border rounded p-3 mb-3">
+                    <div class="border rounded p-3 mb-3 print-general-only" style="<?= $current_option === 'general' ? '' : 'display:none;'; ?>">
                         <label>General Print Top Margin</label>
                         <div class="text-muted small mb-3">
                             When enabled, General Print will begin from the specified top margin value in inches.
@@ -362,7 +399,7 @@ require_once '../includes/sidebar.php';
                         </div>
                     </div>
 
-                    <div class="border rounded p-3 mb-3">
+                    <div class="border rounded p-3 mb-3 print-general-only" style="<?= $current_option === 'general' ? '' : 'display:none;'; ?>">
                         <div class="d-flex justify-content-between align-items-center flex-wrap mb-3">
                             <div>
                                 <label class="mb-1">General Print Seal / Stamp</label>
@@ -482,7 +519,7 @@ require_once '../includes/sidebar.php';
                     </div>
 
                     <div class="border rounded p-3 mb-3">
-                        <label class="mb-1">Company Profile on Sales Print</label>
+                        <label class="mb-1">Company Profile on Invoice Header</label>
                         <div class="text-muted small mb-3">
                             Show or hide company name, address, phone and email on sales invoice print.
                         </div>
@@ -514,11 +551,12 @@ require_once '../includes/sidebar.php';
                         </div>
 
                         <?php if(!is_super_admin_user()){ ?>
+                        <div class="print-pos-hide" style="<?= $current_option === 'pos' ? 'display:none;' : ''; ?>">
                         <div id="invoice_header_fields" class="border-top pt-3 mt-3" style="<?= $print_company_profile === 'inactive' ? '' : 'display:none'; ?>">
                             <label class="mb-1" for="invoice_header_file">Invoice Header <small class="text-muted">(your own pad / banner)</small></label>
                             <div class="text-muted small mb-2">
-                                Printed on the left of the sales invoice, beside the Invoice No and barcode, fitted to that space.
-                                Best size: <strong>1200 &times; 400 px</strong> (3 : 1, wide), PNG or JPG. Any other size is fitted without stretching; you can crop it after choosing.
+                                Printed on the left, in the same row as the title, Invoice No and barcode on the right. Any size fits the space left there without stretching;
+                                wide images such as <strong>1200 &times; 400 px</strong> come out largest. PNG or JPG; you can crop it after choosing.
                             </div>
                             <input type="file" name="invoice_header_file" id="invoice_header_file" class="form-control-file mb-2" accept=".png,.jpg,.jpeg,.webp">
                             <div class="border rounded bg-light p-2 d-flex align-items-center" style="height:120px">
@@ -534,6 +572,7 @@ require_once '../includes/sidebar.php';
                                 </div>
                                 <?php } ?>
                             </div>
+                        </div>
                         </div>
                         <?php } ?>
                     </div>
@@ -748,6 +787,21 @@ $(function(){
             $("#custom_size_fields").slideDown(120);
         }else{
             $("#custom_size_fields").slideUp(120);
+        }
+        if($("#printing_pos").is(":checked")){
+            $("#pos_size_fields").slideDown(120);
+        }else{
+            $("#pos_size_fields").slideUp(120);
+        }
+        if($("#printing_general").is(":checked")){
+            $(".print-general-only").slideDown(120);
+        }else{
+            $(".print-general-only").slideUp(120);
+        }
+        if($("#printing_pos").is(":checked")){
+            $(".print-pos-hide").slideUp(120);
+        }else{
+            $(".print-pos-hide").slideDown(120);
         }
     }
 

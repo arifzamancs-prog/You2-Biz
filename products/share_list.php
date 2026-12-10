@@ -7,6 +7,7 @@ require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/app_config.php';
 require_once __DIR__ . '/../includes/date_helper.php';
 require_once __DIR__ . '/../includes/product_share_helper.php';
+require_once __DIR__ . '/../includes/print_promo_helper.php';
 
 header('X-Robots-Tag: noindex, nofollow');
 header('Referrer-Policy: no-referrer');
@@ -34,7 +35,21 @@ $file_url = function ($folder, $file) use ($root) {
 $company_logo = (string)$company['avatar'] !== 'default-avatar.png' ? $file_url('avatars', $company['avatar']) : '';
 $fallback_photo = $company_logo !== '' ? $company_logo : app_path('assets/you2biz-logo.png');
 $products = product_share_rows($conn, $user_id);
-$qty = fn($value) => rtrim(rtrim(number_format((float)$value, 2, '.', ','), '0'), '.');
+// Same header as the company's invoices (Printing Option): its own banner instead of the name
+// while "Company Profile on Invoice Header" is Inactive. The print helpers read the company from
+// $_SESSION; no session is started here, so this array lives only for this request.
+$_SESSION = ['user_id' => $user_id, 'login_user_id' => $user_id, 'user_role' => 'admin'];
+if (!function_exists('is_super_admin_user')) {
+    function is_super_admin_user() { return false; }
+}
+if (!function_exists('is_admin_user')) {
+    function is_admin_user() { return true; }
+}
+if (!function_exists('is_manager_user')) {
+    function is_manager_user() { return false; }
+}
+require_once __DIR__ . '/../includes/printing_helper.php';
+$header_image = should_print_company_profile($conn) ? '' : print_invoice_header_url($conn);
 $y2_site = 'https://www.you2technologies.com';
 $y2_ad = '<div class="y2-ad">'
     . '<div class="y2-head"><div class="y2-name"><span class="logo"><img src="' . htmlspecialchars(app_path('assets/you2biz-logo.png')) . '" alt="You2 Biz"></span><span class="brand">You2 Biz</span></div><small class="tag">Business software for every shop</small></div>'
@@ -58,22 +73,25 @@ body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;mar
 .toolbar input{flex:1;max-width:320px;border:1px solid #cbd2da;border-radius:4px;padding:8px 10px;font-size:14px}
 .toolbar button{background:#2563eb;border:0;border-radius:4px;color:#fff;cursor:pointer;font-size:14px;padding:8px 16px}
 .page{width:210mm;min-height:297mm;margin:10px auto 20px;background:#fff;box-sizing:border-box;padding:16mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.08)}
-.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111827;padding-bottom:10px;gap:12px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111827;padding-bottom:18px;gap:24px}
+.header-image{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:30mm}
+.header-image img{max-width:100%;max-height:100%;object-fit:contain;object-position:left center;display:block}
 .company{display:flex;gap:10px;align-items:center}
 .company img{max-height:52px;max-width:90px;object-fit:contain}
 .company h1{margin:0;font-size:22px}
 .muted{color:#6b7280}
-.title{text-align:right}
-.title h2{margin:0 0 4px;font-size:18px;letter-spacing:.5px}
+.title{text-align:right;margin-left:auto;flex:0 0 auto}
+.title h2{margin:0 0 8px;font-size:24px;color:#111827;text-transform:uppercase}
 table{width:100%;border-collapse:collapse;margin-top:14px}
 th{background:#111827;color:#fff;font-size:11px;text-transform:uppercase;letter-spacing:.3px;padding:8px 6px;text-align:left}
 td{border-bottom:1px solid #e5e7eb;padding:7px 6px;vertical-align:middle}
 td.photo{width:58px}
 td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1px solid #e5e7eb;display:block}
 .num{text-align:right;white-space:nowrap}
-.code{white-space:nowrap;color:#374151}
+.code{color:#374151;word-break:break-all}
 .variants{display:block;font-size:11px;color:#6b7280;margin-top:2px;white-space:normal}
 .out{color:#b91c1c;font-weight:bold}
+.avail{color:#15803d;font-weight:bold}
 .empty{text-align:center;color:#6b7280;padding:24px 6px}
 .powered{margin-top:18px;text-align:center;font-size:10px;color:#6b7280}
 /* You2 Biz card left of the paper (screen only), below it on narrower screens. */
@@ -96,7 +114,7 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 .y2-bottom .y2-ad{max-width:420px;margin:0 auto}
 @media (max-width:1340px){.y2-side{display:none}.y2-bottom{display:block}}
 @media (max-width:820px){.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0}}
-@media (max-width:600px){.head{flex-direction:column}.title{text-align:left}.company h1{font-size:18px}td,th{padding:6px 4px}td.photo img{width:42px;height:42px}}
+@media (max-width:600px){.head{flex-direction:column;gap:10px}.header-image{height:auto !important;width:100%}.header-image img{width:100%;height:auto;max-height:90px}.title{text-align:left;margin-left:0}.title h2{font-size:18px}.company h1{font-size:18px}td,th{padding:6px 4px}td.photo img{width:42px;height:42px}}
 @media print{body{background:#fff}.toolbar,.y2-side,.y2-bottom{display:none!important}.page{box-shadow:none;margin:0;width:auto;min-height:auto;padding:0}@page{size:A4;margin:12mm}}
 </style>
 </head>
@@ -107,6 +125,7 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 </div>
 <main class="page">
     <section class="head">
+        <?php if ($header_image === '') { ?>
         <div class="company">
             <?php if ($company_logo !== '') { ?><img src="<?= htmlspecialchars($company_logo); ?>" alt=""><?php } ?>
             <div>
@@ -115,6 +134,10 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
                 <?php if (trim((string)$company['phone']) !== '' && $company['phone'] !== 'None') { ?><div class="muted">Phone: <?= htmlspecialchars($company['phone']); ?></div><?php } ?>
             </div>
         </div>
+        <?php } else { ?>
+        <div class="header-image"><img src="<?= htmlspecialchars($header_image); ?>" alt=""></div>
+        <?= print_invoice_header_fit_script('.header-image', '.head', '.title'); ?>
+        <?php } ?>
         <div class="title">
             <h2>PRODUCT LIST</h2>
             <div class="muted">Updated: <?= htmlspecialchars(app_date(date('Y-m-d'))); ?> <?= date('h:i A'); ?></div>
@@ -123,6 +146,7 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
     </section>
 
     <table>
+        <colgroup><col style="width:62px"><col><col style="width:13%"><col style="width:17%"><col style="width:13%"></colgroup>
         <thead>
             <tr>
                 <th>Photo</th>
@@ -142,14 +166,13 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
                     <td class="photo"><img src="<?= htmlspecialchars($photo !== '' ? $photo : $fallback_photo); ?>" alt="" loading="lazy"></td>
                     <td>
                         <?= htmlspecialchars($product['product_name']); ?>
-                        <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . $qty($count), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
+                        <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . ((float)$count > 0 ? 'Available' : 'Stock out'), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
                     </td>
                     <td class="code"><?= htmlspecialchars(trim((string)$product['sku']) !== '' ? $product['sku'] : '-'); ?></td>
                     <td class="num">BDT <?= number_format((float)$product['sale_price'], 2); ?></td>
                     <td class="num">
-                        <?php if (!$product['tracks_stock']) { ?>-
-                        <?php } elseif ((float)$product['stock'] <= 0) { ?><span class="out">Out of stock</span>
-                        <?php } else { ?><?= $qty($product['stock']); ?><?php } ?>
+                        <?php if ($product['tracks_stock'] && (float)$product['stock'] <= 0) { ?><span class="out">Stock out</span>
+                        <?php } else { ?><span class="avail">Available</span><?php } ?>
                     </td>
                 </tr>
             <?php } ?>
@@ -159,6 +182,7 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 </main>
 <aside class="y2-side"><?= $y2_ad; ?></aside>
 <div class="y2-bottom"><?= $y2_ad; ?></div>
+<script src="<?= htmlspecialchars(app_path('assets/js/a4_pages.js')); ?>"></script>
 <script>
 // Search: only the rows whose name, code or variant contains the text.
 document.getElementById('product-search').addEventListener('input', function () {
@@ -166,7 +190,9 @@ document.getElementById('product-search').addEventListener('input', function () 
     document.querySelectorAll('#product-rows tr[data-search]').forEach(function (row) {
         row.style.display = !text || row.getAttribute('data-search').indexOf(text) !== -1 ? '' : 'none';
     });
+    A4Pages.refresh();
 });
+A4Pages.init({page: 'main.page', table: 'table'});
 </script>
 </body>
 </html>

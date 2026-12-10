@@ -56,7 +56,7 @@ function recycle_bin_types()
         'money_in' => ['label' => 'Money In', 'open' => 'moneyin/index.php'],
         'supplier_payment' => ['label' => 'Vendor Due Payment', 'open' => 'suppliers/supplier_payment_history.php'],
         'transfer' => ['label' => 'Transfer', 'open' => 'transfers/index.php'],
-        'cash_out' => ['label' => 'Wallet Cash Out', 'open' => 'profit_cash_out/index.php'],
+        'cash_out' => ['label' => 'Wallet Cash In/Out', 'open' => 'profit_cash_out/index.php'],
     ];
 }
 
@@ -68,7 +68,7 @@ function recycle_bin_table_label($table)
         'customer_payments' => 'Customer payment', 'customer_opening_dues' => 'Opening due',
         'purchases' => 'Purchase', 'purchase_items' => 'Purchase line', 'supplier_payments' => 'Vendor payment',
         'expenses' => 'Expense', 'money_ins' => 'Money In', 'transfers' => 'Transfer',
-        'profit_cash_outs' => 'Wallet cash out', 'transactions' => 'Transaction',
+        'profit_cash_outs' => 'Wallet cash in/out', 'transactions' => 'Transaction',
     ];
     return $labels[$table] ?? ucwords(str_replace('_', ' ', $table));
 }
@@ -242,6 +242,7 @@ function recycle_bin_describe($conn, $user_id, $type, $id)
         case 'cash_out':
             $table = ['expense' => 'expenses', 'money_in' => 'money_ins', 'transfer' => 'transfers', 'cash_out' => 'profit_cash_outs'][$type];
             $txn_type = ['expense' => 'expense', 'money_in' => 'money_in', 'transfer' => 'transfer', 'cash_out' => 'profit_cash_out'][$type];
+            $txn_types = $type === 'cash_out' ? "'profit_cash_out','profit_cash_in'" : "'{$txn_type}'";
             $row = recycle_single_row($conn, $table, $u, $id);
             if (!$row) return null;
             $wallets = $type === 'transfer' ? [(int)$row['from_wallet_id'], (int)$row['to_wallet_id']] : [(int)$row['wallet_id']];
@@ -254,13 +255,13 @@ function recycle_bin_describe($conn, $user_id, $type, $id)
             } elseif ($type === 'transfer') {
                 $summary = ($wallet_names[0] ?? 'wallet') . ' to ' . ($wallet_names[1] ?? 'wallet');
             } else {
-                $summary = 'Owner cash out from ' . ($wallet_names[0] ?? 'wallet');
+                $summary = (($row['direction'] ?? 'out') === 'in' ? 'Owner cash in to ' : 'Owner cash out from ') . ($wallet_names[0] ?? 'wallet');
             }
             $note = trim((string)($row['note'] ?? ''));
             return [
                 'watch' => [
                     [$table, "user_id={$u} AND id={$id}"],
-                    ['transactions', "user_id={$u} AND transaction_type='{$txn_type}' AND reference_id={$id}"],
+                    ['transactions', "user_id={$u} AND transaction_type IN ({$txn_types}) AND reference_id={$id}"],
                     ['wallets', "user_id={$u} AND id IN (" . recycle_ids_sql($wallets) . ")"],
                 ],
                 'meta' => [

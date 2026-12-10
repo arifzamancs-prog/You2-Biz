@@ -226,7 +226,7 @@ function save_print_thanks_text($conn, $text)
 
 /*
  * Invoice header image: printed on the left of the sales invoice, beside the Invoice No and
- * barcode, when "Company Profile on Sales Print" is Inactive. One per company.
+ * barcode, when "Company Profile on Invoice Header" is Inactive. One per company.
  */
 function print_invoice_header_ensure_column($conn)
 {
@@ -255,6 +255,22 @@ function print_invoice_header_url($conn)
 {
     $file = print_invoice_header_file($conn);
     return $file !== '' && function_exists('printing_file_url') ? printing_file_url($file) : '';
+}
+
+// Fits the header image of any size on the left, in the same row as whatever the right side holds
+// (title, Invoice No, barcode, dates). Its box is the width left over beside that block and as tall
+// as the block (between $min_mm and $max_mm); the image is fitted inside it without stretching.
+function print_invoice_header_fit_script($slot, $row, $right, $min_mm = 30, $max_mm = 45)
+{
+    return '<script>(function(){'
+        . 'var mm=96/25.4;'
+        . 'function fit(){var slot=document.querySelector(' . json_encode($slot) . '),row=document.querySelector(' . json_encode($row) . ');'
+        . 'if(!slot||!row)return;var right=row.querySelector(' . json_encode($right) . ');'
+        . 'var rightH=right?right.getBoundingClientRect().height:0;'
+        . 'slot.style.height=Math.min(' . (float)$max_mm . '*mm,Math.max(' . (float)$min_mm . '*mm,rightH))+"px";}'
+        . 'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",fit);else fit();'
+        . 'window.addEventListener("load",fit);'
+        . '})();</script>';
 }
 
 // Saves the header file name. The company keeps only one header: the previous file is

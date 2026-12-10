@@ -10,6 +10,7 @@ require_admin_user();
 $user_id = (int)$_SESSION['user_id'];
 ensure_default_cash_wallet($conn, $user_id);
 ensure_profit_cash_out_table($conn);
+ensure_profit_cash_direction_column($conn);
 
 $id = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
 $message = '';
@@ -31,12 +32,14 @@ if(!$entry){
 
 if($_SERVER['REQUEST_METHOD'] === 'POST'){
     $wallet_id = (int)($_POST['wallet_id'] ?? 0);
+    $direction = profit_cash_direction((string)($_POST['direction'] ?? ($entry['direction'] ?? 'out')));
+    $old_direction = profit_cash_direction($entry['direction'] ?? 'out');
     $amount = (float)($_POST['amount'] ?? 0);
     $txn_date = trim((string)($_POST['txn_date'] ?? ''));
     $note = trim((string)($_POST['note'] ?? '')) ?: 'General';
 
     if($wallet_id <= 0 || $amount <= 0 || $txn_date === ''){
-        $message = 'Select a wallet and enter a valid cash out amount.';
+        $message = 'Select a wallet and enter a valid amount.';
     }else{
         mysqli_begin_transaction($conn);
 
@@ -61,14 +64,14 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
                 throw new Exception('Selected wallet is not available.');
             }
 
+            // The old entry is turned back first, then the new one is applied (type may change too).
             if($old_wallet_exists){
-                credit_wallet($conn, (int)$entry['wallet_id'], $user_id, (float)$entry['amount']);
+                profit_cash_apply_wallet($conn, $user_id, (int)$entry['wallet_id'], $old_direction, (float)$entry['amount'], false);
             }
+            profit_cash_apply_wallet($conn, $user_id, $wallet_id, $direction, $amount);
 
-            debit_wallet($conn, $wallet_id, $user_id, $amount);
-
-            $update_stmt = mysqli_prepare($conn, "UPDATE profit_cash_outs SET wallet_id=?, txn_date=?, amount=?, note=? WHERE id=? AND user_id=?");
-            mysqli_stmt_bind_param($update_stmt, 'isdsii', $wallet_id, $txn_date, $amount, $note, $id, $user_id);
+            $update_stmt = mysqli_prepare($conn, "UPDATE profit_cash_outs SET wallet_id=?, direction=?, txn_date=?, amount=?, note=? WHERE id=? AND user_id=?");
+            mysqli_stmt_bind_param($update_stmt, 'issdsii', $wallet_id, $direction, $txn_date, $amount, $note, $id, $user_id);
 
             if(!mysqli_stmt_execute($update_stmt)){
                 throw new Exception(mysqli_stmt_error($update_stmt));
@@ -78,13 +81,13 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
                 $conn,
                 "DELETE FROM transactions
                  WHERE user_id=?
-                 AND transaction_type='profit_cash_out'
+                 AND transaction_type IN ('profit_cash_out','profit_cash_in')
                  AND reference_id=?"
             );
             mysqli_stmt_bind_param($delete_txn_stmt, 'ii', $user_id, $id);
             mysqli_stmt_execute($delete_txn_stmt);
 
-            record_wallet_transaction($conn, $entry['txn_no'], $user_id, $wallet_id, 'profit_cash_out', $id, $amount, $note, $txn_date);
+            record_wallet_transaction($conn, $entry['txn_no'], $user_id, $wallet_id, profit_cash_transaction_type($direction), $id, $amount, $note, $txn_date);
 
             mysqli_commit($conn);
             header('Location: index.php?updated=1');
@@ -96,6 +99,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
     }
 
     $entry['wallet_id'] = $wallet_id;
+    $entry['direction'] = $direction;
     $entry['txn_date'] = $txn_date;
     $entry['amount'] = $amount;
     $entry['note'] = $note;
@@ -109,15 +113,22 @@ require_once '../includes/sidebar.php';
 ?>
 <div class="card">
     <div class="card-header">
-        <h3 class="card-title"><i class="fas fa-edit mr-2"></i>Edit Wallet Cash Out</h3>
+        <h3 class="card-title"><i class="fas fa-edit mr-2"></i>Edit Wallet Cash In/Out</h3>
     </div>
     <form method="post" class="card-body">
         <input type="hidden" name="id" value="<?= (int)$id; ?>">
         <?php if($message !== ''){ ?>
             <div class="alert alert-danger"><?= htmlspecialchars($message); ?></div>
         <?php } ?>
-        <div class="alert alert-info">This remains a wallet cash out entry only. Updating it will adjust the wallet balance correctly and will not count as income or expense.</div>
+        <div class="alert alert-info">Updating turns the old amount back and applies the new one to the wallet balance. It is never income or expense.</div>
         <div class="row">
+            <div class="col-md-2 form-group">
+                <label>Type</label>
+                <select class="form-control" name="direction">
+                    <option value="out" <?= profit_cash_direction($entry['direction'] ?? 'out') === 'out' ? 'selected' : ''; ?>>Cash Out</option>
+                    <option value="in" <?= profit_cash_direction($entry['direction'] ?? 'out') === 'in' ? 'selected' : ''; ?>>Cash In</option>
+                </select>
+            </div>
             <div class="col-md-4 form-group">
                 <label>Wallet</label>
                 <select class="form-control" name="wallet_id" required>
@@ -129,11 +140,11 @@ require_once '../includes/sidebar.php';
                     <?php } ?>
                 </select>
             </div>
-            <div class="col-md-4 form-group">
-                <label>Cash Out Amount</label>
+            <div class="col-md-3 form-group">
+                <label>Amount</label>
                 <input type="number" min="0.01" step="0.01" class="form-control" name="amount" value="<?= htmlspecialchars((string)$entry['amount']); ?>" required>
             </div>
-            <div class="col-md-4 form-group">
+            <div class="col-md-3 form-group">
                 <label>Date</label>
                 <input type="date" class="form-control" name="txn_date" value="<?= htmlspecialchars((string)$entry['txn_date']); ?>" required>
             </div>

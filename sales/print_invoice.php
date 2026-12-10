@@ -567,8 +567,8 @@ if(is_pos_printing($conn)){
     /* `80mm auto` is not a valid Chrome page-size value. Chrome then falls
        back to A4, leaving a large blank area below a POS receipt. The height
        is replaced with the measured receipt height before each print. */
-    size:80mm 120mm;
-    margin:4mm;
+    size:<?= printing_pos_width_css($conn); ?> 120mm;
+    margin:<?= printing_pos_margin_css($conn); ?>;
 }
 
 *{
@@ -588,13 +588,13 @@ body{
     background:#fff;
     margin:12px auto;
     padding:8px;
-    width:80mm;
+    width:<?= printing_pos_width_css($conn); ?>;
 }
 
 .toolbar{
     margin:12px auto 0;
     text-align:right;
-    width:80mm;
+    width:<?= printing_pos_width_css($conn); ?>;
 }
 
 .btn{
@@ -703,6 +703,7 @@ th{
         width:auto;
     }
 }
+<?= printing_pos_narrow_css($conn); ?>
 </style>
 <?php if($reload_parent_url !== ''){ ?>
 <script>
@@ -727,7 +728,7 @@ function preparePosPrintPage() {
         pageStyle.id = 'pos-print-page-size';
         document.head.appendChild(pageStyle);
     }
-    pageStyle.textContent = '@page { size: 80mm ' + heightMm + 'mm; margin: 4mm; }';
+    pageStyle.textContent = '@page { size: ' + <?= json_encode(printing_pos_width_css($conn)); ?> + ' ' + heightMm + 'mm; margin: ' + <?= json_encode(printing_pos_margin_css($conn)); ?> + '; }';
 }
 
 window.addEventListener('load', preparePosPrintPage);
@@ -1289,6 +1290,7 @@ window.addEventListener('load', function () {
         </div>
         <?php }elseif($invoice_header_url !== ''){ ?>
         <div class="invoice-header-image"><img src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Invoice Header"></div>
+        <?= print_invoice_header_fit_script('.invoice-header-image', '.topbar', '.invoice-title'); ?>
         <?php } ?>
 
         <div class="invoice-title">

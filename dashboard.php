@@ -103,7 +103,8 @@ function dashboard_resolve_transaction_type_label($conn, $transaction, $user_id)
         'supplier_payment' => supplier_display_text('Supplier Due Payment'),
         'invoice_income' => 'Booking Invoice',
         'invoice_expense' => 'Invoice Refund',
-        'profit_cash_out' => 'Profit Cash Out',
+        'profit_cash_out' => 'Wallet Cash Out',
+        'profit_cash_in' => 'Wallet Cash In',
         'loan_received' => 'Loan Received',
         'loan_payment' => 'Loan Repayment',
         'fixed_asset' => 'Fixed Asset Purchase',
@@ -155,7 +156,7 @@ function dashboard_resolve_transaction_type_label($conn, $transaction, $user_id)
             'supplier_payments' => supplier_display_text('Supplier Due Payment'),
             'purchases' => 'Purchase',
             'booking_invoices' => 'Booking Invoice',
-            'profit_cash_outs' => 'Profit Cash Out',
+            'profit_cash_outs' => 'Wallet Cash In/Out',
             'staff_ledger_entries' => 'Staff Payment',
         ];
 

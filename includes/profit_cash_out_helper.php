@@ -33,3 +33,50 @@ function ensure_profit_cash_out_transaction_type($conn)
         mysqli_query($conn, "ALTER TABLE transactions MODIFY transaction_type VARCHAR(50) NOT NULL");
     }
 }
+
+/*
+ * Wallet Cash In/Out: the owner puts money into a wallet (in) or takes it out (out). Only the
+ * wallet balance changes; it is never income, expense or profit. Each entry keeps its own
+ * wallet transaction (profit_cash_in / profit_cash_out). Older entries are all "out".
+ */
+function ensure_profit_cash_direction_column($conn)
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    ensure_profit_cash_out_table($conn);
+    $column = mysqli_query($conn, "SHOW COLUMNS FROM profit_cash_outs LIKE 'direction'");
+    if ($column && mysqli_num_rows($column) === 0) {
+        mysqli_query($conn, "ALTER TABLE profit_cash_outs ADD COLUMN direction VARCHAR(3) NOT NULL DEFAULT 'out' AFTER wallet_id");
+    }
+}
+
+function profit_cash_direction($value)
+{
+    return $value === 'in' ? 'in' : 'out';
+}
+
+function profit_cash_transaction_type($direction)
+{
+    return profit_cash_direction($direction) === 'in' ? 'profit_cash_in' : 'profit_cash_out';
+}
+
+function profit_cash_direction_label($direction)
+{
+    return profit_cash_direction($direction) === 'in' ? 'Cash In' : 'Cash Out';
+}
+
+// Puts an entry's money into its wallet ($apply) or takes it back out (!$apply).
+function profit_cash_apply_wallet($conn, $user_id, $wallet_id, $direction, $amount, $apply = true)
+{
+    $adds = (profit_cash_direction($direction) === 'in') === (bool)$apply;
+    if ($adds) {
+        credit_wallet($conn, (int)$wallet_id, (int)$user_id, (float)$amount);
+        return;
+    }
+    $balance = mysqli_fetch_row(mysqli_query($conn, 'SELECT balance FROM wallets WHERE id=' . (int)$wallet_id . ' AND user_id=' . (int)$user_id . ' FOR UPDATE'));
+    if (!$balance || (float)$balance[0] + 0.004 < (float)$amount) {
+        throw new Exception('Not enough balance in the wallet for this.');
+    }
+    debit_wallet($conn, (int)$wallet_id, (int)$user_id, (float)$amount);
+}

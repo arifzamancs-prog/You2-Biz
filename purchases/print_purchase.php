@@ -199,8 +199,8 @@ if(is_pos_printing($conn)){
    background colours when printing and their white text comes out faded on white paper. */
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 @page{
-    size:80mm auto;
-    margin:4mm;
+    size:<?= printing_pos_width_css($conn); ?> 120mm;
+    margin:<?= printing_pos_margin_css($conn); ?>;
 }
 
 *{
@@ -220,13 +220,13 @@ body{
     background:#fff;
     margin:12px auto;
     padding:8px;
-    width:80mm;
+    width:<?= printing_pos_width_css($conn); ?>;
 }
 
 .toolbar{
     margin:12px auto 0;
     text-align:right;
-    width:80mm;
+    width:<?= printing_pos_width_css($conn); ?>;
 }
 
 .btn{
@@ -350,6 +350,7 @@ th{
         width:auto;
     }
 }
+<?= printing_pos_narrow_css($conn); ?>
 </style>
 <script>
 function preparePosPrintPage() {
@@ -365,7 +366,7 @@ function preparePosPrintPage() {
         pageStyle.id = 'pos-print-page-size';
         document.head.appendChild(pageStyle);
     }
-    pageStyle.textContent = '@page { size: 80mm ' + heightMm + 'mm; margin: 4mm; }';
+    pageStyle.textContent = '@page { size: ' + <?= json_encode(printing_pos_width_css($conn)); ?> + ' ' + heightMm + 'mm; margin: ' + <?= json_encode(printing_pos_margin_css($conn)); ?> + '; }';
 }
 
 window.addEventListener('load', preparePosPrintPage);
@@ -909,6 +910,7 @@ td{
         </div>
         <?php }elseif($invoice_header_url !== ''){ ?>
         <div class="invoice-header-image"><img src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Header"></div>
+        <?= print_invoice_header_fit_script('.invoice-header-image', '.topbar', '.invoice-title'); ?>
         <?php } ?>
 
         <div class="invoice-title">
