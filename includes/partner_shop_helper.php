@@ -295,13 +295,17 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     $delete = static fn($url) => ['delete_url' => $url, 'delete_reason' => ''];
     $no_delete = static fn($reason) => ['delete_url' => '', 'delete_reason' => $reason];
 
+    // Details: the product names only; the price x quantity of each goes under the amount
+    // (item_lines), so the Details column stays short.
     $items_text = function ($sql) use ($conn) {
         $list = [];
+        $lines = [];
         $result = mysqli_query($conn, $sql);
         while ($result && ($item = mysqli_fetch_assoc($result))) {
-            $list[] = $item['product_name'] . ($item['variant_name'] !== '' && $item['variant_name'] !== null ? ' (' . $item['variant_name'] . ')' : '') . ' x ' . rtrim(rtrim(number_format((float)$item['quantity'], 2, '.', ''), '0'), '.');
+            $list[] = $item['product_name'] . ($item['variant_name'] !== '' && $item['variant_name'] !== null ? ' (' . $item['variant_name'] . ')' : '');
+            $lines[] = number_format((float)$item['price'], 2) . ' x ' . rtrim(rtrim(number_format((float)$item['quantity'], 2, '.', ''), '0'), '.');
         }
-        return implode(', ', $list);
+        return ['details' => implode(', ', $list), 'item_lines' => $lines];
     };
 
     $result = mysqli_query($conn, "SELECT id, purchase_no, purchase_date, total_amount, paid_amount, created_at FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id}");
@@ -311,9 +315,8 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         $rows[] = [
             'date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Brought',
             'ref' => $row['purchase_no'], 'ref_url' => app_path('purchases/print_purchase.php') . '?id=' . (int)$row['id'],
-            'details' => $items_text("SELECT p.product_name, pi.variant_name, pi.quantity FROM purchase_items pi INNER JOIN products p ON p.id=pi.product_id WHERE pi.purchase_id=" . (int)$row['id']),
             'we_owe' => (float)$row['total_amount'], 'they_owe' => 0.0,
-        ] + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'purchase', (int)$row['id'])) !== ''
+        ] + $items_text("SELECT p.product_name, pi.variant_name, pi.quantity, pi.unit_cost AS price FROM purchase_items pi INNER JOIN products p ON p.id=pi.product_id WHERE pi.purchase_id=" . (int)$row['id'] . " ORDER BY pi.id") + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'purchase', (int)$row['id'])) !== ''
             ? $no_delete($settle_lock)
             : ($purchase_editable
                 ? $delete(app_path('purchases/delete.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id) + ['edit_url' => app_path('purchases/edit.php') . '?id=' . (int)$row['id']]
@@ -340,9 +343,8 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         $rows[] = [
             'date' => $row['invoice_date'], 'sort' => $row['created_at'], 'type' => 'Given',
             'ref' => $row['invoice_no'], 'ref_url' => app_path('sales/print_invoice.php') . '?id=' . (int)$row['id'],
-            'details' => $items_text("SELECT p.product_name, ii.variant_name, ii.quantity FROM invoice_items ii INNER JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=" . (int)$row['id']),
             'we_owe' => 0.0, 'they_owe' => (float)$row['total_amount'],
-        ] + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'invoice', (int)$row['id'])) !== ''
+        ] + $items_text("SELECT p.product_name, ii.variant_name, ii.quantity, ii.unit_price AS price FROM invoice_items ii INNER JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=" . (int)$row['id'] . " ORDER BY ii.id") + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'invoice', (int)$row['id'])) !== ''
             ? $no_delete($settle_lock)
             : ($invoice_editable
             ? $delete(app_path('sales/delete_invoice.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id) + ['edit_url' => app_path('sales/edit_invoice.php') . '?id=' . (int)$row['id']]
@@ -902,6 +904,17 @@ $(function () {
 
 // Ledger amount (You Owe / They Owe): an arrow instead of + / −. ▲ red: that due grew;
 // ▼ green: it went down (paid, received or settled). '' for no change.
+// The amount of a ledger row, with the price x quantity of each product under it.
+function partner_owe_amount_html($value, array $row)
+{
+    $html = partner_owe_change_html($value);
+    if ($html === '' || empty($row['item_lines'])) return $html;
+    foreach ($row['item_lines'] as $line) {
+        $html .= '<div style="font-size:11px;color:#000;white-space:nowrap">(' . htmlspecialchars($line) . ')</div>';
+    }
+    return $html;
+}
+
 function partner_owe_change_html($value)
 {
     $value = (float)$value;

@@ -221,8 +221,8 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
                     <td data-label="Type"><?= htmlspecialchars($type_text($row['type'])); ?></td>
                     <td class="ref" data-label="Ref No"><?= $row['ref'] !== '' ? str_replace('-', '-<wbr>', htmlspecialchars($row['ref'])) : '-'; ?></td>
                     <td data-label="Details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
-                    <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= partner_owe_change_html($row['we_owe']); ?></td>
-                    <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= partner_owe_change_html($row['they_owe']); ?></td>
+                    <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= partner_owe_amount_html($row['we_owe'], $row); ?></td>
+                    <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= partner_owe_amount_html($row['they_owe'], $row); ?></td>
                     <td data-label="Balance" class="num <?= ($public_view ? $row['net'] > 0.004 : $row['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($row['net'])); ?></td>
                 </tr>
             <?php } ?>

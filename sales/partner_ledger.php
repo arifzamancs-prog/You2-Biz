@@ -610,8 +610,8 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                         <td class="ledger-ref"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>" target="_blank" title="Print"><i class="fas fa-print mr-1 small"></i><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
                         <td class="ledger-details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
                         <?php // ▲ red: the due grew; ▼ green: it went down. data-order keeps sorting by the amount. ?>
-                        <td class="amount" data-order="<?= number_format((float)$row['we_owe'], 2, '.', ''); ?>"><?= partner_owe_change_html($row['we_owe']); ?></td>
-                        <td class="amount" data-order="<?= number_format((float)$row['they_owe'], 2, '.', ''); ?>"><?= partner_owe_change_html($row['they_owe']); ?></td>
+                        <td class="amount" data-order="<?= number_format((float)$row['we_owe'], 2, '.', ''); ?>"><?= partner_owe_amount_html($row['we_owe'], $row); ?></td>
+                        <td class="amount" data-order="<?= number_format((float)$row['they_owe'], 2, '.', ''); ?>"><?= partner_owe_amount_html($row['they_owe'], $row); ?></td>
                         <td class="amount <?= $row['net'] > 0.004 ? 'text-success' : ($row['net'] < -0.004 ? 'text-danger' : ''); ?>"><?= abs($row['net']) < 0.005 ? '0.00' : ($row['net'] > 0 ? 'They owe ' : 'You owe ') . number_format(abs($row['net']), 2); ?></td>
                         <td class="text-center">
                             <?php
