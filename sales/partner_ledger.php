@@ -100,7 +100,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pay')
 }
 
 // Settle: what you owe and what they owe, cleared against each other (no wallet money moves).
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['settle', 'settle_undo', 'receipt_delete', 'opening_edit', 'opening_delete'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['settle', 'settle_undo', 'receipt_delete', 'opening_edit', 'opening_delete', 'payline_edit', 'payline_delete'], true)) {
     if (!$can_pay) {
         $message = 'Change this partner\'s records from its own branch.';
     } else {
@@ -111,6 +111,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
                 $receipt = trim((string)($_POST['receipt_no'] ?? ''));
                 $deleted = partner_shop_receipt_delete($conn, $user_id, $partner, $receipt);
                 $_SESSION['partner_success'] = 'Receipt ' . $receipt . ' (BDT ' . number_format($deleted['amount'], 2) . ') deleted: the due is back and the wallet went down.';
+            } elseif ($_POST['action'] === 'payline_delete' || $_POST['action'] === 'payline_edit') {
+                // A payment taken with an invoice: not received (Del) or a different amount (Edit).
+                $changed = partner_shop_payline_change($conn, $user_id, $partner, (int)($_POST['payment_id'] ?? 0), $_POST['action'] === 'payline_edit' ? ($_POST['amount'] ?? 0) : 0);
+                $_SESSION['partner_success'] = $_POST['action'] === 'payline_delete'
+                    ? 'Payment deleted: the due is back and the wallet of ' . $changed['invoice_no'] . ' went down.'
+                    : 'Payment changed to BDT ' . number_format($changed['amount'], 2) . ': the due and the wallet of ' . $changed['invoice_no'] . ' changed with it.';
             } elseif ($_POST['action'] === 'opening_edit') {
                 partner_shop_opening_due_change($conn, $user_id, $partner, (int)($_POST['opening_id'] ?? 0), $_POST['amount'] ?? 0);
                 $_SESSION['partner_success'] = 'Opening due changed to BDT ' . number_format(round((float)($_POST['amount'] ?? 0), 2), 2) . '.';
@@ -603,9 +609,9 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                 </tr>
             </thead>
             <tbody>
-                <?php foreach ($rows as $row) { ?>
+                <?php foreach ($rows as $row_index => $row) { ?>
                     <tr>
-                        <td class="ledger-date" data-order="<?= htmlspecialchars($row['date'] . ' ' . $row['sort']); ?>"><?= htmlspecialchars(app_date($row['date'])); ?><?php $row_time = strtotime((string)$row['sort']); if ($row_time !== false && strlen((string)$row['sort']) > 10) { ?><small class="d-block text-muted"><?= date('h:i A', $row_time); ?></small><?php } ?></td>
+                        <td class="ledger-date" data-order="<?= htmlspecialchars($row['date'] . ' ' . $row['sort'] . ' #' . sprintf('%06d', $row_index)); ?>"><?= htmlspecialchars(app_date($row['date'])); ?><?php $row_time = strtotime((string)$row['sort']); if ($row_time !== false && strlen((string)$row['sort']) > 10) { ?><small class="d-block text-muted"><?= date('h:i A', $row_time); ?></small><?php } ?></td>
                         <td><span class="badge badge-<?= $type_badges[$row['type']] ?? 'secondary'; ?>"><?= htmlspecialchars($row['type']); ?></span></td>
                         <td class="ledger-ref"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>" target="_blank" title="Print"><i class="fas fa-print mr-1 small"></i><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
                         <td class="ledger-details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
@@ -631,6 +637,8 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                                 <a href="<?= htmlspecialchars($row['edit_url']); ?>" class="btn btn-info btn-sm mb-1" title="Edit">Edit</a>
                                 <?php } elseif ($can_pay && $receipt_no !== '' && isset($receipt_info[$receipt_no])) { ?>
                                 <button type="button" class="btn btn-info btn-sm mb-1 partner-receipt-edit" title="Edit this receipt" data-receipt="<?= htmlspecialchars($receipt_no); ?>" data-amount="<?= number_format($receipt_info[$receipt_no]['amount'], 2, '.', ''); ?>" data-wallet="<?= (int)$receipt_info[$receipt_no]['wallet_id']; ?>">Edit</button>
+                                <?php } elseif ($can_pay && !empty($row['payline_id'])) { ?>
+                                <button type="button" class="btn btn-info btn-sm mb-1 partner-payline-edit" title="Edit this payment" data-id="<?= (int)$row['payline_id']; ?>" data-amount="<?= number_format(-(float)$row['they_owe'], 2, '.', ''); ?>">Edit</button>
                                 <?php } elseif ($can_pay && !empty($row['opening_id'])) { ?>
                                 <button type="button" class="btn btn-info btn-sm mb-1 partner-opening-edit" title="Edit the opening due" data-id="<?= (int)$row['opening_id']; ?>" data-amount="<?= number_format((float)$row['they_owe'], 2, '.', ''); ?>" data-paid="<?= number_format((float)($row['opening_paid'] ?? 0), 2, '.', ''); ?>">Edit</button>
                                 <?php }
@@ -639,6 +647,12 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                                     <input type="hidden" name="action" value="receipt_delete">
                                     <input type="hidden" name="receipt_no" value="<?= htmlspecialchars($receipt_no); ?>">
                                     <button type="submit" class="btn btn-danger btn-sm mb-1" title="Delete this receipt">Del</button>
+                                </form>
+                                <?php } elseif ($delete_reason === '' && !empty($row['payline_id'])) { ?>
+                                <form method="post" class="d-inline" onsubmit="return confirm('Delete this payment (BDT <?= number_format(-(float)$row['they_owe'], 2); ?>)? It counts as not received: the due comes back and the wallet goes down.');">
+                                    <input type="hidden" name="action" value="payline_delete">
+                                    <input type="hidden" name="payment_id" value="<?= (int)$row['payline_id']; ?>">
+                                    <button type="submit" class="btn btn-danger btn-sm mb-1" title="Delete this payment">Del</button>
                                 </form>
                                 <?php } elseif ($delete_reason === '' && !empty($row['opening_id'])) { ?>
                                 <form method="post" class="d-inline" onsubmit="return confirm('Delete this opening due (BDT <?= number_format((float)$row['they_owe'], 2); ?>)?');">
@@ -649,7 +663,9 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                                 <?php } elseif ($delete_reason === '' && ($row['delete_url'] ?? '') !== '') { ?>
                                 <a href="<?= htmlspecialchars($row['delete_url']); ?>" class="btn btn-danger btn-sm mb-1" title="Delete" onclick="return confirm('Delete this <?= htmlspecialchars(strtolower($row['type'])); ?> entry (<?= htmlspecialchars($row['ref']); ?>)? Stock and wallet balances are reversed.');">Del</a>
                             <?php } else { ?>
-                                <span class="d-inline-block" tabindex="0" title="<?= htmlspecialchars($delete_reason !== '' ? $delete_reason : 'Cannot be deleted.'); ?>"><button type="button" class="btn btn-secondary btn-sm mb-1" disabled style="pointer-events:none">Del</button></span>
+                                <?php // Kept active: a click tells why this one cannot be changed (stock already sold, a settlement, another branch). ?>
+                                <?php if (empty($row['edit_url']) && $receipt_no === '' && empty($row['opening_id'])) { ?><button type="button" class="btn btn-info btn-sm mb-1 partner-locked" data-reason="<?= htmlspecialchars($delete_reason !== '' ? $delete_reason : 'This entry cannot be changed.'); ?>">Edit</button><?php } ?>
+                                <button type="button" class="btn btn-danger btn-sm mb-1 partner-locked" data-reason="<?= htmlspecialchars($delete_reason !== '' ? $delete_reason : 'This entry cannot be deleted.'); ?>">Del</button>
                             <?php } } ?>
                         </td>
                     </tr>
@@ -730,6 +746,20 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
         </form>
     </div>
 </div>
+<div class="modal fade" id="partner-payline-modal" tabindex="-1" role="dialog" aria-labelledby="partner-payline-title">
+    <div class="modal-dialog modal-sm" role="document">
+        <form method="post" class="modal-content" autocomplete="off">
+            <div class="modal-header py-2"><h5 class="modal-title" id="partner-payline-title">Edit payment</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <input type="hidden" name="action" value="payline_edit">
+                <input type="hidden" name="payment_id">
+                <div class="form-group mb-2"><label class="mb-1" for="partner-payline-amount">Amount received</label><input type="number" step="0.01" min="0.01" name="amount" id="partner-payline-amount" class="form-control" required></div>
+                <small class="text-muted">Less than before: the rest is due again and leaves the wallet. More: it comes into the wallet and pays more of the due.</small>
+            </div>
+            <div class="modal-footer py-2"><button type="button" class="btn btn-secondary btn-sm" data-dismiss="modal">Cancel</button><button type="submit" class="btn btn-success btn-sm"><i class="fas fa-check mr-1"></i>Update</button></div>
+        </form>
+    </div>
+</div>
 <?php } ?>
 
 <?php
@@ -755,6 +785,14 @@ $page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner
         modal.find(".partner-opening-paid").text(paid > 0 ? "Already received against it: " + paid.toFixed(2) + ". It cannot be less than that." : "");
         modal.modal("show");
     });
+    $(document).on("click", ".partner-payline-edit", function () {
+        var modal = $("#partner-payline-modal");
+        modal.find("[name=payment_id]").val($(this).data("id"));
+        modal.find("[name=amount]").val((parseFloat($(this).data("amount")) || 0).toFixed(2));
+        modal.modal("show");
+    });
+    // Entries that cannot be changed: the button says why.
+    $(document).on("click", ".partner-locked", function () { alert($(this).data("reason")); });
 });
 $(function(){ if (!$.fn.DataTable) return;
     var ledger = $("#partner-ledger").DataTable({order: [[0, "desc"]], autoWidth: false, pageLength: 25, columnDefs: [{targets: -1, orderable: false, searchable: false}], language: {emptyTable: "Nothing with this partner yet."},

@@ -365,7 +365,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     // invoices), but the partner paid one sum. Payments without a receipt (made with an invoice)
     // stay one row each.
     $result = mysqli_query($conn, "SELECT COALESCE(NULLIF(cp.receipt_no, ''), CONCAT('#', cp.id)) AS group_key, MAX(cp.receipt_no) AS receipt_no,
-            SUM(cp.amount) AS amount, MIN(cp.payment_date) AS payment_date, MIN(cp.created_at) AS created_at,
+            SUM(cp.amount) AS amount, MIN(cp.payment_date) AS payment_date, MIN(cp.created_at) AS created_at, MIN(cp.id) AS payment_id,
             MAX(i.id) AS invoice_id, MAX(i.invoice_no) AS invoice_no, COUNT(*) AS line_count, MAX(cp.note) AS note,
             (SELECT w.wallet_name FROM transactions t INNER JOIN wallets w ON w.id=t.wallet_id AND w.user_id=t.user_id
               WHERE t.user_id=cp.user_id AND t.transaction_type='receive_payment' AND COALESCE(cp.receipt_no, '')<>''
@@ -387,9 +387,8 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             + ($receipt_no !== ''
                 // A receipt: Edit / Del on the ledger page.
                 ? $delete('') + ['receipt_no' => $receipt_no]
-                : $no_delete(trim((string)($row['invoice_no'] ?? '')) !== ''
-                    ? 'Received with invoice ' . $row['invoice_no'] . ': edit or delete that invoice instead.'
-                    : 'A received payment cannot be deleted here.'));
+                // Taken with an invoice: Edit / Del here too (the money was not received, or less).
+                : $delete('') + ['payline_id' => (int)$row['payment_id']]);
     }
 
     // Settle: one row, both dues down by the amount (no money moved). Undo reverses it.
@@ -922,4 +921,100 @@ function partner_owe_change_html($value)
     $up = $value > 0;
     return '<span style="white-space:nowrap;color:' . ($up ? '#b91c1c' : '#15803d') . '" title="' . ($up ? 'Due went up' : 'Due went down') . '">'
         . '<small>' . ($up ? '&#9650;' : '&#9660;') . '</small> ' . number_format(abs($value), 2) . '</span>';
+}
+
+/*
+ * A payment taken with an invoice (no receipt) on the Partner Ledger. Del: it was not received
+ * — the due it paid comes back, and the wallet it went into goes down, with that invoice's wallet
+ * entry. Edit: the amount changes the same way (up only as far as that due allows).
+ * $new_amount 0 deletes it. Call inside a transaction.
+ */
+function partner_shop_payline_change($conn, $user_id, array $partner, $payment_id, $new_amount = 0.0)
+{
+    $user_id = (int)$user_id;
+    $customer_id = (int)$partner['customer_id'];
+    $payment_id = (int)$payment_id;
+    $new_amount = round((float)$new_amount, 2);
+    if (!is_finite($new_amount) || $new_amount < 0) throw new RuntimeException('Enter a valid amount.');
+    $status_of = static fn($paid, $due) => $due <= 0.004 ? 'paid' : ($paid > 0.004 ? 'partial' : 'due');
+
+    $payment = mysqli_fetch_assoc(mysqli_query($conn, "SELECT id, invoice_id, opening_due_id, amount, note, receipt_no FROM customer_payments WHERE id={$payment_id} AND user_id={$user_id} AND customer_id={$customer_id} FOR UPDATE"));
+    if (!$payment || trim((string)$payment['receipt_no']) !== '') throw new RuntimeException('This payment was not found for this partner.');
+    $note = trim((string)$payment['note']);
+    if (!preg_match('/^(?:Invoice Payment|Outstanding Amount) - (\S+)/', $note, $match)) {
+        throw new RuntimeException('This part was paid with returned products, not money: change the return instead.');
+    }
+    $source = mysqli_fetch_assoc(mysqli_query($conn, "SELECT id, invoice_no, paid_amount, due_amount, receive_wallet_id FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND invoice_no='" . mysqli_real_escape_string($conn, $match[1]) . "' LIMIT 1 FOR UPDATE"));
+    if (!$source) throw new RuntimeException('The invoice this money came with (' . $match[1] . ') was not found.');
+    $source_id = (int)$source['id'];
+    foreach ([partner_settlement_lock_message($conn, $user_id, 'invoice', $source_id),
+              function_exists('cheque_document_lock_message') ? cheque_document_lock_message($conn, $user_id, 'invoice', $source_id) : ''] as $lock) {
+        if ($lock !== '') throw new RuntimeException($lock);
+    }
+    if (function_exists('wallet_splits_get') && wallet_splits_get($conn, $user_id, 'invoice', $source_id)) {
+        throw new RuntimeException('This money came into several wallets with invoice ' . $source['invoice_no'] . ': edit that invoice instead.');
+    }
+
+    $old_amount = round((float)$payment['amount'], 2);
+    $delta = round($old_amount - $new_amount, 2); // > 0: less was received
+    if (abs($delta) < 0.005) return ['amount' => $new_amount, 'invoice_no' => $source['invoice_no']];
+
+    // The due it paid: an invoice, an opening due, or (an advance) the source invoice itself.
+    $target_invoice = (int)$payment['invoice_id'];
+    $target_opening = (int)$payment['opening_due_id'];
+    if ($target_invoice > 0) {
+        $target = mysqli_fetch_assoc(mysqli_query($conn, "SELECT paid_amount, due_amount FROM invoices WHERE id={$target_invoice} AND user_id={$user_id} FOR UPDATE"));
+    } elseif ($target_opening > 0) {
+        $target = mysqli_fetch_assoc(mysqli_query($conn, "SELECT paid_amount, due_amount FROM customer_opening_dues WHERE id={$target_opening} AND user_id={$user_id} FOR UPDATE"));
+    } else {
+        $target = null;
+    }
+    $is_advance = strncmp($note, 'Outstanding Amount - ', 21) === 0;
+    if ($delta < 0 && !$is_advance && $target && (float)$target['due_amount'] + 0.004 < -$delta) {
+        throw new RuntimeException('Only ' . number_format(max(0, (float)$target['due_amount']), 2) . ' more is due there, so the amount can be at most ' . number_format($old_amount + max(0, (float)$target['due_amount']), 2) . '.');
+    }
+
+    // The wallet: less received goes out of it, more received comes in.
+    $wallet_id = (int)$source['receive_wallet_id'];
+    $wallet = mysqli_fetch_assoc(mysqli_query($conn, "SELECT wallet_name, balance FROM wallets WHERE id={$wallet_id} AND user_id={$user_id} FOR UPDATE"));
+    if (!$wallet) throw new RuntimeException('The wallet of invoice ' . $source['invoice_no'] . ' was not found.');
+    if ($delta > 0 && (float)$wallet['balance'] + 0.004 < $delta) {
+        throw new RuntimeException($wallet['wallet_name'] . ' has only ' . number_format((float)$wallet['balance'], 2) . ', so ' . number_format($delta, 2) . ' cannot be taken out of it.');
+    }
+    if ($delta > 0) debit_wallet($conn, $wallet_id, $user_id, $delta);
+    else credit_wallet($conn, $wallet_id, $user_id, -$delta);
+
+    // The source invoice's wallet entry and its money taken (paid_amount).
+    $txn = mysqli_fetch_assoc(mysqli_query($conn, "SELECT id, amount FROM transactions WHERE user_id={$user_id} AND transaction_type='sales_invoice' AND reference_id={$source_id} ORDER BY id LIMIT 1 FOR UPDATE"));
+    if ($txn) {
+        $txn_amount = round((float)$txn['amount'] - $delta, 2);
+        if ($txn_amount <= 0.004) mysqli_query($conn, 'DELETE FROM transactions WHERE id=' . (int)$txn['id']);
+        else mysqli_query($conn, 'UPDATE transactions SET amount=' . $txn_amount . ' WHERE id=' . (int)$txn['id']);
+    }
+    $update_doc = function ($table, $id, $paid_change, $due_change) use ($conn, $user_id, $status_of) {
+        $status_column = $table === 'invoices' ? 'payment_status' : 'status';
+        $doc = mysqli_fetch_assoc(mysqli_query($conn, "SELECT paid_amount, due_amount FROM {$table} WHERE id=" . (int)$id . " AND user_id={$user_id}"));
+        if (!$doc) return;
+        $paid = max(0, round((float)$doc['paid_amount'] + $paid_change, 2));
+        $due = round((float)$doc['due_amount'] + $due_change, 2);
+        $stmt = mysqli_prepare($conn, "UPDATE {$table} SET paid_amount=?, due_amount=?, {$status_column}=? WHERE id=? AND user_id=?");
+        $status = $status_of($paid, $due);
+        mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $id, $user_id);
+        mysqli_stmt_execute($stmt);
+    };
+    // Source invoice: its money taken goes down by delta (all of it was taken with it).
+    $update_doc('invoices', $source_id, -$delta, 0);
+    // The due it paid comes back (an advance: the source invoice's credit gets smaller).
+    if ($target_invoice > 0) {
+        $update_doc('invoices', $target_invoice, $target_invoice === $source_id ? 0 : -$delta, $delta);
+    } elseif ($target_opening > 0) {
+        $update_doc('customer_opening_dues', $target_opening, -$delta, $delta);
+    }
+
+    if ($new_amount <= 0.004) {
+        mysqli_query($conn, "DELETE FROM customer_payments WHERE id={$payment_id} AND user_id={$user_id}");
+    } else {
+        mysqli_query($conn, "UPDATE customer_payments SET amount={$new_amount} WHERE id={$payment_id} AND user_id={$user_id}");
+    }
+    return ['amount' => $new_amount, 'invoice_no' => $source['invoice_no']];
 }

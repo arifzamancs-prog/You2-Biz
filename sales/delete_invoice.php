@@ -82,6 +82,12 @@ $customer_id = (int)$invoice['customer_id'];
 $is_posted = !invoice_is_pending($invoice);
 
 $paid_amount = (float)$invoice['paid_amount'];
+// Partner Shop: what a later invoice or a receipt paid on this one stays the partner's payment
+// (unhooked below), so only this invoice's own money goes back out of its wallet.
+$foreign_paid = ($is_posted && customer_invoice_is_partner_customer($conn, $user_id, $customer_id))
+    ? customer_invoice_foreign_payment_total($conn, $user_id, $invoice_id)
+    : 0.0;
+$paid_amount = max(0, round($paid_amount - $foreign_paid, 2));
 $receive_wallet_id =
     (int)$invoice['receive_wallet_id'];
 
@@ -133,6 +139,9 @@ try {
     sales_refund_protect_invoice($conn,(int)$user_id,$invoice_id);
     // Recycle Bin: everything this delete changes is kept so the admin can restore it.
     $recycle = recycle_bin_begin($conn, (int)$user_id, 'invoice', $invoice_id);
+    if($foreign_paid > 0.004){
+        customer_invoice_detach_foreign_payments($conn, $user_id, $invoice_id);
+    }
 
 /*
 |--------------------------------------------------

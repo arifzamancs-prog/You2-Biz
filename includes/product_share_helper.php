@@ -1,7 +1,7 @@
 <?php
 
 /*
- * Share List (Products): a public link to the company's product list (photo, name, code, price,
+ * Share List (Products): a public link to the company's product list (photo, name, code,
  * stock) that a customer opens without a login. The link carries a random 32-character key,
  * one per company; New Link makes a new key and the old link stops opening.
  */

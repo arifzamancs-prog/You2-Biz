@@ -44,7 +44,7 @@ $stock_filter = $stock_branch_id > 0 ? ' AND sb.branch_id=' . $stock_branch_id :
 if (empty($_SESSION['product_delete_csrf'])) $_SESSION['product_delete_csrf'] = bin2hex(random_bytes(32));
 // The pencil beside Sale Price (AJAX, products/update_sale_price.php) for those who see Edit.
 $can_edit_sale_price = manager_can_modify() && stock_can_manage_warehouse($conn);
-// Share List: a public link to the product list (photo, name, code, price, stock) for customers.
+// Share List: a public link to the product list (photo, name, code, stock status) for customers.
 $can_share_list = manager_can_modify() && stock_can_manage_warehouse($conn);
 if ($can_share_list && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share_list_renew') {
     // New Link: a new secret key; the old public link stops opening.
@@ -498,7 +498,7 @@ require_once '../includes/sidebar.php';
         <div class="modal-content">
             <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-share-alt mr-1"></i>Product List Link</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
             <div class="modal-body">
-                <p class="small text-muted mb-2">Send this link to customers. It opens your product list (photo, name, code, price and stock) with the latest prices and stock, and they can print it. No login is needed.</p>
+                <p class="small text-muted mb-2">Send this link to customers. It opens your product list (photo, name, code and stock status) with the latest stock, and they can print it. No login is needed.</p>
                 <div class="input-group mb-2">
                     <input type="text" id="product_share_url" class="form-control" readonly value="<?= htmlspecialchars($product_share_link); ?>">
                     <div class="input-group-append"><button type="button" class="btn btn-primary" id="product_share_copy"><i class="fas fa-copy mr-1"></i>Copy</button></div>

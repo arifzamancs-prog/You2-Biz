@@ -1,6 +1,6 @@
 <?php
 
-// Public product list of a company (Products → Share List): photo, name, code, price and stock,
+// Public product list of a company (Products → Share List): photo, name, code and stock status,
 // for customers, without a login. The secret key in the link (?t=) is the only access; a New
 // Link from the Products page stops the old one. No session is started and nothing is written.
 require_once __DIR__ . '/../includes/db.php';
@@ -146,13 +146,12 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
     </section>
 
     <table>
-        <colgroup><col style="width:62px"><col><col style="width:13%"><col style="width:17%"><col style="width:13%"></colgroup>
+        <colgroup><col style="width:62px"><col><col style="width:15%"><col style="width:15%"></colgroup>
         <thead>
             <tr>
                 <th>Photo</th>
                 <th>Product Name</th>
                 <th>Code</th>
-                <th class="num">Price</th>
                 <th class="num">Stock</th>
             </tr>
         </thead>
@@ -169,7 +168,6 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
                         <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . ((float)$count > 0 ? 'Available' : 'Stock out'), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
                     </td>
                     <td class="code"><?= htmlspecialchars(trim((string)$product['sku']) !== '' ? $product['sku'] : '-'); ?></td>
-                    <td class="num">BDT <?= number_format((float)$product['sale_price'], 2); ?></td>
                     <td class="num">
                         <?php if ($product['tracks_stock'] && (float)$product['stock'] <= 0) { ?><span class="out">Stock out</span>
                         <?php } else { ?><span class="avail">Available</span><?php } ?>

@@ -6,6 +6,7 @@ require_once '../includes/wallet_helper.php';
 require_once '../includes/wallet_split_helper.php';
 require_once '../includes/invoice_charge_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
+require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/pending_invoice_stock_helper.php';
 require_once '../includes/staff_helper.php';
 require_once '../includes/restaurant_table_helper.php';
@@ -102,6 +103,11 @@ $outstanding_amount_total = $customer_balance_before_invoice < 0
     ? abs($customer_balance_before_invoice)
     : 0;
 $display_paid_amount = (float)$invoice['paid_amount'];
+// Partner Shop: only the money taken with this invoice itself; what a later invoice or a receipt
+// paid on it stays the partner's payment when saved.
+if(!invoice_is_pending($invoice) && customer_invoice_is_partner_customer($conn, $user_id, (int)$invoice['customer_id'])){
+    $display_paid_amount = max(0, round($display_paid_amount - customer_invoice_foreign_payment_total($conn, $user_id, $invoice_id), 2));
+}
 // An invoice made on Create Invoice (Cash Box) is edited with Receive / Return as well.
 $invoice_cash_box_mode = isset($invoice['cash_received']) && $invoice['cash_received'] !== null && (float)$invoice['cash_received'] > 0;
 $returnable_balance_summary = customer_returnable_balance_summary_text(

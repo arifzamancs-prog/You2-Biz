@@ -177,6 +177,11 @@ function can_modify_customer_invoice($conn, $user_id, $invoice_id, $customer_id)
         return true;
     }
 
+    // Partner Shop: every invoice can be changed from the Partner Ledger (see below).
+    if(customer_invoice_is_partner_customer($conn, $user_id, $customer_id)){
+        return true;
+    }
+
     return latest_existing_customer_invoice_id(
         $conn,
         $user_id,
@@ -814,4 +819,70 @@ function rollback_customer_previous_due_payment_allocation(
         );
         mysqli_stmt_execute($delete_stmt);
     }
+}
+
+/*
+ * Partner Shop customers (Partner Ledger): any of their invoices may be edited or deleted, not
+ * only the last one. What a later invoice or a due receipt paid on an older invoice is then
+ * unhooked from it first and stays the partner's payment (a credit on the ledger); the wallet
+ * that took that money is not touched.
+ */
+function customer_invoice_is_partner_customer($conn, $user_id, $customer_id)
+{
+    if((int)$customer_id <= 0){
+        return false;
+    }
+    if(!function_exists('partner_shop_for_contact')){
+        require_once __DIR__ . '/partner_shop_flag_helper.php';
+    }
+    return partner_shop_for_contact($conn, (int)$user_id, 'customer', (int)$customer_id) !== null;
+}
+
+// Payments on this invoice that came from elsewhere: the previous due taken with another
+// invoice ("Invoice Payment - Y (Previous Due - X)") and due receipts (not settlements).
+function customer_invoice_foreign_payment_rows($conn, $user_id, $invoice_id, $lock = false)
+{
+    $stmt = mysqli_prepare(
+        $conn,
+        "SELECT id, amount FROM customer_payments
+         WHERE user_id=? AND invoice_id=?
+         AND ((COALESCE(receipt_no, '')<>'' AND receipt_no NOT LIKE 'PSET-%') OR note LIKE '%(Previous Due - %')"
+        . ($lock ? ' FOR UPDATE' : '')
+    );
+    $user_id = (int)$user_id;
+    $invoice_id = (int)$invoice_id;
+    mysqli_stmt_bind_param($stmt, 'ii', $user_id, $invoice_id);
+    mysqli_stmt_execute($stmt);
+    return mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
+}
+
+function customer_invoice_foreign_payment_total($conn, $user_id, $invoice_id)
+{
+    return round(array_sum(array_map('floatval', array_column(customer_invoice_foreign_payment_rows($conn, $user_id, $invoice_id), 'amount'))), 2);
+}
+
+// Unhooks those payments (inside the caller's transaction) and lowers the invoice's paid
+// amount by them. Returns the amount unhooked.
+function customer_invoice_detach_foreign_payments($conn, $user_id, $invoice_id)
+{
+    $rows = customer_invoice_foreign_payment_rows($conn, $user_id, $invoice_id, true);
+    if(!$rows){
+        return 0.0;
+    }
+    $total = round(array_sum(array_map('floatval', array_column($rows, 'amount'))), 2);
+    $ids = implode(',', array_map('intval', array_column($rows, 'id')));
+    mysqli_query($conn, "UPDATE customer_payments SET invoice_id=NULL WHERE user_id=" . (int)$user_id . " AND id IN ({$ids})");
+    $stmt = mysqli_prepare(
+        $conn,
+        "UPDATE invoices
+         SET paid_amount=GREATEST(paid_amount-?, 0),
+             due_amount=due_amount+?,
+             payment_status=CASE WHEN due_amount<=0.004 THEN 'paid' WHEN paid_amount>0.004 THEN 'partial' ELSE 'due' END
+         WHERE id=? AND user_id=?"
+    );
+    $user_id = (int)$user_id;
+    $invoice_id = (int)$invoice_id;
+    mysqli_stmt_bind_param($stmt, 'ddii', $total, $total, $invoice_id, $user_id);
+    mysqli_stmt_execute($stmt);
+    return $total;
 }

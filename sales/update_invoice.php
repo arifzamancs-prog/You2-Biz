@@ -221,6 +221,12 @@ if($uses_cheque){
     }
 }
 
+// Partner Shop: what a later invoice or a receipt paid on this one is unhooked first and stays
+// the partner's payment (a credit that this invoice may use again below); the wallet keeps it.
+if($is_posted && customer_invoice_is_partner_customer($conn, $user_id, $old_customer_id)){
+    $old_paid_amount = max(0, round($old_paid_amount - customer_invoice_detach_foreign_payments($conn, $user_id, $invoice_id), 2));
+}
+
 if($is_posted && $old_customer_id > 0){
     rollback_customer_previous_due_payment_allocation(
         $conn,
