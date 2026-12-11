@@ -6,6 +6,12 @@ require_once 'includes/db.php';
 require_once 'includes/smtp_mailer.php';
 require_once 'includes/super_admin_config.php';
 require_once 'includes/app_config.php';
+require_once 'includes/maintenance_helper.php';
+
+// Emergency system update: the page takes no input, only the message.
+if (maintenance_active()) {
+    maintenance_page();
+}
 require_once 'includes/wallet_helper.php';
 require_once 'includes/invoice_charge_helper.php';
 require_once 'includes/contact_unique_helper.php';
@@ -985,5 +991,6 @@ Register - <?= htmlspecialchars($auth_site_title); ?>
 <script src="adminlte/dist/js/adminlte.min.js"></script>
 
 <?php require __DIR__ . '/includes/password_toggle.php'; ?>
+<?= maintenance_public_watch_html(); ?>
 </body>
 </html>

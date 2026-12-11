@@ -14,6 +14,13 @@ require_once 'includes/login_session_helper.php';
 require_once 'includes/customer_portal_helper.php';
 require_once 'includes/staff_helper.php';
 require_once 'includes/system_notice_helper.php';
+require_once 'includes/maintenance_helper.php';
+
+// Emergency system update: the page takes no input. Only the Super Admin logs in, at login.php?admin=1.
+$maintenance_admin_login = maintenance_active() && isset($_GET['admin']);
+if (maintenance_active() && !$maintenance_admin_login) {
+    maintenance_page();
+}
 
 ensure_manager_access_columns($conn);
 ensure_signup_message_settings_table($conn);
@@ -186,6 +193,10 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     $login    = trim($_POST['login']);
     $password = $_POST['password'];
+
+    if ($maintenance_admin_login && !is_super_admin_login($login, $password)) {
+        maintenance_page('Only the Super Admin can log in while the system update is running.');
+    }
 
     if (is_super_admin_login($login, $password)) {
         if(function_exists('super_admin_login_email_otp_status') && super_admin_login_email_otp_status() === 'active'){
@@ -1150,5 +1161,6 @@ document.addEventListener('keydown', function (e) {
 </script>
 
 <?php require __DIR__ . '/includes/password_toggle.php'; ?>
+<?php if (empty($_GET['admin'])) echo maintenance_public_watch_html(); ?>
 </body>
 </html>

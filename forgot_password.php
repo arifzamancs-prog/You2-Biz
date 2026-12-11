@@ -5,6 +5,12 @@ session_start();
 require_once 'includes/db.php';
 require_once 'includes/smtp_mailer.php';
 require_once 'includes/app_config.php';
+require_once 'includes/maintenance_helper.php';
+
+// Emergency system update: the page takes no input, only the message.
+if (maintenance_active()) {
+    maintenance_page();
+}
 require_once 'includes/branding_helper.php';
 
 $auth_logo_url = branding_logo_url($conn);
@@ -615,5 +621,6 @@ body.auth-page{
         </div>
     </div>
 </div>
+<?= maintenance_public_watch_html(); ?>
 </body>
 </html>

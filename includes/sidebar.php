@@ -329,6 +329,15 @@ function sidebar_item($href, $label, $icon = 'far fa-circle', $class = '', $badg
 {
     $has_pending_receipt = $href === app_path('sales/receive_stock.php') && (int)$badge > 0;
     $active = (sidebar_is_active($href) || $has_pending_receipt) ? ' active' : '';
+    if (strpos($class, 'system-update-running') !== false) { ?>
+    <style>
+        /* Super Admin → System Update while the emergency update is running. */
+        /* An inset shadow paints the red: the theme fixes the current page's background with !important. */
+        @keyframes system-update-blink { 0%, 100% { box-shadow: inset 0 0 0 999px #dc3545; color: #fff; } 50% { box-shadow: inset 0 0 0 999px rgba(220, 53, 69, .12); color: #ff6b6b; } }
+        .nav-sidebar .nav-link.system-update-running { animation: system-update-blink 1.2s ease-in-out infinite; }
+        .nav-sidebar .nav-link.system-update-running .nav-icon, .nav-sidebar .nav-link.system-update-running p { color: inherit; }
+    </style>
+    <?php }
 ?>
     <li class="nav-item">
         <a href="<?= htmlspecialchars($href); ?>"
@@ -653,6 +662,13 @@ if(
                             [
                                 'href' => app_path('super_admin/email_sms_settings.php'),
                                 'label' => 'Settings',
+                            ],
+                            [
+                                'href' => app_path('super_admin/system_update.php'),
+                                'label' => 'System Update',
+                                'icon' => 'fas fa-tools',
+                                // Blinks while the emergency update is running (maintenance_helper.php).
+                                'class' => function_exists('maintenance_active') && maintenance_active() ? 'system-update-running' : '',
                             ],
                             [
                                 'href' => app_path('super_admin/company_delete_data.php'),

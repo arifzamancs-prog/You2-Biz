@@ -34,6 +34,11 @@ if (!in_array($_SESSION['user_role'], ['admin', 'super_admin', 'manager'], true)
     $_SESSION['user_role'] = 'admin';
 }
 
+// Emergency system update (Super Admin → System Update): nothing is saved during the countdown,
+// and after it everyone but the Super Admin is logged out.
+require_once __DIR__ . '/maintenance_helper.php';
+maintenance_guard_request();
+
 function block_disabled_modules()
 {
     $request_path = strtolower((string) parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH));

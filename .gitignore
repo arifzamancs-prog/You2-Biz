@@ -5,3 +5,5 @@ uploads/customer_form/
 uploads/invoice_requests/
 # Dummy Air Ticket: optional local Duffel / Airhex secrets
 includes/air_ticket_config.local.php
+# Emergency system update on/off (Super Admin → System Update); per server, never committed.
+uploads/system/

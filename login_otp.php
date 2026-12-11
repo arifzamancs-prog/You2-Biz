@@ -7,6 +7,12 @@ require_once 'includes/app_config.php';
 require_once 'includes/branding_helper.php';
 require_once 'includes/login_email_otp_helper.php';
 require_once 'includes/login_session_helper.php';
+require_once 'includes/maintenance_helper.php';
+
+// Emergency system update: only the Super Admin's own login code is taken.
+if (maintenance_active() && empty($_SESSION['pending_login_otp']['is_super_admin'])) {
+    maintenance_page();
+}
 
 ensure_login_email_otp_columns($conn);
 
@@ -165,5 +171,6 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         </div>
     </div>
 </div>
+<?php if (empty($_SESSION['pending_login_otp']['is_super_admin'])) echo maintenance_public_watch_html(); ?>
 </body>
 </html>

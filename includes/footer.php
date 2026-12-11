@@ -95,6 +95,9 @@ $(function () {
 </script>
 <?php } ?>
 <?php
+// Emergency system update: locked screen and countdown for logged-in users (maintenance_helper.php).
+require_once __DIR__ . '/maintenance_helper.php';
+echo maintenance_watch_html();
 if (isset($page_script)) {
     echo $page_script;
 }

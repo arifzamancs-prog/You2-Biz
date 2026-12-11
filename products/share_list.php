@@ -35,6 +35,9 @@ $file_url = function ($folder, $file) use ($root) {
 $company_logo = (string)$company['avatar'] !== 'default-avatar.png' ? $file_url('avatars', $company['avatar']) : '';
 $fallback_photo = $company_logo !== '' ? $company_logo : app_path('assets/you2biz-logo.png');
 $products = product_share_rows($conn, $user_id);
+// Category tabs: the categories of the listed products, A to Z.
+$categories = array_values(array_unique(array_filter(array_map(fn($p) => trim((string)($p['category_name'] ?? '')), $products), 'strlen')));
+natcasesort($categories);
 // Same header as the company's invoices (Printing Option): its own banner instead of the name
 // while "Company Profile on Invoice Header" is Inactive. The print helpers read the company from
 // $_SESSION; no session is started here, so this array lives only for this request.
@@ -69,9 +72,15 @@ $y2_ad = '<div class="y2-ad">'
 /* Dark header bars print exactly as on screen (browsers drop background colours otherwise). */
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;margin:0;font-size:13px}
-.toolbar{width:210mm;margin:12px auto 0;display:flex;justify-content:space-between;gap:10px}
-.toolbar input{flex:1;max-width:320px;border:1px solid #cbd2da;border-radius:4px;padding:8px 10px;font-size:14px}
-.toolbar button{background:#2563eb;border:0;border-radius:4px;color:#fff;cursor:pointer;font-size:14px;padding:8px 16px}
+.toolbar{width:210mm;margin:12px auto 0;display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.toolbar input{flex:0 0 190px;width:190px;border:1px solid #cbd2da;border-radius:4px;padding:8px 10px;font-size:14px}
+/* Category tabs beside the search: one category at a time, or All. */
+.cat-tabs{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:6px}
+/* Each tab has its own colour (--c): a light tint, filled when chosen. */
+.cat-tabs button{--c:#111827;background:#fff;background:color-mix(in srgb,var(--c) 10%,#fff);color:var(--c);border:1px solid var(--c);border-radius:16px;padding:6px 12px;font-size:13px;font-weight:600;line-height:1.2;cursor:pointer}
+.cat-tabs button:hover{background:color-mix(in srgb,var(--c) 20%,#fff)}
+.cat-tabs button.active{background:var(--c);color:#fff}
+.toolbar .print-button{background:#2563eb;border:0;border-radius:4px;color:#fff;cursor:pointer;font-size:14px;padding:8px 16px}
 .page{width:210mm;min-height:297mm;margin:10px auto 20px;background:#fff;box-sizing:border-box;padding:16mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.08)}
 .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111827;padding-bottom:18px;gap:24px}
 .header-image{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:30mm}
@@ -88,7 +97,6 @@ td{border-bottom:1px solid #e5e7eb;padding:7px 6px;vertical-align:middle}
 td.photo{width:58px}
 td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1px solid #e5e7eb;display:block}
 .num{text-align:right;white-space:nowrap}
-.code{color:#374151;word-break:break-all}
 .variants{display:block;font-size:11px;color:#6b7280;margin-top:2px;white-space:normal}
 .out{color:#b91c1c;font-weight:bold}
 .avail{color:#15803d;font-weight:bold}
@@ -113,7 +121,7 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 .y2-bottom{display:none;width:210mm;max-width:calc(100% - 20px);margin:0 auto 20px}
 .y2-bottom .y2-ad{max-width:420px;margin:0 auto}
 @media (max-width:1340px){.y2-side{display:none}.y2-bottom{display:block}}
-@media (max-width:820px){.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0}}
+@media (max-width:820px){.toolbar{flex-wrap:wrap}.toolbar input{flex:1 1 140px}.cat-tabs{order:3;flex-basis:100%}.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0}}
 @media (max-width:600px){.head{flex-direction:column;gap:10px}.header-image{height:auto !important;width:100%}.header-image img{width:100%;height:auto;max-height:90px}.title{text-align:left;margin-left:0}.title h2{font-size:18px}.company h1{font-size:18px}td,th{padding:6px 4px}td.photo img{width:42px;height:42px}}
 @media print{body{background:#fff}.toolbar,.y2-side,.y2-bottom{display:none!important}.page{box-shadow:none;margin:0;width:auto;min-height:auto;padding:0}@page{size:A4;margin:12mm}}
 </style>
@@ -121,7 +129,14 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 <body>
 <div class="toolbar">
     <input type="search" id="product-search" placeholder="Search product or code" aria-label="Search product or code">
-    <button type="button" onclick="window.print()">Print</button>
+    <?php if ($categories) { ?>
+    <div class="cat-tabs" id="category-tabs" role="tablist" aria-label="Category">
+        <button type="button" class="active" data-category="">All</button>
+        <?php $tab_colors = ['#2563eb', '#16a34a', '#db2777', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626', '#0d9488', '#9333ea']; ?>
+        <?php foreach (array_values($categories) as $tab_index => $category) { ?><button type="button" data-category="<?= htmlspecialchars($category); ?>" style="--c:<?= $tab_colors[$tab_index % count($tab_colors)]; ?>"><?= htmlspecialchars($category); ?></button><?php } ?>
+    </div>
+    <?php } ?>
+    <button type="button" class="print-button" onclick="window.print()">Print</button>
 </div>
 <main class="page">
     <section class="head">
@@ -146,28 +161,26 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
     </section>
 
     <table>
-        <colgroup><col style="width:62px"><col><col style="width:15%"><col style="width:15%"></colgroup>
+        <colgroup><col style="width:62px"><col><col style="width:16%"></colgroup>
         <thead>
             <tr>
                 <th>Photo</th>
                 <th>Product Name</th>
-                <th>Code</th>
                 <th class="num">Stock</th>
             </tr>
         </thead>
         <tbody id="product-rows">
-            <?php if (!$products) { ?><tr><td colspan="5" class="empty">No products yet.</td></tr><?php } ?>
+            <?php if (!$products) { ?><tr><td colspan="3" class="empty">No products yet.</td></tr><?php } ?>
             <?php foreach ($products as $product) {
                 $photo = $file_url('products', $product['photo_path']);
                 $search = strtolower($product['product_name'] . ' ' . $product['sku'] . ' ' . implode(' ', array_keys($product['variants'])));
             ?>
-                <tr data-search="<?= htmlspecialchars($search); ?>">
+                <tr data-search="<?= htmlspecialchars($search); ?>" data-category="<?= htmlspecialchars(trim((string)($product['category_name'] ?? ''))); ?>">
                     <td class="photo"><img src="<?= htmlspecialchars($photo !== '' ? $photo : $fallback_photo); ?>" alt="" loading="lazy"></td>
                     <td>
                         <?= htmlspecialchars($product['product_name']); ?>
                         <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . ((float)$count > 0 ? 'Available' : 'Stock out'), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
                     </td>
-                    <td class="code"><?= htmlspecialchars(trim((string)$product['sku']) !== '' ? $product['sku'] : '-'); ?></td>
                     <td class="num">
                         <?php if ($product['tracks_stock'] && (float)$product['stock'] <= 0) { ?><span class="out">Stock out</span>
                         <?php } else { ?><span class="avail">Available</span><?php } ?>
@@ -182,13 +195,24 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 <div class="y2-bottom"><?= $y2_ad; ?></div>
 <script src="<?= htmlspecialchars(app_path('assets/js/a4_pages.js')); ?>"></script>
 <script>
-// Search: only the rows whose name, code or variant contains the text.
-document.getElementById('product-search').addEventListener('input', function () {
-    var text = this.value.trim().toLowerCase();
+// Search (name, code or variant) and the category tab together pick the rows shown.
+var productCategory = '';
+function filterProducts() {
+    var text = document.getElementById('product-search').value.trim().toLowerCase();
     document.querySelectorAll('#product-rows tr[data-search]').forEach(function (row) {
-        row.style.display = !text || row.getAttribute('data-search').indexOf(text) !== -1 ? '' : 'none';
+        var show = (!text || row.getAttribute('data-search').indexOf(text) !== -1)
+            && (!productCategory || row.getAttribute('data-category') === productCategory);
+        row.style.display = show ? '' : 'none';
     });
     A4Pages.refresh();
+}
+document.getElementById('product-search').addEventListener('input', filterProducts);
+document.querySelectorAll('#category-tabs button').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+        document.querySelectorAll('#category-tabs button').forEach(function (other) { other.classList.toggle('active', other === tab); });
+        productCategory = tab.getAttribute('data-category');
+        filterProducts();
+    });
 });
 A4Pages.init({page: 'main.page', table: 'table'});
 </script>
