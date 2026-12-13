@@ -535,6 +535,18 @@ if(
         'visible' => 0,
     ];
 }
+// Product Management (Admin) starts hidden; Sidebar Settings can show it.
+if(!$sidebar_has_saved_layout){
+    $sidebar_layout_items[] = [
+        'id' => 'product_management',
+        'label' => 'Product Management',
+        'href' => app_path('user_management/product_management.php'),
+        'parent' => 'admin',
+        'sort' => 139,
+        'section' => '',
+        'visible' => 0,
+    ];
+}
 // Create Invoice(Cash Box) starts hidden; Sidebar Settings can show it.
 if(!$sidebar_has_saved_layout){
     $sidebar_layout_items[] = [
@@ -1228,6 +1240,8 @@ if(
                     if(is_admin_user() && fifo_inventory_damage_return_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_admin_items[] = ['href' => app_path('user_management/dump_approval.php'), 'label' => 'Dumps Approval', 'icon' => 'fas fa-dumpster'];
                     if(is_admin_user() || manager_has_selected_admin_sidebar_permission('invoice_charges')) $sidebar_admin_items[] = ['href' => app_path('user_management/invoice_charges.php'), 'label' => 'Invoice Charges', 'icon' => 'fas fa-percentage'];
                     if(is_admin_user() || manager_has_selected_admin_sidebar_permission('printing_option')) $sidebar_admin_items[] = ['href' => app_path('user_management/printing_option.php'), 'label' => 'Printing Option', 'icon' => 'fas fa-print'];
+                    // Pad Print: write on the company pad (header or own pad image) and print. Every company type.
+                    if(is_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/pad_print.php'), 'label' => 'Pad Print', 'icon' => 'fas fa-file-alt'];
                     if(is_admin_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) $sidebar_admin_items[] = ['href' => app_path('user_management/barcode_labels.php'), 'label' => 'Barcode Labels', 'icon' => 'fas fa-barcode'];
                     if(is_admin_user() && project_package_company_type($conn, (int)$_SESSION['user_id']) === 'Stock Product') $sidebar_admin_items[] = ['href' => app_path('user_management/product_management.php'), 'label' => 'Product Management', 'icon' => 'fas fa-boxes'];
                     if(!is_manager_user() || manager_has_selected_admin_sidebar_permission('profit_cash_out')) $sidebar_admin_items[] = ['href' => app_path('profit_cash_out/index.php'), 'label' => 'Wallet Cash In/Out', 'icon' => 'fas fa-coins'];

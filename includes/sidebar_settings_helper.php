@@ -208,10 +208,13 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('dump_approval', 'Dumps Approval', app_path('user_management/dump_approval.php'), 'admin', 135),
         sidebar_setting_item('invoice_charges', 'Invoice Charges', app_path('user_management/invoice_charges.php'), 'admin', 135),
         sidebar_setting_item('printing_option', 'Printing Option', app_path('user_management/printing_option.php'), 'admin', 136),
+        sidebar_setting_item('pad_print', 'Pad Print', app_path('user_management/pad_print.php'), 'admin', 136),
         sidebar_setting_item('barcode_labels', 'Barcode Labels', app_path('user_management/barcode_labels.php'), 'admin', 136),
         sidebar_setting_item('profit_cash_out', 'Wallet Cash In/Out', app_path('profit_cash_out/index.php'), 'admin', 137),
         sidebar_setting_item('theme_settings', 'Theme', app_path('user_management/theme.php'), 'admin', 138),
         sidebar_setting_item('sidebar_settings', 'Slidebar Settings', app_path('user_management/sidebar_settings.php'), 'admin', 138),
+        // Product Management (expiry option) starts hidden; Sidebar Settings can show it.
+        sidebar_setting_item('product_management', 'Product Management', app_path('user_management/product_management.php'), 'admin', 139, '', 0),
         sidebar_setting_item('tools', 'Tools', '', '', 140),
         sidebar_setting_item('export_data', 'Export Data', app_path('tools/export.php'), 'tools', 141),
         sidebar_setting_item('import_data', 'Import Data', app_path('tools/import.php'), 'tools', 142),
