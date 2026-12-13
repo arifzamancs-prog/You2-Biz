@@ -849,6 +849,8 @@ if(
                             ];
                             if(in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {
                                 $stock_sales_items[] = ['href'=>app_path('sales/stock_product.php'),'label'=>'My Stock'];
+                                // Quotation and Delivery Challan: printed only, no accounting (sales_document_helper.php).
+                                $stock_sales_items[] = ['href'=>app_path('sales/quotation_challan.php'),'label'=>'Quotation/Challan'];
                             }
                             if(!is_agent_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {
                                 $stock_sales_items[] = ['href'=>app_path('sales/sales_return.php'),'label'=>'Sales Return'];
@@ -898,6 +900,11 @@ if(
                     $sidebar_sales_items[] = [
                         'href' => app_path('sales/stock_product.php'),
                         'label' => 'My Stock',
+                    ];
+                    // Quotation and Delivery Challan: printed only, no accounting (sales_document_helper.php).
+                    $sidebar_sales_items[] = [
+                        'href' => app_path('sales/quotation_challan.php'),
+                        'label' => 'Quotation/Challan',
                     ];
                 }
                 if(!is_agent_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {

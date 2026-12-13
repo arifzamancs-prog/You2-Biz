@@ -197,6 +197,9 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
                         <?php
                         $sl = 1;
+                        // Delivery Challan from an invoice (Inventory & Sales, Fashion house): printed only.
+                        require_once '../includes/sales_document_helper.php';
+                        $invoice_challan_on = manager_can_modify() && sales_documents_enabled($conn, (int)$user_id);
 
                         // The latest invoice of each customer is read once per customer, not once per row
                         // (same rule as can_modify_customer_invoice()).
@@ -329,7 +332,8 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                             <?php if($show_actions){ ?>
                             <td class="invoice-list-action">
 
-                                <?php // One click: the PDF is saved straight to the Downloads folder. ?>
+                                                                <?php // Print the invoice (new tab). A pending invoice keeps the PDF download: opening its print would post it. ?>
+                                <?php if(($row['accounting_status'] ?? 'posted') === 'pending'){ ?>
                                 <a href="download_invoice.php?id=<?= (int)$row['id']; ?>"
                                    class="btn btn-info btn-sm"
                                    title="Download invoice PDF"
@@ -337,6 +341,18 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                    download>
                                     <i class="fas fa-download"></i>
                                 </a>
+                                <?php }else{ ?>
+                                <a href="print_invoice.php?id=<?= (int)$row['id']; ?>"
+                                   class="btn btn-info btn-sm"
+                                   title="Print invoice"
+                                   aria-label="Print invoice"
+                                   target="_blank">
+                                    <i class="fas fa-print"></i>
+                                </a>
+                                <?php } ?>
+                                <?php if($invoice_challan_on && ($row['accounting_status'] ?? 'posted') !== 'pending'){ ?>
+                                <a href="sales_document.php?from_invoice=<?= (int)$row['id']; ?>" class="btn btn-secondary btn-sm" title="Delivery Challan" aria-label="Delivery Challan"><i class="fas fa-truck"></i></a>
+                                <?php } ?>
                                 <?php if(manager_can_modify()){ ?>
                                 <?php if($can_modify_invoice){ ?>
                                 <a href="edit_invoice.php?id=<?php echo $row['id']; ?>"

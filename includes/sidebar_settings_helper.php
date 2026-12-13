@@ -172,6 +172,7 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('stock_create_cashbox', 'Create Invoice(Cash Box)', app_path('sales/create_invoice_cashbox.php'), 'stock_sales', 1, '', 0),
         sidebar_setting_item('stock_invoices', 'Invoice List', app_path('sales/invoice_list.php'), 'stock_sales', 2),
         sidebar_setting_item('stock_product', 'My Stock', app_path('sales/stock_product.php'), 'stock_sales', 3),
+        sidebar_setting_item('stock_quotation_challan', 'Quotation/Challan', app_path('sales/quotation_challan.php'), 'stock_sales', 3),
         sidebar_setting_item('stock_damaged_return', 'Return Damaged', app_path('sales/damaged_return.php'), 'stock_sales', 4),
         sidebar_setting_item('stock_receive_request', 'Product Send/Receive', app_path('sales/receive_stock.php'), 'stock_sales', 5),
         sidebar_setting_item('stock_due', 'Due Payment', app_path('sales/receive_payment.php'), 'stock_sales', 6),

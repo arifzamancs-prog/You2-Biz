@@ -226,6 +226,8 @@ require_once '../includes/sidebar.php';
     .cashbox-summary .cashbox-wallet{display:contents}
     .cashbox-due-hidden{display:none !important}
     .cashbox-side{margin-top:.75rem}
+    /* Update & Print / Update: one line each, normal height, sharing the column. */
+    .update-invoice-buttons .btn{padding:.45rem .6rem;font-size:1rem}
     @media (max-width:575.98px){.cashbox-summary{grid-template-columns:120px minmax(0,1fr)}}
     /* Summary in the middle; Notes and the button to its right. */
     @media (min-width:992px){
@@ -256,9 +258,16 @@ require_once '../includes/sidebar.php';
             <?php unset($_SESSION['error']); ?>
         <?php } ?>
 
+        <?php
+        require_once '../includes/invoice_edit_return_helper.php';
+        // Where Update goes back to: the page this invoice was opened from.
+        $invoice_return_to = invoice_edit_return_path($_GET['return'] ?? ($_SERVER['HTTP_REFERER'] ?? ''));
+        ?>
         <form
             method="post"
             action="update_invoice.php">
+
+            <input type="hidden" name="return_to" value="<?= htmlspecialchars($invoice_return_to); ?>">
 
             <input
                 type="hidden"
@@ -671,13 +680,16 @@ value="<?= $wallet['id']; ?>"
 
             <div class="form-group"><label>Notes</label><textarea name="notes" class="form-control"><?= htmlspecialchars($invoice['notes']); ?></textarea></div>
 
-            <button
-                type="submit"
-                class="btn btn-primary btn-lg btn-block" id="update-invoice-button" <?= $show_invoice_reference ? 'disabled' : '' ?>>
-
-                <i class="fas fa-save mr-1"></i>Update Invoice
-
-            </button>
+            <?php // Update: save and go back to the page it came from. Update & Print: save and print. ?>
+            <?php // As on Create Invoice: Update & Print (green) on the left, Update (blue) on the right. ?>
+            <div class="d-flex flex-column flex-sm-row update-invoice-buttons">
+                <button type="submit" name="after" value="print" class="btn btn-success flex-fill text-nowrap mb-2 mb-sm-0 update-invoice-submit" <?= $show_invoice_reference ? 'disabled' : '' ?>>
+                    <i class="fas fa-print"></i> Update &amp; Print
+                </button>
+                <button type="submit" name="after" value="back" class="btn btn-primary flex-fill text-nowrap ml-sm-2 update-invoice-submit" id="update-invoice-button" <?= $show_invoice_reference ? 'disabled' : '' ?>>
+                    <i class="fas fa-save"></i> Update
+                </button>
+            </div>
             </div>
 
 </div>
@@ -1160,7 +1172,7 @@ document.addEventListener('DOMContentLoaded', function(){
     if(!reference) return;
     function syncReference(){
         if(table && staff){ const selected=table.options[table.selectedIndex]; staff.value=selected&&selected.dataset.staffId?selected.dataset.staffId:''; }
-        if(update) update.disabled=!reference.value;
+        document.querySelectorAll('.update-invoice-submit').forEach(function(button){ button.disabled=!reference.value; });
     }
     reference.addEventListener('change',syncReference); syncReference();
     if(window.jQuery && jQuery.fn.select2){ jQuery(reference).select2({theme:'bootstrap4',width:'100%',placeholder:'Search ref.',allowClear:true}).on('change',syncReference); }

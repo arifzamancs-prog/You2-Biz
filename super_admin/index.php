@@ -1727,7 +1727,8 @@ document.addEventListener('DOMContentLoaded', function () {
             box.classList.toggle('active', on);
             box.setAttribute('aria-pressed', on ? 'true' : 'false');
             var hint = box.querySelector('.sa-filter-hint');
-            if (hint) hint.textContent = on ? '· showing · click for all' : '';
+            // No extra text under the number: the green border shows the card is filtering (it kept the card from growing taller).
+            if (hint) hint.textContent = '';
         });
         redraw(current !== 'all');
     };

@@ -1069,9 +1069,16 @@ if($paid_amount > 0){
     $_SESSION['success'] =
     "Invoice Updated Successfully.";
 
-    header(
-        "Location:view_invoice.php?id=".$invoice_id
-    );
+    // Update & Print: the printed invoice. Update: back to the page the invoice was opened from.
+    require_once __DIR__ . '/../includes/invoice_edit_return_helper.php';
+    $return_to = invoice_edit_return_path($_POST['return_to'] ?? '');
+    if(($_POST['after'] ?? '') === 'print'){
+        header("Location:print_invoice.php?id=" . $invoice_id);
+    }elseif($return_to !== ''){
+        header("Location:" . $return_to);
+    }else{
+        header("Location:view_invoice.php?id=" . $invoice_id);
+    }
 
     exit;
 
@@ -1081,7 +1088,10 @@ if($paid_amount > 0){
 
     $_SESSION['error'] = $e->getMessage();
 
-    header("Location:edit_invoice.php?id=" . $invoice_id);
+    // Back to the form, still knowing where Update goes afterwards.
+    require_once __DIR__ . '/../includes/invoice_edit_return_helper.php';
+    $return_to = invoice_edit_return_path($_POST['return_to'] ?? '');
+    header("Location:edit_invoice.php?id=" . $invoice_id . ($return_to !== '' ? '&return=' . rawurlencode($return_to) : ''));
     exit;
 
 }

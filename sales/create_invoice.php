@@ -160,6 +160,19 @@ if (is_agent_user()) {
 }
 mysqli_stmt_execute($recent_stmt);
 $recent_invoices = mysqli_stmt_get_result($recent_stmt);
+// Recent invoices: Edit (as on the Invoice List) for those who may change invoices; an invoice that
+// may not be edited (an older one of an existing customer, or one tied to a return) keeps View.
+$recent_can_edit = manager_can_modify() && !is_agent_user();
+require_once '../includes/sales_refund_helper.php';
+$recent_editable = function ($invoice) use ($conn, $user_id, $recent_can_edit) {
+    if (!$recent_can_edit || !can_modify_customer_invoice($conn, $user_id, (int)$invoice['id'], (int)$invoice['customer_id'])) return false;
+    try {
+        sales_refund_protect_invoice($conn, (int)$user_id, (int)$invoice['id']);
+    } catch (Throwable $e) {
+        return false;
+    }
+    return true;
+};
 // Inventory & Sales and Fashion Retail do not need the Due column in Recent Invoices.
 $recent_show_due = !in_array(project_package_company_type($conn, $user_id), ['Stock Product', 'Fashion house'], true);
 $recent_widths = $recent_show_due
@@ -1107,7 +1120,11 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                     <?php if ($recent_show_due) { ?><td><?= number_format((float)$recent['due_amount'], 2); ?></td><?php } ?>
                     <td><span class="badge badge-<?= $recent_badge; ?>"><?= $recent_status; ?></span></td>
                     <td class="text-nowrap">
+                        <?php if ($recent_editable($recent)) { ?>
+                        <a href="edit_invoice.php?id=<?= (int)$recent['id']; ?>" class="btn btn-warning btn-sm">Edit</a>
+                        <?php } else { ?>
                         <a href="view_invoice.php?id=<?= (int)$recent['id']; ?>" class="btn btn-info btn-sm">View</a>
+                        <?php } ?>
                         <?php if ($recent_pending && !is_agent_user()) { ?>
                             <a href="post_invoice.php?id=<?= (int)$recent['id']; ?>&reload_parent=create" target="invoicePrintWindow" class="btn btn-success btn-sm">Pay &amp; Print</a>
                         <?php } elseif (!$recent_pending) { ?>
@@ -1367,7 +1384,9 @@ if($(this).val()=="instant"){
         if (' . ($recent_show_due ? 'true' : 'false') . ') $("<td>").text(invoice.due_amount).appendTo(row);
         $("<td>").append($("<span>").addClass("badge badge-" + invoice.badge).text(invoice.status)).appendTo(row);
         const actions = $("<td>").addClass("text-nowrap");
-        $("<a>").attr("href", "view_invoice.php?id=" + invoice.id).addClass("btn btn-info btn-sm").text("View").appendTo(actions);
+        // A new invoice is its customer\'s latest, so it can be edited by those who may change invoices.
+        if (' . ($recent_can_edit ? 'true' : 'false') . ') $("<a>").attr("href", "edit_invoice.php?id=" + invoice.id).addClass("btn btn-warning btn-sm").text("Edit").appendTo(actions);
+        else $("<a>").attr("href", "view_invoice.php?id=" + invoice.id).addClass("btn btn-info btn-sm").text("View").appendTo(actions);
         if(invoice.print_url){
             $("<a>").attr({href: invoice.print_url, target: "_blank"}).addClass("btn btn-success btn-sm ml-1").text(invoice.status === "Pending" ? "Pay & Print" : "Print").appendTo(actions);
         }
@@ -2200,6 +2219,13 @@ if($invoice_cash_box_mode){
 })();
 </script>
 CASHBOX;
+}
+// Quotation/Challan → Invoice: the quotation's customer, lines and charges filled in here.
+$from_quotation_id = (int)($_GET['from_quotation'] ?? 0);
+if($from_quotation_id > 0 && empty($exchange_invoice)){
+    require_once '../includes/sales_document_helper.php';
+    $from_quotation = sales_documents_enabled($conn, (int)$user_id) ? sales_document_get($conn, (int)$user_id, $from_quotation_id) : null;
+    if($from_quotation && $from_quotation['doc_type'] === 'quotation') $page_script .= sales_document_invoice_prefill_script($from_quotation);
 }
 require_once '../includes/footer.php';
 ?>
