@@ -1,0 +1,417 @@
+<?php
+
+/*
+ * Pad / Objects / Text / Seal settings panel and sheet layer for print pages (Print Invoice,
+ * Quotation, Delivery Challan). Each print keeps its own settings ($kind); see invoice_pad_helper.php.
+ * A page wraps its content in <div class="page-body"> inside <main class="page">, prints
+ * invoice_pad_ui_head() in <head>, the button in its toolbar, the panel after the toolbar, the
+ * layer first in .page, and the script after </main>.
+ */
+
+require_once __DIR__ . '/invoice_pad_helper.php';
+
+/*
+ * $allowed: A4 print only. $plain_box: the page's own paddings (mm) used when there is no pad.
+ * $stamps_shown: ['seal' => url, 'paid' => url] shown on this print (Invoice only).
+ */
+function invoice_pad_ui($conn, $company_id, $kind, $allowed, array $plain_box, array $stamps_shown = [])
+{
+    $kind = invoice_pad_kind($kind);
+    $pad = $allowed ? invoice_pad_settings($conn, $company_id, $kind) : ['file' => '', 'url' => '', 'objects' => [], 'boxes' => [], 'stamps' => []];
+    $image = $allowed && $pad['url'] !== '';
+    $on = $image || ($allowed && ($pad['objects'] || $pad['stamps'] || $pad['boxes']));
+    // Seal / PAID that have been moved sit on the sheet at their own place, not in their row.
+    $layer_stamps = [];
+    if ($on) {
+        foreach ($stamps_shown as $key => $url) {
+            if (isset($pad['stamps'][$key])) $layer_stamps[$key] = $url;
+        }
+    }
+    $editable = $allowed && invoice_pad_can_edit();
+    if ($editable && empty($_SESSION['invoice_pad_csrf'])) $_SESSION['invoice_pad_csrf'] = bin2hex(random_bytes(32));
+    return [
+        'kind' => $kind,
+        'label' => ['invoice' => 'Invoice', 'quotation' => 'Quotation', 'challan' => 'Challan'][$kind],
+        'company_id' => (int)$company_id,
+        'pad' => $pad,
+        'image' => $image,
+        'on' => $on,
+        'editable' => $editable,
+        'box' => $image ? ['top' => $pad['top'], 'side' => $pad['side'], 'bottom' => $pad['bottom']] : $plain_box,
+        'stamps_shown' => (bool)$stamps_shown,
+        'layer_stamps' => $layer_stamps,
+    ];
+}
+
+// Is this seal / PAID on the sheet (so not in its row)?
+function invoice_pad_ui_stamp_on_sheet(array $ui, $key)
+{
+    return isset($ui['layer_stamps'][$key]);
+}
+
+function invoice_pad_ui_head(array $ui)
+{
+    ob_start();
+    if ($ui['on']) { ?>
+<style>
+@page{size:A4;margin:0}
+.page{position:relative;padding:<?= $ui['box']['top']; ?>mm <?= $ui['box']['side']; ?>mm <?= $ui['box']['bottom']; ?>mm;overflow:hidden}
+.page-body{position:relative;z-index:1}
+.inv-pad-layer{position:absolute;left:0;top:0;width:210mm;height:297mm;z-index:0;pointer-events:none}
+.inv-pad-bg{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
+.inv-pad-obj{position:absolute;display:block}
+.inv-pad-obj img{width:100%;display:block;-webkit-user-drag:none;user-select:none}
+.inv-box{position:absolute;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#111827;word-wrap:break-word}
+.inv-box-text{min-height:1.5em;padding:1px 3px;outline:none}
+.inv-box-text p{margin:0}
+@media print{
+    .page{padding:<?= $ui['box']['top']; ?>mm <?= $ui['box']['side']; ?>mm <?= $ui['box']['bottom']; ?>mm !important;width:210mm !important;min-height:297mm !important;overflow:visible}
+    /* Fixed: the pad and its objects are behind every printed page. */
+    .inv-pad-layer{position:fixed}
+}
+</style>
+<?= printing_fit_one_page_html('.page-body', ['width' => 210 - 2 * $ui['box']['side'], 'height' => 297 - $ui['box']['top'] - $ui['box']['bottom']]); ?>
+<?php }
+    if ($ui['editable']) { ?>
+<style>
+.toolbar{display:flex;justify-content:flex-end;gap:8px}
+button.inv-btn,label.inv-btn,.toolbar button.inv-btn{display:inline-block;border:1px solid #cbd5e1;border-radius:4px;background:#fff;color:#1f2937;cursor:pointer;font:13px Arial,Helvetica,sans-serif;line-height:1.4;padding:6px 12px;margin:0}
+button.inv-btn.on,.toolbar button.inv-btn.on{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+button.inv-btn-primary{background:#2563eb;color:#fff;border-color:#2563eb}
+button.inv-btn:disabled{opacity:.5;cursor:default}
+.inv-set{display:none;width:210mm;margin:10px auto 0;padding:10px;background:linear-gradient(180deg,#f8fafc,#eef2f7);border:1px solid #e2e8f0;border-radius:10px;font-size:13px;flex-wrap:wrap;gap:10px;align-items:stretch}
+.inv-set.show{display:flex}
+.inv-group{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:7px 12px;background:#fff;border:1px solid #e5e7eb;border-radius:8px}
+.inv-group-head{font-weight:bold;color:#1f2937;white-space:nowrap}
+.inv-choices{display:flex;gap:6px}
+.inv-choice{width:30px;height:42px;border:2px solid #d1d5db;border-radius:4px;background:#fff;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer;padding:0;font:bold 13px Georgia,serif;color:#6b7280}
+.inv-choice img{width:100%;height:100%;object-fit:fill}
+.inv-choice.chosen{border-color:#2563eb;box-shadow:0 0 0 2px rgba(37,99,235,.25)}
+.inv-upload{position:relative;overflow:hidden;cursor:pointer;display:inline-block;padding:6px 12px;font-size:13px}
+.inv-upload input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}
+.inv-count{background:#ede9fe;color:#6d28d9;border-radius:10px;padding:0 7px;font-size:11px}
+.inv-status{color:#6b7280;font-size:12px}
+.inv-status.bad{color:#dc2626}
+.inv-hint{flex-basis:100%;color:#6b7280;font-size:11.5px}
+.page.arranging .inv-pad-layer{z-index:2}
+.page.arranging .page-body{opacity:.55}
+.page.arranging .inv-pad-obj{pointer-events:auto;cursor:move;outline:1px dashed #2563eb;touch-action:none}
+.page.arranging .inv-pad-obj.moving{outline:2px solid #2563eb}
+.inv-tool{display:none;position:absolute;align-items:center;justify-content:center;color:#fff;background:#2563eb;border-radius:50%;width:18px;height:18px;font-size:12px;line-height:1}
+.page.arranging .inv-tool{display:flex}
+.inv-remove{top:-9px;right:-9px;background:#dc2626;cursor:pointer}
+.page.arranging .inv-box{pointer-events:auto;outline:1px dashed #7c3aed}
+.page.arranging .inv-box-text{cursor:text;background:rgba(255,255,255,.6)}
+.inv-box-tool{display:none;position:absolute;align-items:center;justify-content:center;color:#fff;background:#7c3aed;border-radius:50%;width:18px;height:18px;font-size:11px;line-height:1;user-select:none;touch-action:none}
+.page.arranging .inv-box-tool{display:flex}
+.inv-box-move{left:-9px;top:-9px;cursor:move}
+.inv-box-remove{right:-9px;top:-9px;background:#dc2626;cursor:pointer}
+.inv-box-resize{right:-9px;bottom:-9px;cursor:ew-resize}
+.inv-fmt{min-width:30px;padding:6px 8px}
+.inv-resize{right:-9px;bottom:-9px;cursor:nwse-resize}
+@media print{.inv-set{display:none !important}}
+</style>
+<?php }
+    return ob_get_clean();
+}
+
+function invoice_pad_ui_button(array $ui)
+{
+    ob_start(); ?><?php if($ui['editable']){ ?><button type="button" class="inv-btn" id="inv-set-btn">&#9881; <?= htmlspecialchars($ui['label']); ?> Settings</button><?php } ?><?php
+    return ob_get_clean();
+}
+
+function invoice_pad_ui_panel(array $ui)
+{
+    ob_start(); ?>
+<?php if($ui['editable']){ $recent_pads = invoice_pad_recent_files($ui['company_id'], $ui['kind']); ?>
+<div class="inv-set" id="inv-set">
+    <div class="inv-group">
+        <span class="inv-group-head">Pad</span>
+        <div class="inv-choices">
+            <button type="button" class="inv-choice<?= $ui['pad']['file'] === '' ? ' chosen' : ''; ?>" data-file="" title="Normal header">H</button>
+            <?php foreach($recent_pads as $recent){ ?>
+            <button type="button" class="inv-choice<?= $ui['pad']['file'] === $recent['file'] ? ' chosen' : ''; ?>" data-file="<?= htmlspecialchars($recent['file']); ?>" title="<?= $ui['pad']['file'] === $recent['file'] ? 'In use' : 'Uploaded pad'; ?>"><img src="<?= htmlspecialchars($recent['url']); ?>" alt=""></button>
+            <?php } ?>
+        </div>
+        <label class="inv-btn inv-upload" title="Upload a pad image (A4)">&#8679; Upload<input type="file" id="inv-pad-file" accept=".png,.jpg,.jpeg,.webp"></label>
+    </div>
+    <div class="inv-group">
+        <span class="inv-group-head">Objects <span class="inv-count" id="inv-obj-count"><?= count($ui['pad']['objects']); ?></span></span>
+        <label class="inv-btn inv-upload" title="Seal, signature, logo…">&#8679; Upload<input type="file" id="inv-obj-file" accept=".png,.jpg,.jpeg,.webp"></label>
+        <button type="button" class="inv-btn" id="inv-arrange"<?= $ui['pad']['objects'] || $ui['stamps_shown'] || $ui['pad']['boxes'] ? '' : ' disabled'; ?>>&#10021; Move Objects</button>
+    </div>
+    <div class="inv-group">
+        <span class="inv-group-head">Text</span>
+        <button type="button" class="inv-btn inv-fmt" id="inv-add-box" title="Moveable text" style="font-family:Georgia,serif;font-weight:bold">T</button>
+        <button type="button" class="inv-btn inv-fmt" data-cmd="bold" title="Bold"><b>B</b></button>
+        <button type="button" class="inv-btn inv-fmt" data-cmd="italic" title="Italic"><i>I</i></button>
+        <button type="button" class="inv-btn inv-fmt" data-cmd="underline" title="Underline"><u>U</u></button>
+    </div>
+    <span class="inv-status" id="inv-status"></span>
+    <button type="button" class="inv-btn inv-btn-primary" id="inv-save" style="align-self:center;margin-left:auto">&#128190; Save Settings</button>
+</div>
+<?php } ?>
+<?php
+    return ob_get_clean();
+}
+
+function invoice_pad_ui_layer(array $ui)
+{
+    ob_start(); ?>
+<?php if($ui['on']){ ?>
+    <div class="inv-pad-layer" id="inv-pad-layer">
+        <?php if($ui['image']){ ?><img class="inv-pad-bg" src="<?= htmlspecialchars($ui['pad']['url']); ?>" alt=""><?php } ?>
+        <div id="inv-pad-objs"><?php foreach($ui['pad']['objects'] as $i => $object){ ?><div class="inv-pad-obj" data-i="<?= $i; ?>" style="left:<?= $object['x']; ?>mm;top:<?= $object['y']; ?>mm;width:<?= $object['w']; ?>mm"><img src="<?= htmlspecialchars($object['url']); ?>" alt="" draggable="false"></div><?php } ?></div>
+        <div id="inv-pad-boxes"><?php foreach($ui['pad']['boxes'] as $box){ ?><div class="inv-box" style="left:<?= $box['x']; ?>mm;top:<?= $box['y']; ?>mm;width:<?= $box['w']; ?>mm" data-x="<?= $box['x']; ?>" data-y="<?= $box['y']; ?>" data-w="<?= $box['w']; ?>"><div class="inv-box-text"><?= $box['html']; ?></div><?php if($ui['editable']){ ?><span class="inv-box-tool inv-box-move" title="Move">&#10021;</span><span class="inv-box-tool inv-box-remove" title="Remove">&times;</span><span class="inv-box-tool inv-box-resize" title="Width">&#8596;</span><?php } ?></div><?php } ?></div>
+        <div id="inv-pad-stamps"><?php foreach($ui['layer_stamps'] as $stamp_key => $stamp_url){ $stamp = $ui['pad']['stamps'][$stamp_key]; ?><div class="inv-pad-obj" data-stamp="<?= $stamp_key; ?>" style="left:<?= $stamp['x']; ?>mm;top:<?= $stamp['y']; ?>mm;width:<?= $stamp['w']; ?>mm"><img src="<?= htmlspecialchars($stamp_url); ?>" alt="" draggable="false"><?php if($ui['editable']){ ?><span class="inv-tool inv-resize" title="Resize">&#8690;</span><?php } ?></div><?php } ?></div>
+    </div>
+<?php } ?>
+<?php
+    return ob_get_clean();
+}
+
+function invoice_pad_ui_script(array $ui)
+{
+    ob_start(); ?>
+<?php if($ui['editable']){ ?>
+<script>
+(function () {
+    var kind = <?= json_encode($ui['kind']); ?>, csrf = <?= json_encode($_SESSION['invoice_pad_csrf']); ?>, stockCsrf = <?= json_encode(function_exists('stock_csrf_token') ? stock_csrf_token() : ''); ?>;
+    var objects = <?= json_encode($ui['pad']['objects'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+    var padOn = <?= $ui['on'] ? 'true' : 'false'; ?>;
+    var stamps = <?= json_encode((object)$ui['pad']['stamps']); ?>;
+    var panel = document.getElementById('inv-set'), btn = document.getElementById('inv-set-btn');
+    var page = document.querySelector('.page'), layer = document.getElementById('inv-pad-objs'), sheetLayer = document.getElementById('inv-pad-layer');
+    var status = document.getElementById('inv-status'), arrangeBtn = document.getElementById('inv-arrange');
+    var say = function (msg, bad) { status.textContent = msg; status.className = 'inv-status' + (bad ? ' bad' : ''); };
+    var openPanel = function (on) { panel.classList.toggle('show', on); btn.classList.toggle('on', on); if (!on) setArranging(false); };
+    btn.addEventListener('click', function () { openPanel(!panel.classList.contains('show')); });
+    var post = function (data) {
+        data.append('csrf', csrf);
+        data.append('kind', kind);
+        data.append('stock_csrf', stockCsrf);
+        return fetch(<?= json_encode(app_path('sales/invoice_pad_settings.php')); ?>, { method: 'POST', body: data, credentials: 'same-origin' }).then(function (r) { return r.json(); });
+    };
+    // Pad and new objects change the page's layout: the page reloads with the panel open.
+    var reload = function (arrange) { location.hash = arrange ? 'invoice-settings-arrange' : 'invoice-settings'; location.reload(); };
+    var send = function (data, msg, after) {
+        say(msg);
+        post(data).then(function (res) {
+            if (!res.ok) { say(res.error || 'Could not save.', true); return; }
+            after(res);
+        }).catch(function () { say('Could not save. Check the connection.', true); });
+    };
+    document.querySelectorAll('.inv-choice').forEach(function (choice) {
+        choice.addEventListener('click', function () {
+            if (choice.classList.contains('chosen')) return;
+            var data = new FormData();
+            data.append('action', 'choose_pad');
+            data.append('file', choice.getAttribute('data-file'));
+            send(data, 'Saving…', function () { reload(false); });
+        });
+    });
+    document.getElementById('inv-pad-file').addEventListener('change', function () {
+        if (!this.files.length) return;
+        var data = new FormData();
+        data.append('action', 'upload_pad');
+        data.append('pad_file', this.files[0]);
+        this.value = '';
+        send(data, 'Uploading…', function () { reload(false); });
+    });
+    document.getElementById('inv-obj-file').addEventListener('change', function () {
+        if (!this.files.length) return;
+        var data = new FormData();
+        data.append('action', 'add_object');
+        data.append('object_file', this.files[0]);
+        this.value = '';
+        send(data, 'Uploading…', function () { reload(true); });
+    });
+    var renderObjects = function () {
+        if (!layer) return;
+        layer.innerHTML = objects.map(function (o, i) {
+            return '<div class="inv-pad-obj" data-i="' + i + '" style="left:' + o.x + 'mm;top:' + o.y + 'mm;width:' + o.w + 'mm">'
+                + '<img src="' + String(o.url).replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '" alt="" draggable="false">'
+                + '<span class="inv-tool inv-remove" title="Remove">&times;</span><span class="inv-tool inv-resize" title="Resize">&#8690;</span></div>';
+        }).join('');
+        document.getElementById('inv-obj-count').textContent = objects.length;
+        arrangeBtn.disabled = !objects.length && !document.querySelector('[data-stamp]') && !document.querySelector('.inv-box');
+    };
+    var objectsData = function () {
+        var data = new FormData();
+        data.append('action', 'save_objects');
+        data.append('objects', JSON.stringify(objects.map(function (o) { return { file: o.file, x: o.x, y: o.y, w: o.w }; })));
+        data.append('stamps', JSON.stringify(stamps));
+        data.append('boxes', JSON.stringify(boxesData()));
+        return data;
+    };
+    var saveObjects = function () { send(objectsData(), 'Saving…', function () { say('Saved.'); }); };
+    var setArranging = function (on) {
+        if (!padOn) return;
+        page.classList.toggle('arranging', on);
+        document.querySelectorAll('.inv-box-text').forEach(function (t) { if (on) t.setAttribute('contenteditable', 'true'); else t.removeAttribute('contenteditable'); });
+        arrangeBtn.innerHTML = on ? '&#128274; Fix Objects' : '&#10021; Move Objects';
+        arrangeBtn.classList.toggle('on', on);
+        if (on) say('Drag an object; its corner resizes it, × removes it.');
+    };
+    arrangeBtn.addEventListener('click', function () {
+        // Seal / PAID still in their row: their present place (mm on the sheet) is kept, then the
+        // page reloads with them on the sheet, ready to move.
+        var rowStamps = document.querySelectorAll('.stamp-card img[data-stamp]');
+        if (!page.classList.contains('arranging') && rowStamps.length) {
+            var p = page.getBoundingClientRect(), mm = p.width / 210, r = function (v) { return Math.round(v * 10) / 10; };
+            rowStamps.forEach(function (img) {
+                var b = img.getBoundingClientRect();
+                stamps[img.getAttribute('data-stamp')] = { x: r((b.left - p.left) / mm), y: r((b.top - p.top) / mm), w: r(Math.max(5, b.width / mm)) };
+            });
+            send(objectsData(), 'Saving…', function () { reload(true); });
+            return;
+        }
+        setArranging(!page.classList.contains('arranging'));
+    });
+    // Save Settings: keeps the objects where they are now and locks them.
+    document.getElementById('inv-save').addEventListener('click', function () {
+        setArranging(false);
+        send(objectsData(), 'Saving…', function () { say('Settings saved.'); openPanel(false); });
+    });
+    // T: moveable text on the sheet. Written in place while Move Objects is on; dragged by the
+    // top-left handle, widened from the right corner, × removes. Saved with the settings.
+    var boxLayer = document.getElementById('inv-pad-boxes');
+    var boxesData = function () {
+        if (!boxLayer) return [];
+        return Array.prototype.map.call(boxLayer.querySelectorAll('.inv-box'), function (box) {
+            return { x: +box.dataset.x, y: +box.dataset.y, w: +box.dataset.w, html: box.querySelector('.inv-box-text').innerHTML };
+        }).filter(function (b) { return b.html.replace(/<[^>]*>|&nbsp;|\s/g, '') !== ''; });
+    };
+    var addBox = function (b) {
+        var box = document.createElement('div');
+        box.className = 'inv-box';
+        box.style.left = b.x + 'mm'; box.style.top = b.y + 'mm'; box.style.width = b.w + 'mm';
+        box.dataset.x = b.x; box.dataset.y = b.y; box.dataset.w = b.w;
+        box.innerHTML = '<div class="inv-box-text" contenteditable="true"></div><span class="inv-box-tool inv-box-move" title="Move">&#10021;</span>'
+            + '<span class="inv-box-tool inv-box-remove" title="Remove">&times;</span><span class="inv-box-tool inv-box-resize" title="Width">&#8596;</span>';
+        box.firstChild.textContent = b.html;
+        boxLayer.appendChild(box);
+        var inner = box.firstChild, range = document.createRange(), sel = window.getSelection();
+        inner.focus();
+        range.selectNodeContents(inner);
+        sel.removeAllRanges();
+        sel.addRange(range);
+    };
+    var addBoxBtn = document.getElementById('inv-add-box');
+    addBoxBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    addBoxBtn.addEventListener('click', function () {
+        // A new text appears in the part of the sheet that is on screen.
+        var rect = page.getBoundingClientRect(), mm = rect.width / 210, r = function (v) { return Math.round(v * 10) / 10; };
+        var y = r(Math.max(10, Math.min(280, (Math.max(0, -rect.top) + 140) / mm)));
+        if (!padOn || !boxLayer) {
+            // The sheet layout is not on yet: save the text, then the page reloads with it.
+            var data = objectsData(), list = boxesData();
+            list.push({ x: 60, y: y, w: 70, html: 'Text' });
+            data.set('boxes', JSON.stringify(list));
+            send(data, 'Saving…', function () { reload(true); });
+            return;
+        }
+        setArranging(true);
+        var count = boxLayer.querySelectorAll('.inv-box').length % 6;
+        addBox({ x: 60 + count * 5, y: r(y + count * 5), w: 70, html: 'Text' });
+        arrangeBtn.disabled = false;
+    });
+    document.querySelectorAll('.inv-fmt[data-cmd]').forEach(function (b) {
+        b.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        b.addEventListener('click', function () { document.execCommand(b.getAttribute('data-cmd'), false, null); });
+    });
+    if (boxLayer) {
+        boxLayer.addEventListener('focusout', function (e) { if (e.target.classList.contains('inv-box-text')) saveObjects(); });
+        var boxDrag = null;
+        boxLayer.addEventListener('pointerdown', function (e) {
+            var tool = e.target.closest('.inv-box-tool');
+            if (!tool || !page.classList.contains('arranging')) return;
+            var box = tool.closest('.inv-box');
+            e.preventDefault();
+            if (tool.classList.contains('inv-box-remove')) {
+                if (box.textContent.trim() !== '' && !confirm('Remove this text?')) return;
+                box.remove();
+                saveObjects();
+                return;
+            }
+            boxDrag = { box: box, resize: tool.classList.contains('inv-box-resize'), sx: e.clientX, sy: e.clientY, x: +box.dataset.x, y: +box.dataset.y, w: +box.dataset.w, mm: page.getBoundingClientRect().width / 210 };
+            tool.setPointerCapture(e.pointerId);
+        });
+        boxLayer.addEventListener('pointermove', function (e) {
+            if (!boxDrag) return;
+            var b = boxDrag, dx = (e.clientX - b.sx) / b.mm, dy = (e.clientY - b.sy) / b.mm, r = function (v) { return Math.round(v * 10) / 10; };
+            if (b.resize) {
+                var w = r(Math.max(10, Math.min(210, b.w + dx)));
+                b.box.dataset.w = w; b.box.style.width = w + 'mm';
+            } else {
+                var x = r(Math.max(-5, Math.min(200, b.x + dx))), y = r(Math.max(-5, Math.min(290, b.y + dy)));
+                b.box.dataset.x = x; b.box.dataset.y = y;
+                b.box.style.left = x + 'mm'; b.box.style.top = y + 'mm';
+            }
+        });
+        var endBoxDrag = function () { if (!boxDrag) return; boxDrag = null; saveObjects(); };
+        boxLayer.addEventListener('pointerup', endBoxDrag);
+        boxLayer.addEventListener('pointercancel', endBoxDrag);
+    }
+    // Drag / resize in mm, so the place is the same on screen and on paper.
+    var drag = null;
+    if (sheetLayer) {
+        layer = sheetLayer;
+        layer.addEventListener('pointerdown', function (e) {
+            if (!page.classList.contains('arranging')) return;
+            var box = e.target.closest('.inv-pad-obj');
+            if (!box) return;
+            var key = box.getAttribute('data-stamp'), i = +box.getAttribute('data-i'), o = key ? stamps[key] : objects[i];
+            if (!o) return;
+            if (!key && e.target.closest('.inv-remove')) {
+                if (!confirm('Remove this object from the invoice?')) return;
+                objects.splice(i, 1);
+                renderObjects();
+                saveObjects();
+                if (!objects.length) setArranging(false);
+                return;
+            }
+            e.preventDefault();
+            drag = { box: box, o: o, resize: !!e.target.closest('.inv-resize'), sx: e.clientX, sy: e.clientY, x: o.x, y: o.y, w: o.w, mm: page.getBoundingClientRect().width / 210 };
+            box.classList.add('moving');
+            box.setPointerCapture(e.pointerId);
+        });
+        layer.addEventListener('pointermove', function (e) {
+            if (!drag) return;
+            var dx = (e.clientX - drag.sx) / drag.mm, dy = (e.clientY - drag.sy) / drag.mm, o = drag.o, r = function (v) { return Math.round(v * 10) / 10; };
+            if (drag.resize) {
+                o.w = r(Math.max(5, Math.min(210, drag.w + dx)));
+                drag.box.style.width = o.w + 'mm';
+            } else {
+                o.x = r(Math.max(5 - o.w, Math.min(205, drag.x + dx)));
+                o.y = r(Math.max(-5, Math.min(290, drag.y + dy)));
+                drag.box.style.left = o.x + 'mm';
+                drag.box.style.top = o.y + 'mm';
+            }
+        });
+        var endDrag = function () {
+            if (!drag) return;
+            drag.box.classList.remove('moving');
+            var moved = drag.o.x !== drag.x || drag.o.y !== drag.y || drag.o.w !== drag.w;
+            drag = null;
+            if (moved) saveObjects();
+        };
+        layer.addEventListener('pointerup', endDrag);
+        layer.addEventListener('pointercancel', endDrag);
+        layer = document.getElementById('inv-pad-objs');
+        renderObjects();
+    }
+    window.addEventListener('beforeprint', function () { setArranging(false); });
+    if (location.hash.indexOf('#invoice-settings') === 0) {
+        var arrange = location.hash === '#invoice-settings-arrange';
+        history.replaceState(null, '', location.pathname + location.search);
+        openPanel(true);
+        if (arrange) setArranging(true);
+    }
+})();
+</script>
+<?php } ?>
+<?php
+    return ob_get_clean();
+}

@@ -23,6 +23,18 @@ $same_branch = (int)$partner['branch_id'] === 0 || (int)$partner['branch_id'] ==
 $can_pay = manager_can_modify() && $same_branch;
 $message = '';
 $message_type = 'danger';
+// Share Link (beside Print) → New Link: a new secret key; the old public link stops opening.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share_renew') {
+    if (manager_can_modify() && partner_shop_share_token($conn, $user_id, $partner_id, true) !== '') {
+        $_SESSION['partner_success'] = 'New ledger link made for ' . $partner['name'] . '. The old link no longer opens.';
+        $_SESSION['partner_share_open'] = 1;
+    }
+    header('Location: partner_ledger.php?id=' . $partner_id);
+    exit;
+}
+$share_open = !empty($_SESSION['partner_share_open']);
+unset($_SESSION['partner_share_open']);
+$share_url = partner_shop_share_short_url($conn, $user_id, $partner_id);
 // Back from a delete page opened on this ledger.
 if (isset($_GET['deleted'])) {
     $message = 'Deleted.';
@@ -591,7 +603,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
 </div>
 
 <div class="card">
-    <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-book mr-2"></i>Ledger</h3><div class="card-tools"><a href="partner_ledger_print.php?id=<?= (int)$partner_id; ?>" id="ledger-print" target="_blank" class="btn btn-outline-primary btn-sm" title="Print the transaction history (follows the Type filter)"><i class="fas fa-print mr-1"></i>Print</a></div></div>
+    <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-book mr-2"></i>Ledger</h3><div class="card-tools"><?php if ($share_url !== '') { ?><button type="button" class="btn btn-outline-success btn-sm mr-1" data-toggle="modal" data-target="#partner-share-modal" title="Ledger link for the partner: opens without login"><i class="fas fa-share-alt mr-1"></i>Share Link</button><?php } ?><a href="partner_ledger_print.php?id=<?= (int)$partner_id; ?>" id="ledger-print" target="_blank" class="btn btn-outline-primary btn-sm" title="Print the transaction history (follows the Type filter)"><i class="fas fa-print mr-1"></i>Print</a></div></div>
     <div class="card-body">
         <?php // Fixed share of each column (adds up to 100%), so the table keeps its shape. ?>
         <table id="partner-ledger" class="table table-bordered table-striped" style="table-layout:fixed;width:100%">
@@ -707,6 +719,33 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
     </div>
 </div>
 
+<?php if ($share_url !== '') { ?>
+<div class="modal fade" id="partner-share-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-share-alt mr-1"></i>Ledger Link: <?= htmlspecialchars($partner['name']); ?></h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <p class="small text-muted mb-2">Send this link to the partner. It opens their ledger with the latest entries, and they can print it. No login or password is needed, so share it only with this partner.</p>
+                <div class="input-group">
+                    <input type="text" id="partner_share_url" class="form-control" readonly value="<?= htmlspecialchars($share_url); ?>">
+                    <div class="input-group-append"><button type="button" class="btn btn-primary" id="partner_share_copy"><i class="fas fa-copy mr-1"></i>Copy</button></div>
+                </div>
+                <div class="mt-3">
+                    <a href="<?= htmlspecialchars($share_url); ?>" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener"><i class="fas fa-external-link-alt mr-1"></i>Open</a>
+                    <a href="https://wa.me/?text=<?= rawurlencode('Your ledger with us: ' . $share_url); ?>" class="btn btn-outline-success btn-sm" target="_blank" rel="noopener"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>
+                </div>
+            </div>
+            <?php if (manager_can_modify()) { ?>
+            <form method="post" class="modal-footer py-2 justify-content-between" onsubmit="return confirm('Make a new link? The old link will stop opening.');">
+                <input type="hidden" name="action" value="share_renew">
+                <small class="text-muted">Link sent to the wrong person?</small>
+                <button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sync-alt mr-1"></i>New Link</button>
+            </form>
+            <?php } ?>
+        </div>
+    </div>
+</div>
+<?php } ?>
 <?php if ($can_pay) { ?>
 <div class="modal fade" id="partner-receipt-modal" tabindex="-1" role="dialog" aria-labelledby="partner-receipt-title">
     <div class="modal-dialog" role="document">
@@ -767,6 +806,8 @@ $page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner
     // Pay, Receive, Bring and Give: opening one form closes the others.
     var partnerBoxes = $("#partner-pay-box, #partner-receive-box, #partner-bring-box, #partner-give-box, #partner-settle-box");
     partnerBoxes.on("show.bs.collapse", function (event) { if (event.target !== this) return; partnerBoxes.not(this).filter(".show").collapse("hide"); });
+    $("#partner_share_copy").on("click", function () { var input = document.getElementById("partner_share_url"), btn = $(this); input.select(); var done = function () { btn.html("<i class=\\"fas fa-check mr-1\\"></i>Copied"); }; if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(input.value).then(done, function () { document.execCommand("copy"); done(); }); } else { document.execCommand("copy"); done(); } });
+    ' . ($share_open ? '$("#partner-share-modal").modal("show");' : '') . '
     // Edit a receipt: up to what they owe now plus this receipt itself.
     var theyOwe = ' . json_encode(round((float)$balance['they_owe'], 2)) . ';
     $(document).on("click", ".partner-receipt-edit", function () {

@@ -183,12 +183,12 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
     $address = trim((string)($data['customer_address'] ?? ''));
     if ($customer_id > 0) {
         $customer = mysqli_fetch_assoc(mysqli_query($conn, "SELECT customer_name, phone, address FROM customers WHERE id={$customer_id} AND user_id={$user_id} LIMIT 1"));
-        if (!$customer) throw new RuntimeException('Select a valid customer.');
+        if (!$customer) throw new RuntimeException('Select a valid company.');
         $name = (string)$customer['customer_name'];
         $phone = $phone !== '' ? $phone : (string)($customer['phone'] ?? '');
         $address = $address !== '' ? $address : (string)($customer['address'] ?? '');
     }
-    if ($name === '') $name = 'Instant Customer';
+    if ($name === '') $name = 'Instant Company';
     $delivery = trim((string)($data['delivery_address'] ?? ''));
     $vehicle = $type === 'challan' ? mb_substr(trim((string)($data['vehicle'] ?? '')), 0, 190) : '';
     $notes = trim((string)($data['notes'] ?? ''));
@@ -308,7 +308,7 @@ $(window).on("load", function(){
         $("select[name=customer_id]").val(String(q.customer.id)).trigger("change");
     }else{
         $("#customer_type").val("instant").trigger("change");
-        $("[name=customer_name]").val(q.customer.name === "Instant Customer" ? "" : q.customer.name);
+        $("[name=customer_name]").val((q.customer.name === "Instant Customer" || q.customer.name === "Instant Company") ? "" : q.customer.name);
         $("[name=customer_phone]").val(q.customer.phone).trigger("input");
         $("[name=customer_address]").val(q.customer.address);
     }

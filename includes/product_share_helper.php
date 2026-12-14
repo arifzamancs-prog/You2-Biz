@@ -134,7 +134,7 @@ function product_share_rows($conn, $user_id)
         FROM products p
         LEFT JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id
         WHERE p.user_id={$user_id} AND p.status='active'{$hidden_sql}
-        ORDER BY (p.share_tag='new') DESC, (p.share_tag='hot') DESC, p.product_name ASC");
+        ORDER BY (p.share_tag='offer') DESC, (p.share_tag='new') DESC, (p.share_tag='hot') DESC, p.product_name ASC");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $row['tracks_stock'] = ($row['category_type'] ?? '') !== 'non_stock';
         $row['variants'] = [];
@@ -164,7 +164,7 @@ function product_share_ensure_hidden_column($conn)
     if ($column && mysqli_num_rows($column) === 0) {
         mysqli_query($conn, "ALTER TABLE products ADD COLUMN share_hidden TINYINT(1) NOT NULL DEFAULT 0");
     }
-    // New Arrival ('new') and Hot Sale ('hot') products lead the shared list, in that order.
+    // Offered ('offer'), New Arrival ('new') and Hot Sale ('hot') products lead the shared list, in that order.
     $column = mysqli_query($conn, "SHOW COLUMNS FROM products LIKE 'share_tag'");
     if ($column && mysqli_num_rows($column) === 0) {
         mysqli_query($conn, "ALTER TABLE products ADD COLUMN share_tag VARCHAR(10) NOT NULL DEFAULT ''");
@@ -178,12 +178,12 @@ function product_share_ensure_hidden_column($conn)
  */
 function product_share_set_status($conn, $user_id, $product_id, $status)
 {
-    if (!in_array($status, ['active', 'hide', 'hot', 'new'], true)) return false;
+    if (!in_array($status, ['active', 'hide', 'hot', 'new', 'offer'], true)) return false;
     product_share_ensure_hidden_column($conn);
     $user_id = (int)$user_id;
     $product_id = (int)$product_id;
     $hidden = $status === 'hide' ? 1 : 0;
-    $tag = in_array($status, ['hot', 'new'], true) ? $status : '';
+    $tag = in_array($status, ['hot', 'new', 'offer'], true) ? $status : '';
     $stmt = mysqli_prepare($conn, "UPDATE products SET share_hidden=?, share_tag=? WHERE id=? AND user_id=? AND status='active'");
     mysqli_stmt_bind_param($stmt, 'isii', $hidden, $tag, $product_id, $user_id);
     if (!mysqli_stmt_execute($stmt)) return false;
@@ -214,4 +214,122 @@ function product_share_set_hidden($conn, $user_id, $product_id, $hidden)
     $ok = mysqli_stmt_execute($stmt);
     mysqli_stmt_close($stmt);
     return $ok;
+}
+
+
+/*
+ * Several links side by side: each New Link adds one more (with or without the Price column)
+ * and the earlier ones keep working until Stopped. Each link is an 8-letter code
+ * (you2biz.com/l/<code>). The company's first, older link is taken in as the first one.
+ */
+function ensure_product_share_links_table($conn)
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    ensure_product_share_table($conn);
+    mysqli_query($conn, "CREATE TABLE IF NOT EXISTS product_share_links (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        code VARCHAR(12) NOT NULL,
+        show_price TINYINT(1) NOT NULL DEFAULT 0,
+        created_at DATETIME NOT NULL,
+        UNIQUE KEY uq_product_share_link_code (code),
+        KEY idx_product_share_link_user (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+function product_share_link_create($conn, $user_id, $show_price)
+{
+    ensure_product_share_links_table($conn);
+    $user_id = (int)$user_id;
+    $show = $show_price ? 1 : 0;
+    $now = date('Y-m-d H:i:s');
+    for ($attempt = 0; $attempt < 10; $attempt++) {
+        $code = product_share_random_code();
+        $taken = mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM product_list_shares WHERE short_code='" . mysqli_real_escape_string($conn, $code) . "'"));
+        if ((int)($taken[0] ?? 0) > 0) continue;
+        $stmt = mysqli_prepare($conn, 'INSERT INTO product_share_links (user_id, code, show_price, created_at) VALUES (?,?,?,?)');
+        mysqli_stmt_bind_param($stmt, 'isis', $user_id, $code, $show, $now);
+        try {
+            if (mysqli_stmt_execute($stmt)) return $code;
+        } catch (mysqli_sql_exception $e) {
+            // Code taken: try another one.
+        }
+    }
+    return '';
+}
+
+// The company's links, oldest first: id, code, show_price, url. Makes the first one if needed.
+function product_share_links($conn, $user_id)
+{
+    ensure_product_share_links_table($conn);
+    $user_id = (int)$user_id;
+    $count = (int)(mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM product_share_links WHERE user_id={$user_id}"))[0] ?? 0);
+    if ($count === 0) {
+        // Take the older single link in (same short code, same price choice) so it keeps working.
+        $legacy = mysqli_fetch_assoc(mysqli_query($conn, "SELECT short_code, show_price FROM product_list_shares WHERE user_id={$user_id} LIMIT 1"));
+        $legacy_code = (string)($legacy['short_code'] ?? '');
+        if ($legacy_code !== '') {
+            $show = (int)($legacy['show_price'] ?? 0) === 1 ? 1 : 0;
+            $now = date('Y-m-d H:i:s');
+            $stmt = mysqli_prepare($conn, 'INSERT IGNORE INTO product_share_links (user_id, code, show_price, created_at) VALUES (?,?,?,?)');
+            mysqli_stmt_bind_param($stmt, 'isis', $user_id, $legacy_code, $show, $now);
+            mysqli_stmt_execute($stmt);
+        } else {
+            product_share_link_create($conn, $user_id, false);
+        }
+    }
+    $links = [];
+    $result = mysqli_query($conn, "SELECT id, code, show_price FROM product_share_links WHERE user_id={$user_id} ORDER BY id");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $row['show_price'] = (int)$row['show_price'] === 1;
+        $row['url'] = app_url('l/' . $row['code']);
+        $links[] = $row;
+    }
+    return $links;
+}
+
+// Stop one link: it no longer opens. Stopping the older link also stops its long address.
+function product_share_link_delete($conn, $user_id, $link_id)
+{
+    ensure_product_share_links_table($conn);
+    $user_id = (int)$user_id;
+    $link_id = (int)$link_id;
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT code FROM product_share_links WHERE id={$link_id} AND user_id={$user_id} LIMIT 1"));
+    if (!$row) return false;
+    mysqli_query($conn, "DELETE FROM product_share_links WHERE id={$link_id} AND user_id={$user_id}");
+    $legacy = mysqli_fetch_assoc(mysqli_query($conn, "SELECT short_code FROM product_list_shares WHERE user_id={$user_id} LIMIT 1"));
+    if ($legacy && (string)$legacy['short_code'] === (string)$row['code']) product_share_token($conn, $user_id, true);
+    return true;
+}
+
+/*
+ * The company and the price choice of a public link: ['user_id' => .., 'show_price' => ..] or
+ * null. A link of the list above, or the older address (long key or its short code).
+ */
+function product_share_resolve($conn, $token)
+{
+    $token = (string)$token;
+    if (preg_match('/\A[A-Za-z0-9]{8}\z/', $token)) {
+        $table = mysqli_query($conn, "SHOW TABLES LIKE 'product_share_links'");
+        if ($table && mysqli_num_rows($table) > 0) {
+            $stmt = mysqli_prepare($conn, 'SELECT user_id, show_price FROM product_share_links WHERE code=? LIMIT 1');
+            mysqli_stmt_bind_param($stmt, 's', $token);
+            mysqli_stmt_execute($stmt);
+            $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+            if ($row) return ['user_id' => (int)$row['user_id'], 'show_price' => (int)$row['show_price'] === 1];
+        }
+    }
+    $user_id = product_share_company($conn, $token);
+    if ($user_id <= 0) return null;
+    // An older address whose link was stopped from the list does not open.
+    $table = mysqli_query($conn, "SHOW TABLES LIKE 'product_share_links'");
+    if ($table && mysqli_num_rows($table) > 0) {
+        $legacy = mysqli_fetch_assoc(mysqli_query($conn, "SELECT short_code FROM product_list_shares WHERE user_id={$user_id} LIMIT 1"));
+        $code = (string)($legacy['short_code'] ?? '');
+        $migrated = (int)(mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM product_share_links WHERE user_id={$user_id}"))[0] ?? 0) > 0;
+        if ($migrated && ($code === '' || (int)(mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM product_share_links WHERE user_id={$user_id} AND code='" . mysqli_real_escape_string($conn, $code) . "'"))[0] ?? 0) === 0)) return null;
+    }
+    return ['user_id' => $user_id, 'show_price' => product_share_shows_price($conn, $user_id)];
 }

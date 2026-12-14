@@ -98,7 +98,7 @@ require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 ?>
 
-<?php // Compact (fits one screen) and coloured: Quotation a light lime, Delivery Challan a light pink. ?>
+<?php // Compact (fits one screen) and coloured: Quotation a light sky, Delivery Challan a light pink. ?>
 <style>
 .sd-card .card-body{padding:.7rem 1rem}
 .sd-card .form-group{margin-bottom:.45rem}
@@ -116,10 +116,10 @@ require_once '../includes/sidebar.php';
 .sd-charges .sd-charge-item{display:flex;align-items:center;gap:6px}
 .sd-charges label{margin:0;white-space:nowrap}
 .sd-charges .form-control{width:100px}
-.sd-quotation{background:#f7fee7;border-top:4px solid #84cc16}
-.sd-quotation .card-header{background:#ecfccb}
-.sd-quotation #sd-lines thead th{background:#d9f99d}
-.sd-quotation .sd-total-box{background:#ecfccb;border-color:#bef264!important}
+.sd-quotation{background:#f0f9ff;border-top:4px solid #38bdf8}
+.sd-quotation .card-header{background:#e0f2fe}
+.sd-quotation #sd-lines thead th{background:#bae6fd}
+.sd-quotation .sd-total-box{background:#e0f2fe;border-color:#7dd3fc!important}
 .sd-challan{background:#fdf2f8;border-top:4px solid #f472b6}
 .sd-challan .card-header{background:#fce7f3}
 .sd-challan #sd-lines thead th{background:#fbcfe8}
@@ -141,24 +141,24 @@ require_once '../includes/sidebar.php';
 
             <div class="row">
                 <div class="col-md-2 form-group">
-                    <label>Customer</label>
+                    <label>Company</label>
                     <select name="customer_type" id="sd-customer-type" class="form-control">
-                        <option value="instant" <?= $customer_type === 'instant' ? 'selected' : ''; ?>>Instant Customer</option>
-                        <option value="existing" <?= $customer_type === 'existing' ? 'selected' : ''; ?>>Existing Customer</option>
+                        <option value="instant" <?= $customer_type === 'instant' ? 'selected' : ''; ?>>Instant Company</option>
+                        <option value="existing" <?= $customer_type === 'existing' ? 'selected' : ''; ?>>Existing Company</option>
                     </select>
                 </div>
                 <div class="col-md-3 form-group sd-existing" style="<?= $customer_type === 'existing' ? '' : 'display:none'; ?>">
-                    <label>Select Customer</label>
+                    <label>Select Company</label>
                     <select name="customer_id" id="sd-customer" class="form-control">
-                        <option value="">Select Customer</option>
+                        <option value="">Select Company</option>
                         <?php while ($c = mysqli_fetch_assoc($customers)) { ?>
                             <option value="<?= (int)$c['id']; ?>" data-phone="<?= htmlspecialchars((string)$c['phone']); ?>" data-address="<?= htmlspecialchars((string)$c['address']); ?>" <?= (int)($form['customer_id'] ?? 0) === (int)$c['id'] ? 'selected' : ''; ?>><?= htmlspecialchars($c['customer_name'] . ($c['phone'] ? ' (Ph. ' . $c['phone'] . ')' : '')); ?></option>
                         <?php } ?>
                     </select>
                 </div>
                 <div class="col-md-3 form-group sd-instant" style="<?= $customer_type === 'instant' ? '' : 'display:none'; ?>">
-                    <label>Customer Name</label>
-                    <input type="text" name="customer_name" class="form-control" value="<?= htmlspecialchars((string)($form['customer_name'] ?? '')); ?>" placeholder="Instant Customer">
+                    <label>Company Name</label>
+                    <input type="text" name="customer_name" class="form-control" value="<?= htmlspecialchars((string)($form['customer_name'] ?? '')); ?>" placeholder="Instant Company">
                 </div>
                 <div class="col-md-2 form-group">
                     <label>Phone</label>
@@ -175,7 +175,7 @@ require_once '../includes/sidebar.php';
                 </div>
                 <?php } else { ?>
                 <div class="col-md-3 form-group">
-                    <label>Vehicle / Driver</label>
+                    <label>SCM Name</label>
                     <input type="text" name="vehicle" class="form-control" value="<?= htmlspecialchars((string)($form['vehicle'] ?? '')); ?>" placeholder="Optional">
                 </div>
                 <?php } ?>
@@ -183,13 +183,13 @@ require_once '../includes/sidebar.php';
 
             <div class="row">
                 <div class="col-md-<?= $is_quotation ? '6' : '4'; ?> form-group">
-                    <label>Customer Address</label>
+                    <label>Company Address</label>
                     <textarea name="customer_address" id="sd-address" class="form-control" rows="1"><?= htmlspecialchars((string)($form['customer_address'] ?? '')); ?></textarea>
                 </div>
                 <?php if (!$is_quotation) { ?>
                 <div class="col-md-4 form-group">
                     <label>Delivery Address</label>
-                    <textarea name="delivery_address" class="form-control" rows="1" placeholder="Same as customer address if empty"><?= htmlspecialchars((string)($form['delivery_address'] ?? '')); ?></textarea>
+                    <textarea name="delivery_address" class="form-control" rows="1" placeholder="Same as company address if empty"><?= htmlspecialchars((string)($form['delivery_address'] ?? '')); ?></textarea>
                 </div>
                 <?php } ?>
                 <div class="col-md-<?= $is_quotation ? '6' : '4'; ?> form-group">
@@ -365,7 +365,7 @@ require_once '../includes/sidebar.php';
         document.getElementById('sd-address').value = option.getAttribute('data-address') || '';
     }
     customer.addEventListener('change', fillCustomer);
-    if (window.jQuery && jQuery.fn.select2) jQuery(customer).select2({theme: 'bootstrap4', width: '100%', placeholder: 'Select Customer'}).on('select2:select', fillCustomer);
+    if (window.jQuery && jQuery.fn.select2) jQuery(customer).select2({theme: 'bootstrap4', width: '100%', placeholder: 'Select Company'}).on('select2:select', fillCustomer);
 
     (saved.length ? saved : [{}]).forEach(addRow);
     syncVariantColumn();

@@ -6,6 +6,7 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/sales_document_helper.php';
 require_once '../includes/printing_helper.php';
+require_once '../includes/invoice_pad_ui.php';
 
 $user_id = (int)$_SESSION['user_id'];
 $doc = sales_documents_enabled($conn, $user_id) ? sales_document_get($conn, $user_id, (int)($_GET['id'] ?? 0)) : null;
@@ -44,6 +45,13 @@ $pos = is_pos_printing($conn);
 $clean = fn($v) => trim((string)$v) === 'None' ? '' : trim((string)$v);
 $qty = fn($v) => rtrim(rtrim(number_format((float)$v, 3, '.', ','), '0'), '.');
 $delivery = trim((string)$doc['delivery_address']) !== '' ? $doc['delivery_address'] : $doc['customer_address'];
+// Quotation Settings / Challan Settings (A4): own pad, objects and moveable text, as on invoices.
+$pad_ui = invoice_pad_ui($conn, $user_id, $is_quotation ? 'quotation' : 'challan', !$pos, ['top' => 14, 'side' => 12, 'bottom' => 14]);
+if ($pad_ui['image']) {
+    // The pad already carries the company header.
+    $show_profile = false;
+    $header_url = '';
+}
 $invoice_no = (int)$doc['invoice_id'] > 0 ? (string)(mysqli_fetch_row(mysqli_query($conn, 'SELECT invoice_no FROM invoices WHERE id=' . (int)$doc['invoice_id'] . ' AND user_id=' . $user_id))[0] ?? '') : '';
 ?>
 <!DOCTYPE html>
@@ -98,10 +106,14 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
     @page{size:<?= $pos ? '80mm auto' : 'A4'; ?>;margin:<?= $pos ? '4mm' : '12mm'; ?>}
 }
 </style>
+<?= invoice_pad_ui_head($pad_ui); ?>
 </head>
 <body>
-<div class="toolbar"><button type="button" onclick="window.print()">Print</button></div>
+<div class="toolbar"><?= invoice_pad_ui_button($pad_ui); ?><button type="button" onclick="window.print()">Print</button></div>
+<?= invoice_pad_ui_panel($pad_ui); ?>
 <main class="page">
+<?= invoice_pad_ui_layer($pad_ui); ?>
+<div class="page-body">
     <section class="head">
         <?php if ($show_profile) { ?>
         <div class="company">
@@ -136,7 +148,7 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
         <?php if (!$is_quotation && ($doc['vehicle'] !== '' || $invoice_no !== '')) { ?>
         <div class="box">
             <?php if ($invoice_no !== '') { ?><div class="label">Invoice</div><div><?= htmlspecialchars($invoice_no); ?></div><?php } ?>
-            <?php if ($doc['vehicle'] !== '') { ?><div class="label" style="margin-top:4px">Vehicle / Driver</div><div><?= htmlspecialchars($doc['vehicle']); ?></div><?php } ?>
+            <?php if ($doc['vehicle'] !== '') { ?><div class="label" style="margin-top:4px">SCM Name</div><div><?= htmlspecialchars($doc['vehicle']); ?></div><?php } ?>
         </div>
         <?php } ?>
     </section>
@@ -190,12 +202,14 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
 
     <div class="sign">
         <?php if ($is_quotation) { ?>
-            <div>Customer Signature</div><div>Authorized Signature</div>
+            <div>Company Signature</div><div>Authorized Signature</div>
         <?php } else { ?>
             <div>Received By</div><div>Delivered By</div><div>Authorized Signature</div>
         <?php } ?>
     </div>
     <div class="powered"><?= function_exists('printing_powered_by_html') ? printing_powered_by_html() : 'Powered by You2 Technologies'; ?></div>
+</div>
 </main>
+<?= invoice_pad_ui_script($pad_ui); ?>
 </body>
 </html>

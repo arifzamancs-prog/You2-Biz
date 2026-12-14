@@ -47,13 +47,21 @@ $can_edit_sale_price = manager_can_modify() && stock_can_manage_warehouse($conn)
 // Share List: a public link to the product list (photo, name, code, stock status) for customers.
 $can_share_list = manager_can_modify() && stock_can_manage_warehouse($conn);
 if ($can_share_list && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share_list_renew') {
-    // New Link: a new secret key; the old public link stops opening. The Price column is chosen here.
+    // New Link: one more link (with or without the Price column); the earlier links keep working.
     $share_show_price = !empty($_POST['show_price']);
-    $share_made = product_share_token($conn, $user_id, true) !== '';
-    if ($share_made) product_share_set_show_price($conn, $user_id, $share_show_price);
-    $_SESSION['product_share_flash'] = $share_made
-        ? 'New product list link made (' . ($share_show_price ? 'with' : 'without') . ' the Price column). The old link no longer opens.'
+    $_SESSION['product_share_flash'] = product_share_link_create($conn, $user_id, $share_show_price) !== ''
+        ? 'New product list link made (' . ($share_show_price ? 'with' : 'without') . ' Price). The earlier links still work.'
         : 'A new link could not be made. Please try again.';
+    $_SESSION['product_share_reopen'] = 1;
+    header('Location: index.php');
+    exit;
+}
+if ($can_share_list && $_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share_list_stop') {
+    // Stop: this link no longer opens; the others keep working.
+    $_SESSION['product_share_flash'] = product_share_link_delete($conn, $user_id, (int)($_POST['link_id'] ?? 0))
+        ? 'Link stopped: it no longer opens.'
+        : 'The link could not be stopped.';
+    $_SESSION['product_share_reopen'] = 1;
     header('Location: index.php');
     exit;
 }
@@ -78,7 +86,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share
     }
     exit;
 }
-$product_share_link = $can_share_list ? product_share_short_url($conn, $user_id) : '';
+$product_share_links = $can_share_list ? product_share_links($conn, $user_id) : [];
+$product_share_link = $product_share_links ? 'yes' : '';
+$product_share_reopen = !empty($_SESSION['product_share_reopen']);
+unset($_SESSION['product_share_reopen']);
 $product_share_flash = (string)($_SESSION['product_share_flash'] ?? '');
 unset($_SESSION['product_share_flash']);
 if (empty($_SESSION['product_price_token'])) $_SESSION['product_price_token'] = bin2hex(random_bytes(32));
@@ -418,8 +429,8 @@ require_once '../includes/sidebar.php';
 
                     <?php if($row['status']=='active' && $can_share_hide){
                         // Status on the shared list: Active, Hide, Hot Sale or New Arrival (click to choose).
-                        $share_status = (int)($row['share_hidden'] ?? 0) === 1 ? 'hide' : (in_array($row['share_tag'] ?? '', ['hot', 'new'], true) ? $row['share_tag'] : 'active');
-                        $share_badges = ['active' => ['Active', 'badge-success'], 'hide' => ['Hide', 'badge-secondary'], 'hot' => ['Hot Sale', 'badge-danger'], 'new' => ['New Arrival', 'badge-primary']]; ?>
+                        $share_status = (int)($row['share_hidden'] ?? 0) === 1 ? 'hide' : (in_array($row['share_tag'] ?? '', ['hot', 'new', 'offer'], true) ? $row['share_tag'] : 'active');
+                        $share_badges = ['active' => ['Active', 'badge-success'], 'hide' => ['Hide', 'badge-secondary'], 'hot' => ['Hot Sale', 'badge-danger'], 'new' => ['New Arrival', 'badge-primary'], 'offer' => ['Offered', 'badge-warning']]; ?>
 
                         <button type="button" class="badge border-0 product-share-toggle <?= $share_badges[$share_status][1]; ?>" data-product-id="<?= (int)$row['id']; ?>" data-status="<?= $share_status; ?>" title="Status on the shared Product List. Click to change it." style="cursor:pointer"><?= $share_badges[$share_status][0]; ?> <i class="fas fa-caret-down ml-1"></i></button>
 
@@ -507,24 +518,37 @@ require_once '../includes/sidebar.php';
         <div class="modal-content">
             <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-share-alt mr-1"></i>Product List Link</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
             <div class="modal-body">
-                <?php $share_shows_price = product_share_shows_price($conn, $user_id); ?>
-                <p class="small text-muted mb-2">Send this link to customers. It opens your product list (photo, name<?= $share_shows_price ? ', price' : ''; ?> and stock status) with the latest stock, and they can print it. No login is needed. Price: <strong><?= $share_shows_price ? 'shown' : 'hidden'; ?></strong> on this link.</p>
-                <div class="input-group mb-2">
-                    <input type="text" id="product_share_url" class="form-control" readonly value="<?= htmlspecialchars($product_share_link); ?>">
-                    <div class="input-group-append"><button type="button" class="btn btn-primary" id="product_share_copy"><i class="fas fa-copy mr-1"></i>Copy</button></div>
+                <p class="small text-muted mb-2">Send a link to customers. It opens your product list (photo, name, stock status, and the price if that link shows it) with the latest stock, and they can print it. No login is needed.</p>
+                <?php foreach ($product_share_links as $share_link) { ?>
+                <div class="border rounded p-2 mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="badge <?= $share_link['show_price'] ? 'badge-info' : 'badge-secondary'; ?>"><?= $share_link['show_price'] ? 'With Price' : 'Without Price'; ?></span>
+                        <?php if (count($product_share_links) > 1) { ?>
+                        <form method="post" class="m-0" onsubmit="return confirm('Stop this link? It will no longer open.');">
+                            <input type="hidden" name="action" value="share_list_stop">
+                            <input type="hidden" name="link_id" value="<?= (int)$share_link['id']; ?>">
+                            <button type="submit" class="btn btn-link btn-sm text-danger p-0" title="This link will no longer open"><i class="fas fa-ban mr-1"></i>Stop</button>
+                        </form>
+                        <?php } ?>
+                    </div>
+                    <div class="input-group input-group-sm mb-1">
+                        <input type="text" class="form-control product-share-url" readonly value="<?= htmlspecialchars($share_link['url']); ?>">
+                        <div class="input-group-append"><button type="button" class="btn btn-primary product-share-copy"><i class="fas fa-copy mr-1"></i>Copy</button></div>
+                    </div>
+                    <a href="<?= htmlspecialchars($share_link['url']); ?>" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener"><i class="fas fa-external-link-alt mr-1"></i>Open</a>
+                    <a href="https://wa.me/?text=<?= rawurlencode('Our product list: ' . $share_link['url']); ?>" class="btn btn-outline-success btn-sm" target="_blank" rel="noopener"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>
                 </div>
-                <a href="<?= htmlspecialchars($product_share_link); ?>" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener"><i class="fas fa-external-link-alt mr-1"></i>Open</a>
-                <a href="https://wa.me/?text=<?= rawurlencode('Our product list: ' . $product_share_link); ?>" class="btn btn-outline-success btn-sm" target="_blank" rel="noopener"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>
+                <?php } ?>
             </div>
-            <form method="post" class="modal-footer py-2 d-flex justify-content-between" onsubmit="return confirm('Make a new link? The old link will stop opening.');">
+            <form method="post" class="modal-footer py-2 d-flex justify-content-between">
                 <input type="hidden" name="action" value="share_list_renew">
-                <span class="small text-muted">Do not want the old link to open any more?</span>
+                <span class="small text-muted">One more link; the ones above keep working.</span>
                 <span class="d-flex align-items-center">
                     <span class="custom-control custom-checkbox mr-3">
-                        <input type="checkbox" class="custom-control-input" id="share_show_price" name="show_price" value="1" <?= $share_shows_price ? 'checked' : ''; ?>>
+                        <input type="checkbox" class="custom-control-input" id="share_show_price" name="show_price" value="1">
                         <label class="custom-control-label small" for="share_show_price">Show Price</label>
                     </span>
-                    <button type="submit" class="btn btn-outline-danger btn-sm"><i class="fas fa-sync-alt mr-1"></i>New Link</button>
+                    <button type="submit" class="btn btn-outline-primary btn-sm"><i class="fas fa-plus mr-1"></i>New Link</button>
                 </span>
             </form>
         </div>
@@ -550,7 +574,7 @@ $barcode_popup_config = [
         ? app_path('user_management/barcode_labels.php')
         : '',
 ];
-$page_script = '<script>window.PRODUCT_PRICE_EDIT = ' . json_encode(['url' => app_path('products/update_sale_price.php'), 'token' => $_SESSION['product_price_token']], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>
+$page_script = '<script>window.PRODUCT_SHARE_REOPEN = ' . ($product_share_reopen ? 'true' : 'false') . '; window.PRODUCT_PRICE_EDIT = ' . json_encode(['url' => app_path('products/update_sale_price.php'), 'token' => $_SESSION['product_price_token']], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>
 <script src="' . htmlspecialchars(app_path('assets/js/product_price_edit.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/product_price_edit.js')) . '"></script>
 <script src="' . htmlspecialchars(app_path('adminlte/plugins/jsbarcode/JsBarcode.code128.min.js')) . '"></script>
 <script>window.BARCODE_PRINT = ' . json_encode($barcode_popup_config, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>
@@ -585,7 +609,7 @@ $(function () {
     });
     // Status on the shared Product List (Partner Shop companies): a small menu under the badge with
     // Active, Hide, Hot Sale and New Arrival. New Arrival products come first on the list, then Hot Sale.
-    const shareStatuses = {active: ['Active', 'badge-success', 'Shown on the shared list.'], hide: ['Hide', 'badge-secondary', 'Hidden from the shared list.'], hot: ['Hot Sale', 'badge-danger', 'Shown near the top as Hot Sale.'], new: ['New Arrival', 'badge-primary', 'Shown at the top as New Arrival.']};
+    const shareStatuses = {active: ['Active', 'badge-success', 'Shown on the shared list.'], hide: ['Hide', 'badge-secondary', 'Hidden from the shared list.'], hot: ['Hot Sale', 'badge-danger', 'Shown near the top as Hot Sale.'], new: ['New Arrival', 'badge-primary', 'Shown at the top as New Arrival.'], offer: ['Offered', 'badge-warning', 'Shown at the very top as Offered.']};
     const shareMenu = $('<div class="dropdown-menu shadow" style="position:absolute;display:none;z-index:2000;min-width:0"></div>').appendTo('body');
     Object.keys(shareStatuses).forEach(function (key) {
         $('<button type="button" class="dropdown-item py-1"></button>').attr('data-status', key)
@@ -617,13 +641,15 @@ $(function () {
             button.innerHTML = '';
             button.append(shareStatuses[data.status][0] + ' ');
             $(button).append('<i class="fas fa-caret-down ml-1"></i>');
-            $('#product-message').attr('class', 'alert alert-success').text({active: 'Product shown on the shared Product List.', hide: 'Product hidden from the shared Product List.', hot: 'Product marked Hot Sale: it is shown near the top of the shared Product List.', new: 'Product marked New Arrival: it is shown at the top of the shared Product List.'}[data.status]);
+            $('#product-message').attr('class', 'alert alert-success').text({active: 'Product shown on the shared Product List.', hide: 'Product hidden from the shared Product List.', hot: 'Product marked Hot Sale: it is shown near the top of the shared Product List.', new: 'Product marked New Arrival: it is shown at the top of the shared Product List.', offer: 'Product marked Offered: it is shown at the very top of the shared Product List.'}[data.status]);
         } catch (error) { $('#product-message').attr('class', 'alert alert-danger').text(error.message); }
         finally { button.disabled = false; }
     });
-    $('#product-share-open').on('click', function () { $('#product_share_copy').html('<i class="fas fa-copy mr-1"></i>Copy'); $('#product-share-modal').modal('show'); });
-    $('#product_share_copy').on('click', function () {
-        var input = document.getElementById('product_share_url'), button = $(this);
+    $('#product-share-open').on('click', function () { $('.product-share-copy').html('<i class="fas fa-copy mr-1"></i>Copy'); $('#product-share-modal').modal('show'); });
+    // Back from New Link / Stop: the links window opens again.
+    if (window.PRODUCT_SHARE_REOPEN) $('#product-share-modal').modal('show');
+    $(document).on('click', '.product-share-copy', function () {
+        var input = $(this).closest('.input-group').find('.product-share-url')[0], button = $(this);
         var done = function () { button.html('<i class="fas fa-check mr-1"></i>Copied'); };
         input.select();
         if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(input.value).then(done, function () { document.execCommand('copy'); done(); });

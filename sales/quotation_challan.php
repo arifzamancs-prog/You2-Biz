@@ -61,7 +61,7 @@ require_once '../includes/sidebar.php';
                 <tr>
                     <th><?= $type === 'challan' ? 'Challan No' : 'Quotation No'; ?></th>
                     <th>Date</th>
-                    <th>Customer</th>
+                    <th>Company</th>
                     <th class="text-right"><?= $type === 'challan' ? 'Items / Qty' : 'Total'; ?></th>
                     <?php if ($type === 'quotation') { ?><th>Valid Till</th><?php } else { ?><th>Invoice</th><?php } ?>
                     <th>By</th>

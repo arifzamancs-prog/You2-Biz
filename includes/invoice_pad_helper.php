@@ -1,0 +1,175 @@
+<?php
+
+/*
+ * Invoice Settings (Print Invoice page, General A4 print): the invoice can be printed on the
+ * company's own pad image (fitted to the whole A4 sheet) instead of the normal header, and
+ * images (seal, signature, stamp…) can be placed anywhere on the sheet by mouse.
+ * The space kept clear of the pad's printed parts is Pad Print's Writing space.
+ * Quotation and Delivery Challan prints have the same tools with their own settings ($kind).
+ */
+
+require_once __DIR__ . '/printing_helper.php';
+require_once __DIR__ . '/pad_print_helper.php';
+
+const INVOICE_PAD_MAX_OBJECTS = 10;
+const INVOICE_PAD_KINDS = ['invoice', 'quotation', 'challan'];
+
+function invoice_pad_kind($kind)
+{
+    return in_array($kind, INVOICE_PAD_KINDS, true) ? $kind : 'invoice';
+}
+
+// Columns {kind}_pad_file / _objects / _stamps / _boxes on users.
+function invoice_pad_ensure_columns($conn, $kind = 'invoice')
+{
+    static $done = [];
+    $kind = invoice_pad_kind($kind);
+    if (isset($done[$kind])) return;
+    $done[$kind] = true;
+    foreach (["{$kind}_pad_file" => "VARCHAR(255) NOT NULL DEFAULT ''", "{$kind}_pad_objects" => 'TEXT NULL', "{$kind}_pad_stamps" => 'TEXT NULL', "{$kind}_pad_boxes" => 'MEDIUMTEXT NULL'] as $column => $definition) {
+        $result = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE '{$column}'");
+        if ($result && mysqli_num_rows($result) === 0) {
+            mysqli_query($conn, "ALTER TABLE users ADD COLUMN {$column} {$definition}");
+        }
+    }
+}
+
+// file ('' = normal invoice header), url, objects, and the clear spaces (mm) from Pad Print.
+function invoice_pad_settings($conn, $company_id, $kind = 'invoice')
+{
+    $kind = invoice_pad_kind($kind);
+    invoice_pad_ensure_columns($conn, $kind);
+    $company_id = (int)$company_id;
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT {$kind}_pad_file AS f, {$kind}_pad_objects AS o, {$kind}_pad_stamps AS s, {$kind}_pad_boxes AS b FROM users WHERE id={$company_id} LIMIT 1")) ?: [];
+    $file = basename((string)($row['f'] ?? ''));
+    if ($file !== '' && (strpos($file, $kind . '-pad-' . $company_id . '-') !== 0 || !is_file(printing_upload_dir_path() . '/' . $file))) $file = '';
+    $objects = json_decode((string)($row['o'] ?? ''), true);
+    $space = pad_print_settings($conn, $company_id);
+    return [
+        'file' => $file,
+        'url' => $file !== '' ? printing_file_url($file) : '',
+        'kind' => $kind,
+        'objects' => invoice_pad_clean_objects($company_id, is_array($objects) ? $objects : [], $kind),
+        // Moveable text (T): [x, y, w, html] in mm, cleaned as on Pad Print.
+        'boxes' => pad_print_clean_boxes((string)($row['b'] ?? '')),
+        'stamps' => invoice_pad_clean_stamps(json_decode((string)($row['s'] ?? ''), true)),
+        'top' => $space['top'],
+        'bottom' => $space['bottom'],
+        'side' => $space['side'],
+    ];
+}
+
+// The company's uploaded invoice pads, newest first: [file, url].
+function invoice_pad_recent_files($company_id, $kind = 'invoice')
+{
+    $files = glob(printing_upload_dir_path() . '/' . invoice_pad_kind($kind) . '-pad-' . (int)$company_id . '-*') ?: [];
+    usort($files, fn($a, $b) => filemtime($b) <=> filemtime($a));
+    return array_map(fn($path) => ['file' => basename($path), 'url' => printing_file_url(basename($path))], $files);
+}
+
+// Saves the pad in use ('' = normal header); the last 3 uploaded pads stay to choose from.
+function invoice_pad_save_file($conn, $company_id, $file, $kind = 'invoice')
+{
+    $kind = invoice_pad_kind($kind);
+    invoice_pad_ensure_columns($conn, $kind);
+    $company_id = (int)$company_id;
+    $file = basename((string)$file);
+    if ($file !== '' && !in_array($file, array_column(invoice_pad_recent_files($company_id, $kind), 'file'), true)) return false;
+    $stmt = mysqli_prepare($conn, "UPDATE users SET {$kind}_pad_file=? WHERE id=?");
+    mysqli_stmt_bind_param($stmt, 'si', $file, $company_id);
+    $ok = mysqli_stmt_execute($stmt);
+    if ($ok) {
+        foreach (array_slice(invoice_pad_recent_files($company_id, $kind), 3) as $old) {
+            if ($old['file'] !== $file) @unlink(printing_upload_dir_path() . '/' . $old['file']);
+        }
+    }
+    return $ok;
+}
+
+// Objects: [file, x, y, w] in mm from the sheet's top-left; only the company's own images that exist.
+function invoice_pad_clean_objects($company_id, array $list, $kind = 'invoice')
+{
+    $clean = [];
+    $prefix = invoice_pad_kind($kind) . '-object-' . (int)$company_id . '-';
+    foreach ($list as $item) {
+        if (!is_array($item)) continue;
+        $file = basename((string)($item['file'] ?? ''));
+        if (strpos($file, $prefix) !== 0 || !is_file(printing_upload_dir_path() . '/' . $file)) continue;
+        $num = fn($key, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$key] ?? null) ? (float)$item[$key] : $default)), 1);
+        $clean[] = [
+            'file' => $file,
+            'url' => printing_file_url($file),
+            'x' => $num('x', -100, 210, 85),
+            'y' => $num('y', -100, 297, 120),
+            'w' => $num('w', 5, 210, 40),
+        ];
+        if (count($clean) >= INVOICE_PAD_MAX_OBJECTS) break;
+    }
+    return $clean;
+}
+
+// Saves the objects; images taken off the invoice leave the folder.
+function invoice_pad_objects_save($conn, $company_id, array $list, $kind = 'invoice')
+{
+    $kind = invoice_pad_kind($kind);
+    invoice_pad_ensure_columns($conn, $kind);
+    $company_id = (int)$company_id;
+    $clean = invoice_pad_clean_objects($company_id, $list, $kind);
+    $json = json_encode(array_map(fn($o) => ['file' => $o['file'], 'x' => $o['x'], 'y' => $o['y'], 'w' => $o['w']], $clean));
+    $stmt = mysqli_prepare($conn, "UPDATE users SET {$kind}_pad_objects=? WHERE id=?");
+    mysqli_stmt_bind_param($stmt, 'si', $json, $company_id);
+    mysqli_stmt_execute($stmt);
+    $keep = array_column($clean, 'file');
+    foreach (glob(printing_upload_dir_path() . '/' . $kind . '-object-' . $company_id . '-*') ?: [] as $path) {
+        if (!in_array(basename($path), $keep, true)) @unlink($path);
+    }
+    return $clean;
+}
+
+/*
+ * Company seal and PAID seal (from Printing Option): once moved by mouse they keep their own
+ * place and width on the sheet: ['seal' => [x, y, w], 'paid' => [x, y, w]] in mm.
+ */
+function invoice_pad_clean_stamps($list)
+{
+    $clean = [];
+    if (!is_array($list)) return $clean;
+    foreach (['seal', 'paid'] as $key) {
+        $item = $list[$key] ?? null;
+        if (!is_array($item)) continue;
+        $num = fn($k, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$k] ?? null) ? (float)$item[$k] : $default)), 1);
+        $clean[$key] = ['x' => $num('x', -100, 210, 40), 'y' => $num('y', -100, 297, 200), 'w' => $num('w', 5, 210, 30)];
+    }
+    return $clean;
+}
+
+function invoice_pad_stamps_save($conn, $company_id, $list, $kind = 'invoice')
+{
+    $kind = invoice_pad_kind($kind);
+    invoice_pad_ensure_columns($conn, $kind);
+    $company_id = (int)$company_id;
+    $clean = invoice_pad_clean_stamps($list);
+    $json = $clean ? json_encode($clean) : '';
+    $stmt = mysqli_prepare($conn, "UPDATE users SET {$kind}_pad_stamps=? WHERE id=?");
+    mysqli_stmt_bind_param($stmt, 'si', $json, $company_id);
+    mysqli_stmt_execute($stmt);
+    return $clean;
+}
+
+function invoice_pad_boxes_save($conn, $company_id, $list, $kind = 'invoice')
+{
+    $kind = invoice_pad_kind($kind);
+    invoice_pad_ensure_columns($conn, $kind);
+    $company_id = (int)$company_id;
+    $clean = pad_print_clean_boxes($list);
+    $json = $clean ? json_encode($clean, JSON_UNESCAPED_UNICODE) : '';
+    $stmt = mysqli_prepare($conn, "UPDATE users SET {$kind}_pad_boxes=? WHERE id=?");
+    mysqli_stmt_bind_param($stmt, 'si', $json, $company_id);
+    mysqli_stmt_execute($stmt);
+    return $clean;
+}
+
+function invoice_pad_can_edit()
+{
+    return is_admin_user() || (is_manager_user() && manager_has_permission('admin'));
+}

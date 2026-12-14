@@ -9,6 +9,7 @@ require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/super_admin_config.php';
 require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/service_warranty_helper.php';
+require_once '../includes/invoice_pad_ui.php';
 
 $user_id = (int)$_SESSION['user_id'];
 ensure_invoice_posting_columns($conn);
@@ -550,6 +551,22 @@ $show_pos_company_logo = should_print_company_logo($conn) && $company_logo_url !
 $show_general_company_seal = $general_printing && should_print_company_seal($conn) && $company_seal_url !== '';
 $show_invoice_barcode = should_print_invoice_barcode($conn);
 $show_general_paid_seal = $general_printing && should_print_paid_seal($conn) && $paid_seal_url !== '' && (($invoice['payment_status'] ?? '') === 'paid' || $total_due_amount <= 0.009);
+
+// Invoice Settings (General A4 print): the company's own pad behind the whole sheet and/or
+// objects (seal, signature…) placed by mouse. Then the sheet prints edge to edge (@page margin 0)
+// and the invoice keeps clear of the pad's printed parts (Pad Print's Writing space).
+$invoice_pad_ui = invoice_pad_ui(
+    $conn, $user_id, 'invoice', $general_printing && !$custom_printing,
+    ['top' => $use_general_top_margin ? round($general_top_margin * 25.4, 1) : 22, 'side' => 18, 'bottom' => 22],
+    array_filter(['seal' => $show_general_company_seal ? $company_seal_url : '', 'paid' => $show_general_paid_seal ? $paid_seal_url : ''])
+);
+if($invoice_pad_ui['image']){
+    // The pad already carries the company header.
+    $show_company_profile = false;
+    $invoice_header_url = '';
+}
+$grid_company_seal = $show_general_company_seal && !invoice_pad_ui_stamp_on_sheet($invoice_pad_ui, 'seal');
+$grid_paid_seal = $show_general_paid_seal && !invoice_pad_ui_stamp_on_sheet($invoice_pad_ui, 'paid');
 
 if(is_pos_printing($conn)){
 ?>
@@ -1243,16 +1260,23 @@ window.addEventListener('load', function () {
 });
 </script>
 <?php } ?>
+<?= invoice_pad_ui_head($invoice_pad_ui); ?>
+<?php if(!$invoice_pad_ui['on']){ ?>
 <?= printing_fit_one_page_html('.page', printing_fit_area_mm($conn)); ?>
+<?php } ?>
 </head>
 
 <body>
 
 <div class="toolbar">
+    <?= invoice_pad_ui_button($invoice_pad_ui); ?>
     <button class="btn" onclick="window.print()">Print Invoice</button>
 </div>
+<?= invoice_pad_ui_panel($invoice_pad_ui); ?>
 
 <main class="page">
+<?= invoice_pad_ui_layer($invoice_pad_ui); ?>
+<div class="page-body">
 
     <section class="topbar">
         <?php if($show_company_profile){ ?>
@@ -1443,17 +1467,17 @@ window.addEventListener('load', function () {
     </section>
     <?php } ?>
 
-    <?php if($show_general_company_seal || $show_general_paid_seal){ ?>
+    <?php if($grid_company_seal || $grid_paid_seal){ ?>
     <section class="stamp-grid">
-        <?php if($show_general_company_seal){ ?>
+        <?php if($grid_company_seal){ ?>
         <div class="stamp-card">
-            <img src="<?= htmlspecialchars($company_seal_url); ?>" alt="Company Seal">
+            <img src="<?= htmlspecialchars($company_seal_url); ?>" alt="Company Seal" data-stamp="seal">
         </div>
         <?php } ?>
 
-        <?php if($show_general_paid_seal){ ?>
+        <?php if($grid_paid_seal){ ?>
         <div class="stamp-card paid">
-            <img src="<?= htmlspecialchars($paid_seal_url); ?>" alt="Paid Seal">
+            <img src="<?= htmlspecialchars($paid_seal_url); ?>" alt="Paid Seal" data-stamp="paid">
         </div>
         <?php } ?>
     </section>
@@ -1473,7 +1497,9 @@ window.addEventListener('load', function () {
 
 <?= printing_powered_by_html(); ?>
     </div>
+</div>
 </main>
+<?= invoice_pad_ui_script($invoice_pad_ui); ?>
 
 </body>
 </html>
