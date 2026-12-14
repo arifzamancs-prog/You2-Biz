@@ -143,7 +143,12 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
             <div class="label"><?= $is_quotation ? 'Quotation For' : 'Deliver To'; ?></div>
             <strong><?= htmlspecialchars($doc['customer_name']); ?></strong>
             <?php if ($doc['customer_phone'] !== '') { ?><div>Phone: <?= htmlspecialchars($doc['customer_phone']); ?></div><?php } ?>
-            <?php if (trim((string)($is_quotation ? $doc['customer_address'] : $delivery)) !== '') { ?><div><?= nl2br(htmlspecialchars(trim((string)($is_quotation ? $doc['customer_address'] : $delivery)))); ?></div><?php } ?>
+            <?php if (trim((string)($is_quotation ? $doc['customer_address'] : $delivery)) !== '') { ?><div>Address: <?= nl2br(htmlspecialchars(trim((string)($is_quotation ? $doc['customer_address'] : $delivery)))); ?></div><?php } ?>
+            <?php if (!$is_quotation) { // Always shown (written by hand when empty). ?>
+            <div>PO Name: <?= htmlspecialchars(trim((string)($doc['po_name'] ?? ''))); ?></div>
+            <div>PO No: <?= htmlspecialchars(trim((string)($doc['po_no'] ?? ''))); ?></div>
+            <div>PR No: <?= htmlspecialchars(trim((string)($doc['pr_no'] ?? ''))); ?></div>
+            <?php } ?>
         </div>
         <?php if (!$is_quotation && ($doc['vehicle'] !== '' || $invoice_no !== '')) { ?>
         <div class="box">

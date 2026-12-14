@@ -52,6 +52,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'delivery_address' => $_POST['delivery_address'] ?? '',
         'valid_until' => $_POST['valid_until'] ?? '',
         'vehicle' => $_POST['vehicle'] ?? '',
+        'po_name' => $_POST['po_name'] ?? '',
+        'po_no' => $_POST['po_no'] ?? '',
+        'pr_no' => $_POST['pr_no'] ?? '',
         'notes' => $_POST['notes'] ?? '',
         'invoice_id' => (int)($_POST['invoice_id'] ?? 0),
         'items' => $items,
@@ -182,17 +185,29 @@ require_once '../includes/sidebar.php';
             </div>
 
             <div class="row">
-                <div class="col-md-<?= $is_quotation ? '6' : '4'; ?> form-group">
+                <div class="col-md-<?= $is_quotation ? '6' : '3'; ?> form-group">
                     <label>Company Address</label>
                     <textarea name="customer_address" id="sd-address" class="form-control" rows="1"><?= htmlspecialchars((string)($form['customer_address'] ?? '')); ?></textarea>
                 </div>
                 <?php if (!$is_quotation) { ?>
-                <div class="col-md-4 form-group">
+                <div class="col-md-3 form-group">
                     <label>Delivery Address</label>
                     <textarea name="delivery_address" class="form-control" rows="1" placeholder="Same as company address if empty"><?= htmlspecialchars((string)($form['delivery_address'] ?? '')); ?></textarea>
                 </div>
+                <div class="col-md-1 form-group">
+                    <label>PO Name</label>
+                    <input type="text" name="po_name" class="form-control" maxlength="100" value="<?= htmlspecialchars((string)($form['po_name'] ?? '')); ?>">
+                </div>
+                <div class="col-md-1 form-group">
+                    <label>PO No</label>
+                    <input type="text" name="po_no" class="form-control" maxlength="100" value="<?= htmlspecialchars((string)($form['po_no'] ?? '')); ?>">
+                </div>
+                <div class="col-md-1 form-group">
+                    <label>PR No</label>
+                    <input type="text" name="pr_no" class="form-control" maxlength="100" value="<?= htmlspecialchars((string)($form['pr_no'] ?? '')); ?>">
+                </div>
                 <?php } ?>
-                <div class="col-md-<?= $is_quotation ? '6' : '4'; ?> form-group">
+                <div class="col-md-<?= $is_quotation ? '6' : '3'; ?> form-group">
                     <label>Scan</label>
                     <div class="input-group">
                         <div class="input-group-prepend"><span class="input-group-text"><i class="fas fa-barcode"></i></span></div>

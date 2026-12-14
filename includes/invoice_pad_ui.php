@@ -108,6 +108,7 @@ button.inv-btn:disabled{opacity:.5;cursor:default}
 .inv-box-remove{right:-9px;top:-9px;background:#dc2626;cursor:pointer}
 .inv-box-resize{right:-9px;bottom:-9px;cursor:ew-resize}
 .inv-fmt{min-width:30px;padding:6px 8px}
+.inv-size{border:1px solid #cbd5e1;border-radius:4px;background:#fff;color:#1f2937;font:13px Arial,Helvetica,sans-serif;padding:5px 6px;height:31px}
 .inv-resize{right:-9px;bottom:-9px;cursor:nwse-resize}
 @media print{.inv-set{display:none !important}}
 </style>
@@ -147,6 +148,13 @@ function invoice_pad_ui_panel(array $ui)
         <button type="button" class="inv-btn inv-fmt" data-cmd="bold" title="Bold"><b>B</b></button>
         <button type="button" class="inv-btn inv-fmt" data-cmd="italic" title="Italic"><i>I</i></button>
         <button type="button" class="inv-btn inv-fmt" data-cmd="underline" title="Underline"><u>U</u></button>
+        <select class="inv-size" id="inv-size" title="Text size">
+            <option value="2">Small</option>
+            <option value="3" selected>Normal</option>
+            <option value="4">Large</option>
+            <option value="5">Larger</option>
+            <option value="6">Heading</option>
+        </select>
     </div>
     <span class="inv-status" id="inv-status"></span>
     <button type="button" class="inv-btn inv-btn-primary" id="inv-save" style="align-self:center;margin-left:auto">&#128190; Save Settings</button>
@@ -320,6 +328,23 @@ function invoice_pad_ui_script(array $ui)
     document.querySelectorAll('.inv-fmt[data-cmd]').forEach(function (b) {
         b.addEventListener('mousedown', function (e) { e.preventDefault(); });
         b.addEventListener('click', function () { document.execCommand(b.getAttribute('data-cmd'), false, null); });
+    });
+    // Text size: the list takes the focus, so the selection in the text is kept and put back first.
+    var lastRange = null;
+    document.addEventListener('selectionchange', function () {
+        var sel = window.getSelection();
+        if (sel.rangeCount && sel.anchorNode && sel.anchorNode.parentElement && sel.anchorNode.parentElement.closest('.inv-box-text')) lastRange = sel.getRangeAt(0).cloneRange();
+        else if (sel.anchorNode && sel.anchorNode.nodeType === 1 && sel.anchorNode.closest && sel.anchorNode.closest('.inv-box-text')) lastRange = sel.getRangeAt(0).cloneRange();
+    });
+    document.getElementById('inv-size').addEventListener('change', function () {
+        var size = this.value;
+        this.value = '3';
+        if (!lastRange || !document.body.contains(lastRange.startContainer)) { say('Select the text first, then choose its size.', true); return; }
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(lastRange);
+        document.execCommand('fontSize', false, size);
+        saveObjects();
     });
     if (boxLayer) {
         boxLayer.addEventListener('focusout', function (e) { if (e.target.classList.contains('inv-box-text')) saveObjects(); });
