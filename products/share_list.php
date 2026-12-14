@@ -13,6 +13,7 @@ header('X-Robots-Tag: noindex, nofollow');
 header('Referrer-Policy: no-referrer');
 
 $user_id = product_share_company($conn, (string)($_GET['t'] ?? ''));
+$show_price = $user_id > 0 && product_share_shows_price($conn, $user_id);
 $company = $user_id > 0
     ? mysqli_fetch_assoc(mysqli_query($conn, "SELECT name, phone, address, avatar, status FROM users WHERE id={$user_id} AND role='admin' LIMIT 1"))
     : null;
@@ -100,6 +101,9 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 .variants{display:block;font-size:11px;color:#6b7280;margin-top:2px;white-space:normal}
 .out{color:#b91c1c;font-weight:bold}
 .avail{color:#15803d;font-weight:bold}
+/* New Arrival / Hot Sale mark beside the name (these products lead the list). */
+.tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:3px;font-size:9.5px;font-weight:bold;letter-spacing:.4px;color:#fff;vertical-align:1px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.tag-new{background:#2563eb}.tag-hot{background:#dc2626}
 .empty{text-align:center;color:#6b7280;padding:24px 6px}
 .powered{margin-top:18px;text-align:center;font-size:10px;color:#6b7280}
 /* You2 Biz card left of the paper (screen only), below it on narrower screens. */
@@ -128,7 +132,7 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 </head>
 <body>
 <div class="toolbar">
-    <input type="search" id="product-search" placeholder="Search product or code" aria-label="Search product or code">
+    <input type="search" id="product-search" placeholder="Search product" aria-label="Search product">
     <?php if ($categories) { ?>
     <div class="cat-tabs" id="category-tabs" role="tablist" aria-label="Category">
         <button type="button" class="active" data-category="">All</button>
@@ -161,26 +165,30 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
     </section>
 
     <table>
-        <colgroup><col style="width:62px"><col><col style="width:16%"></colgroup>
+        <?php // Price column only when the link was made with Show Price. ?>
+        <colgroup><col style="width:62px"><col><?php if ($show_price) { ?><col style="width:15%"><?php } ?><col style="width:16%"></colgroup>
         <thead>
             <tr>
                 <th>Photo</th>
                 <th>Product Name</th>
+                <?php if ($show_price) { ?><th class="num">Price</th><?php } ?>
                 <th class="num">Stock</th>
             </tr>
         </thead>
         <tbody id="product-rows">
-            <?php if (!$products) { ?><tr><td colspan="3" class="empty">No products yet.</td></tr><?php } ?>
+            <?php if (!$products) { ?><tr><td colspan="<?= $show_price ? 4 : 3; ?>" class="empty">No products yet.</td></tr><?php } ?>
             <?php foreach ($products as $product) {
                 $photo = $file_url('products', $product['photo_path']);
-                $search = strtolower($product['product_name'] . ' ' . $product['sku'] . ' ' . implode(' ', array_keys($product['variants'])));
+                $search = strtolower($product['product_name'] . ' ' . implode(' ', array_keys($product['variants'])));
             ?>
                 <tr data-search="<?= htmlspecialchars($search); ?>" data-category="<?= htmlspecialchars(trim((string)($product['category_name'] ?? ''))); ?>">
                     <td class="photo"><img src="<?= htmlspecialchars($photo !== '' ? $photo : $fallback_photo); ?>" alt="" loading="lazy"></td>
                     <td>
                         <?= htmlspecialchars($product['product_name']); ?>
+                        <?php if (($product['share_tag'] ?? '') === 'new') { ?><span class="tag tag-new">NEW ARRIVAL</span><?php } elseif (($product['share_tag'] ?? '') === 'hot') { ?><span class="tag tag-hot">HOT SALE</span><?php } ?>
                         <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . ((float)$count > 0 ? 'Available' : 'Stock out'), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
                     </td>
+                    <?php if ($show_price) { ?><td class="num"><?= (float)$product['sale_price'] > 0 ? 'BDT ' . number_format((float)$product['sale_price'], 2) : '-'; ?></td><?php } ?>
                     <td class="num">
                         <?php if ($product['tracks_stock'] && (float)$product['stock'] <= 0) { ?><span class="out">Stock out</span>
                         <?php } else { ?><span class="avail">Available</span><?php } ?>

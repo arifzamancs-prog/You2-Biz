@@ -192,7 +192,7 @@ require_once '../includes/sidebar.php';
                         </td>
                         <td class="text-nowrap">
                             <a href="partner_ledger.php?id=<?= (int)$partner['id']; ?>" class="btn btn-info btn-sm"><i class="fas fa-book mr-1"></i>Ledger</a>
-                            <?php if ($share_token !== '') { ?><button type="button" class="btn btn-success btn-sm partner-share" data-id="<?= (int)$partner['id']; ?>" data-name="<?= htmlspecialchars($partner['name']); ?>" data-url="<?= htmlspecialchars(partner_shop_share_url($share_token)); ?>" title="Ledger link for the partner: opens without login"><i class="fas fa-share-alt mr-1"></i>Share Link</button><?php } ?>
+                            <?php if ($share_token !== '') { ?><button type="button" class="btn btn-success btn-sm partner-share" data-id="<?= (int)$partner['id']; ?>" data-name="<?= htmlspecialchars($partner['name']); ?>" data-url="<?= htmlspecialchars(partner_shop_share_short_url($conn, $user_id, (int)$partner['id'])); ?>" title="Ledger link for the partner: opens without login"><i class="fas fa-share-alt mr-1"></i>Share Link</button><?php } ?>
                             <?php if ($can_add) { ?><button type="button" class="btn btn-warning btn-sm partner-edit" data-id="<?= (int)$partner['id']; ?>" data-name="<?= htmlspecialchars($partner['name']); ?>" data-phone="<?= htmlspecialchars((string)$partner['phone']); ?>" data-address="<?= htmlspecialchars((string)$partner['address']); ?>"><i class="fas fa-edit mr-1"></i>Edit</button><?php } ?>
                         </td>
                     </tr>

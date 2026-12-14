@@ -65,6 +65,11 @@ function ensure_partner_shop_schema($conn, $user_id)
     if ($share_column && mysqli_num_rows($share_column) === 0) {
         mysqli_query($conn, "ALTER TABLE partner_shops ADD COLUMN share_token CHAR(32) NULL DEFAULT NULL, ADD UNIQUE KEY uq_partner_share_token (share_token)");
     }
+    // Short link: an 8-letter code (you2biz.com/p/Ab3dE9xQ); the long key keeps working.
+    $short_column = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops LIKE 'share_code'");
+    if ($short_column && mysqli_num_rows($short_column) === 0) {
+        mysqli_query($conn, "ALTER TABLE partner_shops ADD COLUMN share_code VARCHAR(12) NULL DEFAULT NULL, ADD UNIQUE KEY uq_partner_share_code (share_code)");
+    }
     ensure_supplier_code_column($conn);
     ensure_contact_code_columns($conn);
     ensure_fifo_inventory_tables($conn);
@@ -119,7 +124,8 @@ function partner_shop_share_token($conn, $user_id, $partner_id, $renew = false)
     $token = (string)($row['share_token'] ?? '');
     if (!$renew && preg_match('/\A[a-f0-9]{32}\z/', $token)) return $token;
     $token = bin2hex(random_bytes(16));
-    $stmt = mysqli_prepare($conn, 'UPDATE partner_shops SET share_token=? WHERE id=? AND user_id=?');
+    // A new key also drops the short code, so the old short link stops opening as well.
+    $stmt = mysqli_prepare($conn, 'UPDATE partner_shops SET share_token=?, share_code=NULL WHERE id=? AND user_id=?');
     mysqli_stmt_bind_param($stmt, 'sii', $token, $partner_id, $user_id);
     return mysqli_stmt_execute($stmt) ? $token : '';
 }
@@ -129,14 +135,40 @@ function partner_shop_share_url($token)
     return app_url('sales/partner_ledger_share.php?t=' . rawurlencode((string)$token));
 }
 
+// The short public ledger link of a partner (its code is made the first time it is asked for).
+function partner_shop_share_short_url($conn, $user_id, $partner_id)
+{
+    $user_id = (int)$user_id;
+    $partner_id = (int)$partner_id;
+    $token = partner_shop_share_token($conn, $user_id, $partner_id);
+    if ($token === '') return '';
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT share_code FROM partner_shops WHERE id={$partner_id} AND user_id={$user_id} LIMIT 1"));
+    $code = (string)($row['share_code'] ?? '');
+    $alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for ($attempt = 0; $code === '' && $attempt < 10; $attempt++) {
+        $try = '';
+        for ($i = 0; $i < 8; $i++) $try .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        $stmt = mysqli_prepare($conn, 'UPDATE partner_shops SET share_code=? WHERE id=? AND user_id=? AND share_code IS NULL');
+        mysqli_stmt_bind_param($stmt, 'sii', $try, $partner_id, $user_id);
+        try {
+            if (mysqli_stmt_execute($stmt) && mysqli_stmt_affected_rows($stmt) === 1) $code = $try;
+        } catch (mysqli_sql_exception $e) {
+            // Taken by another partner: try another code.
+        }
+    }
+    return $code !== '' ? app_url('p/' . $code) : partner_shop_share_url($token);
+}
+
 // The partner (and its company) a public link points at; null for an unknown or stopped link.
 function partner_shop_by_share_token($conn, $token)
 {
     $token = (string)$token;
-    if (!preg_match('/\A[a-f0-9]{32}\z/', $token)) return null;
-    $column = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops LIKE 'share_token'");
+    // The long key (32 hex) or the short code (8 letters / digits).
+    $short = (bool)preg_match('/\A[A-Za-z0-9]{8}\z/', $token);
+    if (!$short && !preg_match('/\A[a-f0-9]{32}\z/', $token)) return null;
+    $column = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops LIKE '" . ($short ? 'share_code' : 'share_token') . "'");
     if (!$column || mysqli_num_rows($column) === 0) return null;
-    $stmt = mysqli_prepare($conn, "SELECT id, user_id FROM partner_shops WHERE share_token=? AND status='active' LIMIT 1");
+    $stmt = mysqli_prepare($conn, "SELECT id, user_id FROM partner_shops WHERE " . ($short ? 'share_code' : 'share_token') . "=? AND status='active' LIMIT 1");
     mysqli_stmt_bind_param($stmt, 's', $token);
     mysqli_stmt_execute($stmt);
     $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
