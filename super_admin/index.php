@@ -65,6 +65,16 @@ function ensure_super_admin_company_type_column($conn)
 }
 
 ensure_super_admin_company_type_column($conn);
+// Index for counting each company's managers (and their logins) as companies grow.
+if(schema_once('super_admin_users_owner_index')){
+    try{
+        $sa_owner_index = mysqli_query($conn, "SHOW INDEX FROM users WHERE Column_name='owner_id'");
+        if($sa_owner_index && mysqli_num_rows($sa_owner_index) === 0){
+            mysqli_query($conn, "ALTER TABLE users ADD INDEX idx_users_owner_id (owner_id)");
+        }
+    }catch(Throwable $e){
+    }
+}
 
 if(isset($_GET['download_leads'])){
     $company_id = (int)$_GET['download_leads'];
@@ -141,7 +151,10 @@ if(isset($_SESSION['super_admin_flash_message'])){
 
 function super_admin_redirect_self()
 {
-    header("Location: " . app_path('super_admin/index.php'));
+    // Back to the same list page, search and filters the save was made from.
+    parse_str((string)($_SERVER['QUERY_STRING'] ?? ''), $query);
+    $keep = array_intersect_key($query, array_flip(['card', 'type', 'mb', 'br', 'eshop', 'q', 'per', 'pg']));
+    header("Location: " . app_path('super_admin/index.php') . ($keep ? '?' . http_build_query($keep) : ''));
     exit;
 }
 
@@ -1365,6 +1378,14 @@ mysqli_query(
      AND (
         LOWER(subscription_plan)='trial'
         OR subscription_status='trial'
+     )
+     AND (
+        subscription_plan<>'Trial'
+        OR max_managers IS NULL
+        OR max_products IS NULL OR max_products<=0
+        OR max_invoices_monthly IS NULL OR max_invoices_monthly<=0
+        OR subscription_expires_at IS NULL
+        OR date_format IS NULL OR date_format=''
      )"
 );
 
@@ -1408,6 +1429,80 @@ if($waiting_pricing_requests_result){
     }
 }
 
+// Company list: search, card / drop-down filters and paging are worked out on a light
+// list of every company; the heavy part (counts, usage, the settings forms) is built only
+// for the companies on the page shown, so the page stays fast as companies grow.
+$sa_card_filters = ['all', 'active', 'blocked', 'trial', 'expired', 'online', 'recent', 'idle', 'idle3'];
+$sa_list = [
+    'card' => in_array((string)($_GET['card'] ?? ''), $sa_card_filters, true) ? (string)$_GET['card'] : 'all',
+    'type' => trim((string)($_GET['type'] ?? '')),
+    'mb' => in_array((string)($_GET['mb'] ?? ''), ['0', '1'], true) ? (string)$_GET['mb'] : '',
+    'br' => in_array((string)($_GET['br'] ?? ''), ['0', '1'], true) ? (string)$_GET['br'] : '',
+    'eshop' => in_array((string)($_GET['eshop'] ?? ''), ['0', '1'], true) ? (string)$_GET['eshop'] : '',
+    'q' => trim((string)($_GET['q'] ?? '')),
+    'per' => in_array((int)($_GET['per'] ?? 0), [10, 25, 50, 100], true) ? (int)$_GET['per'] : 25,
+    'pg' => max(1, (int)($_GET['pg'] ?? 1)),
+];
+$sa_eshop_join = '';
+$sa_eshop_col = '0';
+try{
+    $sa_eshop_table = mysqli_query($conn, "SHOW TABLES LIKE 'eshop_settings'");
+    if($sa_eshop_table && mysqli_num_rows($sa_eshop_table) > 0){
+        $sa_eshop_join = 'LEFT JOIN eshop_settings es ON es.company_id = u.id';
+        $sa_eshop_col = 'MAX(COALESCE(es.enabled, 0))';
+    }
+}catch(Throwable $e){
+}
+$single_user_license_status_early = system_setting($conn, 'single_user_license_status', 'inactive');
+$single_user_license_company_id_early = (int)system_setting($conn, 'single_user_license_company_id', '0');
+$sa_light = mysqli_query($conn, "SELECT u.id, u.name, u.email, u.phone, u.company_type, u.multi_branch_enabled, u.bill_reminder_enabled,
+        u.subscription_status, u.subscription_expires_at,
+        (" . online_presence_sql('u') . ") AS is_online,
+        (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_recent,
+        (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 30 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 30 DAY)))) AS is_idle,
+        (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 3 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_idle3,
+        {$sa_eshop_col} AS eshop_on
+    FROM users u
+    {$sa_eshop_join}
+    WHERE u.role='admin'
+    GROUP BY u.id
+    ORDER BY u.id DESC");
+$sa_q = function_exists('mb_strtolower') ? mb_strtolower($sa_list['q']) : strtolower($sa_list['q']);
+$sa_matched_ids = [];
+while($sa_light && ($sa_item = mysqli_fetch_assoc($sa_light))){
+    if($single_user_license_status_early === 'active' && (int)$sa_item['id'] !== $single_user_license_company_id_early) continue;
+    $sa_card = $sa_list['card'];
+    if(in_array($sa_card, ['online', 'recent', 'idle', 'idle3'], true)){
+        if(empty($sa_item['is_' . $sa_card])) continue;
+    }elseif($sa_card !== 'all' && sa_subscription_state($sa_item) !== $sa_card){
+        continue;
+    }
+    if($sa_list['type'] !== '' && normalize_company_type($sa_item['company_type'] ?? 'Housing') !== $sa_list['type']) continue;
+    if($sa_list['mb'] !== '' && (!empty($sa_item['multi_branch_enabled']) ? '1' : '0') !== $sa_list['mb']) continue;
+    if($sa_list['br'] !== '' && (!empty($sa_item['bill_reminder_enabled']) ? '1' : '0') !== $sa_list['br']) continue;
+    if($sa_list['eshop'] !== '' && (!empty($sa_item['eshop_on']) ? '1' : '0') !== $sa_list['eshop']) continue;
+    if($sa_q !== ''){
+        $sa_hay = $sa_item['id'] . ' ' . $sa_item['name'] . ' ' . $sa_item['email'] . ' ' . $sa_item['phone'];
+        $sa_hay = function_exists('mb_strtolower') ? mb_strtolower($sa_hay) : strtolower($sa_hay);
+        if(strpos($sa_hay, $sa_q) === false) continue;
+    }
+    $sa_matched_ids[] = (int)$sa_item['id'];
+}
+$sa_list['total'] = count($sa_matched_ids);
+$sa_list['pages'] = max(1, (int)ceil($sa_list['total'] / $sa_list['per']));
+$sa_list['pg'] = min($sa_list['pg'], $sa_list['pages']);
+$sa_page_ids = array_slice($sa_matched_ids, ($sa_list['pg'] - 1) * $sa_list['per'], $sa_list['per']);
+$sa_ids_sql = $sa_page_ids ? implode(',', $sa_page_ids) : '0';
+// A link to this list with some parameters changed (defaults left out).
+$sa_list_url = function(array $change) use ($sa_list){
+    $params = array_merge($sa_list, $change);
+    $query = [];
+    foreach(['card' => 'all', 'type' => '', 'mb' => '', 'br' => '', 'eshop' => '', 'q' => '', 'per' => 25, 'pg' => 1] as $key => $default){
+        if((string)$params[$key] !== (string)$default) $query[$key] = $params[$key];
+    }
+    return app_path('super_admin/index.php') . ($query ? '?' . http_build_query($query) : '');
+};
+
 $sql = "SELECT
             u.id,
             u.name,
@@ -1444,18 +1539,12 @@ $sql = "SELECT
             (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_recent,
             (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 30 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 30 DAY)))) AS is_idle,
             (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 3 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_idle3,
-            COUNT(DISTINCT m.id) AS manager_count,
-            COUNT(DISTINCT p.id) AS product_count,
-            COUNT(DISTINCT i.id) AS invoice_count
+            (SELECT COUNT(*) FROM users m WHERE m.owner_id = u.id AND m.role='manager') AS manager_count,
+            (SELECT COUNT(*) FROM products p WHERE p.user_id = u.id) AS product_count,
+            (SELECT COUNT(*) FROM invoices i WHERE i.user_id = u.id) AS invoice_count
         FROM users u
-        LEFT JOIN users m
-            ON m.owner_id = u.id
-            AND m.role='manager'
-        LEFT JOIN products p
-            ON p.user_id = u.id
-        LEFT JOIN invoices i
-            ON i.user_id = u.id
         WHERE u.role='admin'
+        AND u.id IN ({$sa_ids_sql})
         GROUP BY
             u.id,
             u.name,
@@ -1504,12 +1593,12 @@ $company_stat_add = function($key, $sql) use ($conn, &$company_stats){
         // A company type without this module: nothing to count.
     }
 };
-$company_stat_add('customers', "SELECT user_id, COUNT(*) FROM customers GROUP BY user_id");
-$company_stat_add('suppliers', "SELECT user_id, COUNT(*) FROM suppliers GROUP BY user_id");
-$company_stat_add('purchases', "SELECT user_id, COUNT(*) FROM purchases GROUP BY user_id");
-$company_stat_add('branches', "SELECT user_id, COUNT(*) FROM branches WHERE status='active' GROUP BY user_id");
-$company_stat_add('staff', "SELECT user_id, COUNT(*) FROM staff GROUP BY user_id");
-$company_stat_add('wallets', "SELECT user_id, COUNT(*) FROM wallets WHERE status='active' GROUP BY user_id");
+$company_stat_add('customers', "SELECT user_id, COUNT(*) FROM customers WHERE user_id IN ({$sa_ids_sql}) GROUP BY user_id");
+$company_stat_add('suppliers', "SELECT user_id, COUNT(*) FROM suppliers WHERE user_id IN ({$sa_ids_sql}) GROUP BY user_id");
+$company_stat_add('purchases', "SELECT user_id, COUNT(*) FROM purchases WHERE user_id IN ({$sa_ids_sql}) GROUP BY user_id");
+$company_stat_add('branches', "SELECT user_id, COUNT(*) FROM branches WHERE status='active' AND user_id IN ({$sa_ids_sql}) GROUP BY user_id");
+$company_stat_add('staff', "SELECT user_id, COUNT(*) FROM staff WHERE user_id IN ({$sa_ids_sql}) GROUP BY user_id");
+$company_stat_add('wallets', "SELECT user_id, COUNT(*) FROM wallets WHERE status='active' AND user_id IN ({$sa_ids_sql}) GROUP BY user_id");
 // Uploaded photos: product photos and galleries, staff/customer photos, shop logo and banners.
 $company_photos = [];
 $photo_root = dirname(__DIR__) . '/';
@@ -1525,12 +1614,12 @@ $company_photo_add = function($sql, $folder) use ($conn, &$company_photos){
     }catch(Throwable $e){
     }
 };
-$company_photo_add("SELECT user_id, photo_path FROM products WHERE photo_path IS NOT NULL AND photo_path<>''", 'uploads/products/');
-$company_photo_add("SELECT company_id, file_name FROM eshop_product_images", 'uploads/products/');
-$company_photo_add("SELECT user_id, photo FROM staff WHERE photo IS NOT NULL AND photo<>''", 'uploads/');
-$company_photo_add("SELECT user_id, photo FROM customers WHERE photo IS NOT NULL AND photo<>''", 'uploads/');
-$company_photo_add("SELECT company_id, logo_path FROM eshop_profiles WHERE logo_path IS NOT NULL AND logo_path<>''", 'uploads/eshop_logos/');
-$company_photo_add("SELECT company_id, image FROM eshop_banners WHERE image IS NOT NULL AND image<>''", 'uploads/eshop_banners/');
+$company_photo_add("SELECT user_id, photo_path FROM products WHERE user_id IN ({$sa_ids_sql}) AND photo_path IS NOT NULL AND photo_path<>''", 'uploads/products/');
+$company_photo_add("SELECT company_id, file_name FROM eshop_product_images WHERE company_id IN ({$sa_ids_sql})", 'uploads/products/');
+$company_photo_add("SELECT user_id, photo FROM staff WHERE user_id IN ({$sa_ids_sql}) AND photo IS NOT NULL AND photo<>''", 'uploads/');
+$company_photo_add("SELECT user_id, photo FROM customers WHERE user_id IN ({$sa_ids_sql}) AND photo IS NOT NULL AND photo<>''", 'uploads/');
+$company_photo_add("SELECT company_id, logo_path FROM eshop_profiles WHERE company_id IN ({$sa_ids_sql}) AND logo_path IS NOT NULL AND logo_path<>''", 'uploads/eshop_logos/');
+$company_photo_add("SELECT company_id, image FROM eshop_banners WHERE company_id IN ({$sa_ids_sql}) AND image IS NOT NULL AND image<>''", 'uploads/eshop_banners/');
 foreach($company_photos as $photo_company_id => $photo_paths){
     $photo_count = 0; $photo_bytes = 0;
     foreach(array_keys($photo_paths) as $photo_path){
@@ -1542,7 +1631,7 @@ foreach($company_photos as $photo_company_id => $photo_paths){
 }
 // Uploaded customer documents (Upload Document fields): count and size per company and type.
 require_once __DIR__ . '/../includes/customer_form_helper.php';
-foreach(customer_form_document_usage() as $document_company_id => $document_usage){
+foreach(customer_form_document_usage($sa_page_ids) as $document_company_id => $document_usage){
     $company_stats[$document_company_id]['documents'] = $document_usage['count'];
     $company_stats[$document_company_id]['document_bytes'] = $document_usage['bytes'];
     $company_stats[$document_company_id]['document_types'] = $document_usage['types'];
@@ -1589,14 +1678,16 @@ $sa_cards = [
 ];
 function sa_card_html($card)
 {
+    global $sa_list;
+    $is_on = ($card['filter'] !== 'all' && ($sa_list['card'] ?? 'all') === $card['filter']);
     $label = ($card['filter'] === 'online' ? '<span class="sa-live-dot mr-1"></span>' : '') . htmlspecialchars($card['label']);
     $hint = ' <small class="sa-filter-hint font-weight-normal"></small>';
-    $box_attrs = ' role="button" tabindex="0" aria-pressed="false" data-filter="' . htmlspecialchars($card['filter']) . '" title="' . htmlspecialchars($card['title'] . ' Click to filter the list; click again to show all.') . '"';
+    $box_attrs = ' role="button" tabindex="0" aria-pressed="' . ($is_on ? 'true' : 'false') . '" data-filter="' . htmlspecialchars($card['filter']) . '" title="' . htmlspecialchars($card['title'] . ' Click to filter the list; click again to show all.') . '"';
     $color = htmlspecialchars($card['color']);
     $icon = htmlspecialchars($card['icon']);
     return '<div class="col-lg-3 col-6 dash-card" data-card="' . htmlspecialchars($card['key']) . '">'
-        . '<div class="dash-card-top"><div class="small-box bg-' . $color . ' sa-filter-card"' . $box_attrs . '><div class="inner"><h3>' . (int)$card['value'] . $hint . '</h3><p>' . $label . '</p></div><div class="icon"><i class="' . $icon . '"></i></div></div></div>'
-        . '<div class="dash-card-bottom"><div class="info-box sa-filter-card"' . $box_attrs . '><span class="info-box-icon bg-' . $color . '"><i class="' . $icon . '"></i></span><div class="info-box-content"><span class="info-box-text">' . $label . '</span><span class="info-box-number">' . (int)$card['value'] . $hint . '</span></div></div></div>'
+        . '<div class="dash-card-top"><div class="small-box bg-' . $color . ' sa-filter-card' . ($is_on ? ' active' : '') . '"' . $box_attrs . '><div class="inner"><h3>' . (int)$card['value'] . $hint . '</h3><p>' . $label . '</p></div><div class="icon"><i class="' . $icon . '"></i></div></div></div>'
+        . '<div class="dash-card-bottom"><div class="info-box sa-filter-card' . ($is_on ? ' active' : '') . '"' . $box_attrs . '><span class="info-box-icon bg-' . $color . '"><i class="' . $icon . '"></i></span><div class="info-box-content"><span class="info-box-text">' . $label . '</span><span class="info-box-number">' . (int)$card['value'] . $hint . '</span></div></div></div>'
         . '</div>';
 }
 // The state a company row is filtered by: active / blocked / trial / expired. A trial past its
@@ -1689,65 +1780,37 @@ body.dash-editing .dash-card-tray-wrap { display: block; }
 .small-box.sa-filter-card[data-filter=recent] .inner p,.small-box.sa-filter-card[data-filter=idle] .inner p,.small-box.sa-filter-card[data-filter=idle3] .inner p{font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
 <script>
-// Company list filters: a summary card (Active, Blocked, Trial, Expired, Login last 3 days,
-// Online Now; clicking it again, or Companies, shows all) together with the Company Type /
-// Multi Branch / Bill Reminder / E-shop drop-downs above the list.
+// Company list filters work on the server (only one page of companies is sent): a summary
+// card (click again, or Companies, for all) and the drop-downs / search above the list
+// open the list again with those filters.
 document.addEventListener('DOMContentLoaded', function () {
-    var $ = window.jQuery, table = document.getElementById('example1');
-    if (!$ || !$.fn.dataTable || !table) return;
-    var boxes = Array.prototype.slice.call(document.querySelectorAll('.sa-filter-card'));
-    var selects = Array.prototype.slice.call(document.querySelectorAll('.sa-list-filter'));
-    var current = 'all';
-
-    $.fn.dataTable.ext.search.push(function (settings, data, index) {
-        if (settings.nTable !== table) return true;
-        var row = settings.aoData[index] && settings.aoData[index].nTr;
-        if (!row) return false;
-        if (current === 'online' && row.getAttribute('data-online') !== '1') return false;
-        if (current === 'recent' && row.getAttribute('data-recent') !== '1') return false;
-        if (current === 'idle' && row.getAttribute('data-idle') !== '1') return false;
-        if (current === 'idle3' && row.getAttribute('data-idle3') !== '1') return false;
-        if (['all', 'online', 'recent', 'idle', 'idle3'].indexOf(current) === -1 && row.getAttribute('data-sub') !== current) return false;
-        return selects.every(function (select) {
-            return select.value === '' || row.getAttribute(select.getAttribute('data-attr')) === select.value;
-        });
-    });
-
-    var redraw = function (scroll) {
-        if (!$.fn.DataTable.isDataTable(table)) return;
-        $(table).DataTable().page('first').draw();
-        if (scroll) table.scrollIntoView({behavior: 'smooth', block: 'start'});
+    var form = document.getElementById('sa-list-form');
+    if (!form) return;
+    var cardInput = form.querySelector('input[name="card"]');
+    var go = function () {
+        var pg = form.querySelector('input[name="pg"]');
+        if (pg) pg.value = '1';
+        form.submit();
     };
-    var applyCard = function (filter) {
-        // While the cards are being edited, a click does not filter.
-        if (document.body.classList.contains('dash-editing')) return;
-        current = (filter === 'all' || filter === current) ? 'all' : filter;
-        boxes.forEach(function (box) {
-            var on = current !== 'all' && box.getAttribute('data-filter') === current;
-            box.classList.toggle('active', on);
-            box.setAttribute('aria-pressed', on ? 'true' : 'false');
-            var hint = box.querySelector('.sa-filter-hint');
-            // No extra text under the number: the green border shows the card is filtering (it kept the card from growing taller).
-            if (hint) hint.textContent = '';
-        });
-        redraw(current !== 'all');
-    };
-    boxes.forEach(function (box) {
-        box.addEventListener('click', function () { applyCard(box.getAttribute('data-filter')); });
+    document.querySelectorAll('.sa-filter-card').forEach(function (box) {
+        var apply = function () {
+            // While the cards are being edited, a click does not filter.
+            if (document.body.classList.contains('dash-editing')) return;
+            var filter = box.getAttribute('data-filter');
+            cardInput.value = (filter === 'all' || filter === cardInput.value) ? 'all' : filter;
+            go();
+        };
+        box.addEventListener('click', apply);
         box.addEventListener('keydown', function (event) {
-            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); applyCard(box.getAttribute('data-filter')); }
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); apply(); }
         });
     });
-    selects.forEach(function (select) {
-        select.addEventListener('change', function () {
-            select.classList.toggle('border-primary', select.value !== '');
-            redraw(false);
-        });
+    form.querySelectorAll('select').forEach(function (select) {
+        select.addEventListener('change', go);
     });
     var clear = document.getElementById('sa-filter-clear');
     if (clear) clear.addEventListener('click', function () {
-        selects.forEach(function (select) { select.value = ''; select.classList.remove('border-primary'); });
-        if (current !== 'all') applyCard('all'); else redraw(false);
+        window.location.href = clear.getAttribute('data-href');
     });
 });
 </script>
@@ -1884,31 +1947,48 @@ document.addEventListener('DOMContentLoaded', function () {
 
     <div class="card-body">
         <?php // Company list filters (combined with the summary card filter above). ?>
-        <div class="form-row align-items-end sa-list-filters mb-2">
-            <div class="col-6 col-md-3 mb-2">
+        <form method="get" id="sa-list-form" class="form-row align-items-end sa-list-filters mb-2" data-no-ajax="true">
+            <input type="hidden" name="card" value="<?= htmlspecialchars($sa_list['card']) ?>">
+            <input type="hidden" name="pg" value="1">
+            <div class="col-6 col-md-2 mb-2">
                 <label class="small text-muted mb-1" for="sa-filter-type">Company Type</label>
-                <select id="sa-filter-type" class="form-control form-control-sm sa-list-filter" data-attr="data-type">
+                <select id="sa-filter-type" name="type" class="form-control form-control-sm<?= $sa_list['type'] !== '' ? ' border-primary' : '' ?>">
                     <option value="">All types</option>
                     <?php foreach (company_type_options() as $type_key => $type_label) { ?>
-                    <option value="<?= htmlspecialchars($type_key) ?>"><?= htmlspecialchars($type_label) ?></option>
+                    <option value="<?= htmlspecialchars($type_key) ?>"<?= $sa_list['type'] === (string)$type_key ? ' selected' : '' ?>><?= htmlspecialchars($type_label) ?></option>
                     <?php } ?>
                 </select>
             </div>
-            <?php foreach (['data-mb' => 'Multi Branch', 'data-br' => 'Bill Reminder', 'data-eshop' => 'E-shop'] as $sa_filter_attr => $sa_filter_label) { ?>
+            <?php foreach (['mb' => 'Multi Branch', 'br' => 'Bill Reminder', 'eshop' => 'E-shop'] as $sa_filter_key => $sa_filter_label) { ?>
             <div class="col-6 col-md-2 mb-2">
-                <label class="small text-muted mb-1" for="sa-filter-<?= htmlspecialchars(substr($sa_filter_attr, 5)) ?>"><?= htmlspecialchars($sa_filter_label) ?></label>
-                <select id="sa-filter-<?= htmlspecialchars(substr($sa_filter_attr, 5)) ?>" class="form-control form-control-sm sa-list-filter" data-attr="<?= htmlspecialchars($sa_filter_attr) ?>">
+                <label class="small text-muted mb-1" for="sa-filter-<?= $sa_filter_key ?>"><?= htmlspecialchars($sa_filter_label) ?></label>
+                <select id="sa-filter-<?= $sa_filter_key ?>" name="<?= $sa_filter_key ?>" class="form-control form-control-sm<?= $sa_list[$sa_filter_key] !== '' ? ' border-primary' : '' ?>">
                     <option value="">All</option>
-                    <option value="1">Active</option>
-                    <option value="0">Inactive</option>
+                    <option value="1"<?= $sa_list[$sa_filter_key] === '1' ? ' selected' : '' ?>>Active</option>
+                    <option value="0"<?= $sa_list[$sa_filter_key] === '0' ? ' selected' : '' ?>>Inactive</option>
                 </select>
             </div>
             <?php } ?>
-            <div class="col-auto mb-2">
-                <button type="button" class="btn btn-sm btn-outline-secondary sa-filter-reset" id="sa-filter-clear" title="Reset filters" aria-label="Reset filters"><i class="fas fa-undo-alt"></i></button>
+            <div class="col-6 col-md-1 mb-2">
+                <label class="small text-muted mb-1" for="sa-filter-per">Show</label>
+                <select id="sa-filter-per" name="per" class="form-control form-control-sm">
+                    <?php foreach ([10, 25, 50, 100] as $sa_per) { ?>
+                    <option value="<?= $sa_per ?>"<?= $sa_list['per'] === $sa_per ? ' selected' : '' ?>><?= $sa_per ?></option>
+                    <?php } ?>
+                </select>
             </div>
-        </div>
-        <table data-no-quick-load id="example1" class="table table-bordered table-hover sa-company-table">
+            <div class="col-12 col-md mb-2">
+                <label class="small text-muted mb-1" for="sa-filter-q">Search</label>
+                <div class="input-group input-group-sm">
+                    <input type="search" id="sa-filter-q" name="q" value="<?= htmlspecialchars($sa_list['q']) ?>" class="form-control" placeholder="Name, email, phone or ID">
+                    <div class="input-group-append"><button type="submit" class="btn btn-primary" title="Search"><i class="fas fa-search"></i></button></div>
+                </div>
+            </div>
+            <div class="col-auto mb-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary sa-filter-reset" id="sa-filter-clear" data-href="<?= htmlspecialchars(app_path('super_admin/index.php')) ?>" title="Reset filters" aria-label="Reset filters"><i class="fas fa-undo-alt"></i></button>
+            </div>
+        </form>
+        <div class="table-responsive"><table data-no-quick-load id="sa-company-list" class="table table-bordered table-hover sa-company-table">
             <thead>
                 <tr>
                     <th>Company</th>
@@ -2173,7 +2253,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                     <i class="fas fa-save mr-1"></i> Save Reminder
                                 </button>
                             </form>
-                            <?php $company_shop = eshop_company_settings($conn, (int)$row['id']); ?>
+                            <?php $company_shop = $sa_row_shop; ?>
                             <form method="post" action="eshop.php" class="sa-panel">
                                 <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
                                 <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['eshop_csrf']) ?>">
@@ -2506,8 +2586,33 @@ document.addEventListener('DOMContentLoaded', function () {
                         </td>
                     </tr>
                 <?php } ?>
+                <?php if (!$sa_page_ids) { ?>
+                    <tr><td colspan="5" class="text-center text-muted py-4">No company found.</td></tr>
+                <?php } ?>
             </tbody>
-        </table>
+        </table></div>
+        <?php
+        $sa_from = $sa_list['total'] ? ($sa_list['pg'] - 1) * $sa_list['per'] + 1 : 0;
+        $sa_to = min($sa_list['total'], $sa_list['pg'] * $sa_list['per']);
+        ?>
+        <div class="d-flex flex-wrap justify-content-between align-items-center mt-2">
+            <div class="text-muted small mb-2">Showing <?= $sa_from ?> to <?= $sa_to ?> of <?= $sa_list['total'] ?> companies</div>
+            <?php if ($sa_list['pages'] > 1) { ?>
+            <ul class="pagination pagination-sm mb-2">
+                <li class="page-item<?= $sa_list['pg'] <= 1 ? ' disabled' : '' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => max(1, $sa_list['pg'] - 1)])) ?>">Previous</a></li>
+                <?php
+                $sa_last_shown = 0;
+                for ($sa_p = 1; $sa_p <= $sa_list['pages']; $sa_p++) {
+                    if ($sa_p !== 1 && $sa_p !== $sa_list['pages'] && abs($sa_p - $sa_list['pg']) > 2) continue;
+                    if ($sa_last_shown && $sa_p > $sa_last_shown + 1) { ?>
+                <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
+                    <?php } $sa_last_shown = $sa_p; ?>
+                <li class="page-item<?= $sa_p === $sa_list['pg'] ? ' active' : '' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => $sa_p])) ?>"><?= $sa_p ?></a></li>
+                <?php } ?>
+                <li class="page-item<?= $sa_list['pg'] >= $sa_list['pages'] ? ' disabled' : '' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => min($sa_list['pages'], $sa_list['pg'] + 1)])) ?>">Next</a></li>
+            </ul>
+            <?php } ?>
+        </div>
     </div>
 </div>
 

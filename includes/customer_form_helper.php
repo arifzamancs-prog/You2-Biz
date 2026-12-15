@@ -174,11 +174,21 @@ function customer_form_delete_document($path)
  * Uploaded customer documents of every company: [company_id => ['count', 'bytes',
  * 'types' => [EXT => ['count', 'bytes']]]]. Read from the upload folder (doc_<company>_...).
  */
-function customer_form_document_usage()
+function customer_form_document_usage($company_ids = null)
 {
     $usage = [];
     $dir = dirname(__DIR__) . '/uploads/customer_form';
-    $files = is_dir($dir) ? (glob($dir . '/doc_*') ?: []) : [];
+    $files = [];
+    if(is_dir($dir)){
+        if(is_array($company_ids)){
+            // Only these companies (the Super Admin list page shown), not the whole folder.
+            foreach($company_ids as $company_id){
+                $files = array_merge($files, glob($dir . '/doc_' . (int)$company_id . '_*') ?: []);
+            }
+        }else{
+            $files = glob($dir . '/doc_*') ?: [];
+        }
+    }
     foreach($files as $full){
         if(!is_file($full) || !preg_match('/^doc_(\d+)_/', basename($full), $m)) continue;
         $company_id = (int)$m[1];

@@ -324,12 +324,26 @@ function ensure_all_admin_invoice_charges($conn)
 {
     ensure_invoice_charge_columns($conn);
 
+    // Only companies still missing a default charge (one grouped query instead of
+    // four lookups for every company on each Super Admin page load).
+    $names = [];
+    foreach(default_invoice_charges() as $charge){
+        $names[] = "'" . mysqli_real_escape_string($conn, $charge[0]) . "'";
+    }
+    $name_list = implode(',', $names);
+    $needed = count($names);
     $result = mysqli_query(
         $conn,
-        "SELECT id
-         FROM users
-         WHERE role='admin'"
+        "SELECT u.id
+         FROM users u
+         LEFT JOIN invoice_charge_types c
+            ON c.user_id = u.id
+            AND c.charge_name IN ({$name_list})
+         WHERE u.role='admin'
+         GROUP BY u.id
+         HAVING COUNT(DISTINCT c.charge_name) < {$needed}"
     );
+    if(!$result) return;
 
     while($row = mysqli_fetch_assoc($result)){
         ensure_default_invoice_charges($conn, (int)$row['id']);

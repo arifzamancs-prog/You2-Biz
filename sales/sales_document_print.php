@@ -208,6 +208,7 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
 
     <?php if (trim((string)$doc['notes']) !== '') { ?><div class="notes"><?= htmlspecialchars(trim((string)$doc['notes'])); ?></div><?php } ?>
 
+    <div class="print-end">
     <div class="sign">
         <?php if ($is_quotation) { ?>
             <div<?= invoice_pad_ui_part_attr($pad_ui, 'sign1'); ?>>Company Signature</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign2'); ?>>Authorized Signature</div>
@@ -216,6 +217,7 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
         <?php } ?>
     </div>
     <div class="powered"<?= invoice_pad_ui_part_attr($pad_ui, 'powered'); ?>><?= function_exists('printing_powered_by_html') ? printing_powered_by_html() : 'Powered by You2 Technologies'; ?></div>
+    </div>
 </div>
 </main>
 <?= invoice_pad_ui_script($pad_ui); ?>

@@ -10,7 +10,7 @@
 
     function companyTable() {
         var row = document.querySelector('tr[data-company-id]');
-        return row ? row.closest('table') : document.getElementById('example1');
+        return row ? row.closest('table') : document.getElementById('sa-company-list');
     }
 
     function notify(text, ok) {
@@ -124,7 +124,7 @@
         buttons.forEach(function (button) { button.disabled = true; });
         form.style.opacity = '0.6';
 
-        fetch(form.getAttribute('action') || window.location.pathname, {method: 'POST', body: data, credentials: 'same-origin'})
+        fetch(form.getAttribute('action') || (window.location.pathname + window.location.search), {method: 'POST', body: data, credentials: 'same-origin'})
             .then(function (response) {
                 if (!response.ok) throw new Error('HTTP ' + response.status);
                 return response.text();

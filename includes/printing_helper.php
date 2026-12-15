@@ -1291,7 +1291,7 @@ function printing_fit_one_page_html($selector, $area, $use_area_width = true, $m
         . 'var probe=document.createElement("div");probe.style.cssText="position:absolute;visibility:hidden;width:100mm;height:1px;";'
         . 'document.body.appendChild(probe);var pxPerMm=probe.getBoundingClientRect().width/100;probe.parentNode.removeChild(probe);'
         . 'var saved=page.getAttribute("style");'
-        . 'page.style.minHeight="0";page.style.margin="0";page.style.boxShadow="none";'
+        . 'page.style.minHeight="0";page.style.margin="0";page.style.boxShadow="none";page.style.flex="none";'
         . 'if(c.useAreaWidth){page.style.width=c.width+"mm";page.style.maxWidth="none";page.style.padding="0";}'
         . 'var width=page.getBoundingClientRect().width,height=page.scrollHeight;'
         . 'if(saved===null){page.removeAttribute("style");}else{page.setAttribute("style",saved);}'

@@ -96,6 +96,11 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
 @page{size:<?= $ui['sheet']['w']; ?>mm <?= $ui['sheet']['h']; ?>mm;margin:0}
 .page{position:relative;padding:<?= $ui['box']['top']; ?>mm <?= $ui['box']['side']; ?>mm <?= $ui['box']['bottom']; ?>mm;overflow:hidden}
 .page-body{position:relative;z-index:1}
+/* Signatures, thank-you and powered-by sit at the foot of the sheet whatever the content's
+   length, so objects (logos, seals) placed on them stay on them on every invoice. */
+.page{display:flex;flex-direction:column;min-height:<?= $ui['sheet']['h']; ?>mm}
+.page-body{flex:1 0 auto;display:flex;flex-direction:column}
+.page-body>.print-end{margin-top:auto}
 .inv-pad-layer{position:absolute;left:0;top:0;width:<?= $ui['sheet']['w']; ?>mm;height:<?= $ui['sheet']['h']; ?>mm;z-index:0;pointer-events:none}
 .inv-pad-bg{position:absolute;left:0;top:0;width:100%;height:100%;display:block}
 .inv-pad-obj{position:absolute;display:block}
@@ -104,7 +109,7 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
 .inv-box-text{min-height:1.5em;padding:1px 3px;outline:none}
 .inv-box-text p{margin:0}
 @media print{
-    .page{padding:<?= $ui['box']['top']; ?>mm <?= $ui['box']['side']; ?>mm <?= $ui['box']['bottom']; ?>mm !important;width:<?= $ui['sheet']['w']; ?>mm !important;min-height:<?= $ui['sheet']['h']; ?>mm !important;overflow:visible}
+    .page{padding:<?= $ui['box']['top']; ?>mm <?= $ui['box']['side']; ?>mm <?= $ui['box']['bottom']; ?>mm !important;width:<?= $ui['sheet']['w']; ?>mm !important;min-height:<?= $ui['sheet']['h']; ?>mm !important;overflow:visible;display:flex !important}
     /* Fixed: the pad and its objects are behind every printed page. */
     .inv-pad-layer{position:fixed}
 }
@@ -153,7 +158,8 @@ button.inv-btn:disabled{opacity:.5;cursor:default}
 .inv-fmt{min-width:30px;padding:6px 8px}
 .inv-size{border:1px solid #cbd5e1;border-radius:4px;background:#fff;color:#1f2937;font:13px Arial,Helvetica,sans-serif;padding:5px 6px;height:31px}
 .inv-resize{right:-9px;bottom:-9px;cursor:nwse-resize}
-@media print{.inv-set{display:none !important}}
+/* Buttons (Print, Settings) and the settings panel never print. */
+@media print{.inv-set,.toolbar,.inv-btn{display:none !important}}
 </style>
 <?php }
     return ob_get_clean();
