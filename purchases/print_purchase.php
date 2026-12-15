@@ -7,6 +7,7 @@ require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/supplier_helper.php';
 require_once '../includes/vendor_due_helper.php';
+require_once '../includes/invoice_pad_ui.php';
 
 $user_id = (int)$_SESSION['user_id'];
 $purchase_id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
@@ -162,6 +163,23 @@ $show_general_company_logo = $general_printing && should_print_company_logo($con
 $show_pos_company_logo = should_print_company_logo($conn) && $company_logo_url !== '';
 $show_general_company_seal = $general_printing && should_print_company_seal($conn) && $company_seal_url !== '';
 $show_purchase_barcode = should_print_invoice_barcode($conn);
+// Purchase Settings (General A4 print): own pad, objects, moveable text, seal, Purchase block and
+// status badge, as on sales invoices.
+$purchase_pad_ui = invoice_pad_ui(
+    $conn, $user_id, 'purchase', $general_printing || $custom_printing,
+    $custom_printing
+        ? ['top' => round((float)$custom_top_margin * 25.4, 1), 'side' => 18, 'bottom' => 22]
+        : ['top' => $use_general_top_margin ? round($general_top_margin * 25.4, 1) : 22, 'side' => 18, 'bottom' => 22],
+    array_filter(['seal' => $show_general_company_seal ? $company_seal_url : '']),
+    // Custom Size: the sheet is the custom paper.
+    $custom_printing ? ['w' => (float)$custom_size['width'] * 25.4, 'h' => (float)$custom_size['height'] * 25.4] : ['w' => 210, 'h' => 297]
+);
+if($purchase_pad_ui['image']){
+    // The pad already carries the company header.
+    $show_company_profile = false;
+    $invoice_header_url = '';
+}
+$grid_company_seal = $show_general_company_seal && !invoice_pad_ui_stamp_on_sheet($purchase_pad_ui, 'seal');
 
 function purchase_print_datetime_display($purchase)
 {
@@ -587,7 +605,6 @@ body{
 }
 
 .topbar{
-    border-bottom:2px solid #111827;
     display:flex;
     justify-content:space-between;
     gap:24px;
@@ -604,6 +621,8 @@ body{
 .muted{
     color:#5f6b7a;
 }
+
+.header-line{border-top:2px solid #111827;height:0;padding-bottom:6px;margin-bottom:-6px}
 
 .invoice-title{
     text-align:right;
@@ -638,7 +657,9 @@ body{
 }
 
 .invoice-meta{
-    text-align:right;
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
 }
 
 .invoice-title h2{
@@ -863,20 +884,27 @@ td{
     }
 }
 </style>
+<?= invoice_pad_ui_head($purchase_pad_ui); ?>
+<?php if(!$purchase_pad_ui['on']){ ?>
 <?= printing_fit_one_page_html('.page', printing_fit_area_mm($conn)); ?>
+<?php } ?>
 </head>
 
 <body>
 
 <div class="toolbar">
+    <?= invoice_pad_ui_button($purchase_pad_ui); ?>
     <button class="btn" onclick="window.print()">Print Purchase</button>
 </div>
+<?= invoice_pad_ui_panel($purchase_pad_ui); ?>
 
 <main class="page">
+<?= invoice_pad_ui_layer($purchase_pad_ui); ?>
+<div class="page-body">
 
     <section class="topbar">
         <?php if($show_company_profile){ ?>
-        <div class="company">
+        <div class="company"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'company'); ?>>
             <div class="company-head">
                 <?php if($show_general_company_logo){ ?>
                     <img
@@ -909,13 +937,13 @@ td{
             <?php } ?>
         </div>
         <?php }elseif($invoice_header_url !== ''){ ?>
-        <div class="invoice-header-image"><img src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Header"></div>
+        <div class="invoice-header-image"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'header', true); ?>><img src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Header"<?= invoice_pad_ui_part_img_style($purchase_pad_ui, 'header'); ?>></div>
         <?= print_invoice_header_fit_script('.invoice-header-image', '.topbar', '.invoice-title'); ?>
         <?php } ?>
 
-        <div class="invoice-title">
+        <div class="invoice-title"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'title'); ?>>
             <h2>Purchase</h2>
-            <div class="muted">Purchase No</div>
+            <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($purchase['purchase_date'] ?? '')); ?></strong></div>
             <strong><?= htmlspecialchars($purchase['purchase_no']); ?></strong>
             <?php if($show_purchase_barcode){ ?>
             <div class="invoice-barcode-wrap">
@@ -925,10 +953,12 @@ td{
         </div>
 
     </section>
+    <?php // The line under the header: its own part, so Move Objects can move / resize it. ?>
+    <div class="header-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'hline'); ?>></div>
 
     <section class="info-grid">
 
-        <div class="panel">
+        <div class="panel"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'billto'); ?>>
             <div class="panel-title"><?= supplier_display_text('Supplier'); ?></div>
 
             <div class="line">
@@ -947,10 +977,9 @@ td{
             </div>
         </div>
 
+        <?php // Paid / Due status: right of the vendor box, level with its middle. ?>
         <div class="invoice-meta">
-            <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($purchase['purchase_date'] ?? '')); ?></strong></div>
-            <br>
-            <span class="status <?= $status_class[$purchase_status]; ?>">
+            <span class="status <?= $status_class[$purchase_status]; ?>"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'status'); ?>>
                 <?= $status_label[$purchase_status]; ?>
             </span>
         </div>
@@ -1032,27 +1061,32 @@ td{
     </section>
     <?php } ?>
 
-    <?php if($show_general_company_seal){ ?>
+    <?php if($grid_company_seal){ ?>
     <section class="stamp-grid">
         <div class="stamp-card">
-            <img src="<?= htmlspecialchars($company_seal_url); ?>" alt="Company Seal">
+            <img src="<?= htmlspecialchars($company_seal_url); ?>" alt="Company Seal" data-stamp="seal">
         </div>
     </section>
     <?php } ?>
 
     <div class="print-end">
     <section class="signatures">
-        <div class="signature-line">Supplier Signature</div>
-        <div class="signature-line">Authorized Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'sign1'); ?>>Supplier Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'sign2'); ?>>Authorized Signature</div>
     </section>
 
+    <?php // Thank-you note and Powered by: moved together as one part. ?>
+    <div<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'thanks'); ?>>
     <div class="footer-note">
         <?= htmlspecialchars(print_thanks_text($conn)); ?>
     </div>
 
 <?= printing_powered_by_html(); ?>
     </div>
+    </div>
+</div>
 </main>
+<?= invoice_pad_ui_script($purchase_pad_ui); ?>
 
 </body>
 </html>

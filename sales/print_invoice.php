@@ -10,6 +10,7 @@ require_once '../includes/super_admin_config.php';
 require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/service_warranty_helper.php';
 require_once '../includes/invoice_pad_ui.php';
+require_once '../includes/sales_document_helper.php';
 
 $user_id = (int)$_SESSION['user_id'];
 ensure_invoice_posting_columns($conn);
@@ -556,15 +557,21 @@ $show_general_paid_seal = $general_printing && should_print_paid_seal($conn) && 
 // objects (seal, signature…) placed by mouse. Then the sheet prints edge to edge (@page margin 0)
 // and the invoice keeps clear of the pad's printed parts (Pad Print's Writing space).
 $invoice_pad_ui = invoice_pad_ui(
-    $conn, $user_id, 'invoice', $general_printing && !$custom_printing,
-    ['top' => $use_general_top_margin ? round($general_top_margin * 25.4, 1) : 22, 'side' => 18, 'bottom' => 22],
-    array_filter(['seal' => $show_general_company_seal ? $company_seal_url : '', 'paid' => $show_general_paid_seal ? $paid_seal_url : ''])
+    $conn, $user_id, 'invoice', $general_printing || $custom_printing,
+    $custom_printing
+        ? ['top' => round((float)$custom_top_margin * 25.4, 1), 'side' => 18, 'bottom' => 22]
+        : ['top' => $use_general_top_margin ? round($general_top_margin * 25.4, 1) : 22, 'side' => 18, 'bottom' => 22],
+    array_filter(['seal' => $show_general_company_seal ? $company_seal_url : '', 'paid' => $show_general_paid_seal ? $paid_seal_url : '']),
+    // Custom Size: the sheet is the custom paper.
+    $custom_printing ? ['w' => (float)$custom_size['width'] * 25.4, 'h' => (float)$custom_size['height'] * 25.4] : ['w' => 210, 'h' => 297]
 );
 if($invoice_pad_ui['image']){
     // The pad already carries the company header.
     $show_company_profile = false;
     $invoice_header_url = '';
 }
+// Sales Invoice block and Paid badge can be moved with Move Objects (nothing else moves).
+$invoice_part_style = fn($key) => invoice_pad_ui_part_attr($invoice_pad_ui, $key);
 $grid_company_seal = $show_general_company_seal && !invoice_pad_ui_stamp_on_sheet($invoice_pad_ui, 'seal');
 $grid_paid_seal = $show_general_paid_seal && !invoice_pad_ui_stamp_on_sheet($invoice_pad_ui, 'paid');
 
@@ -976,7 +983,6 @@ body{
 }
 
 .topbar{
-    border-bottom:2px solid #111827;
     display:flex;
     justify-content:space-between;
     gap:24px;
@@ -993,6 +999,8 @@ body{
 .muted{
     color:#5f6b7a;
 }
+
+.header-line{border-top:2px solid #111827;height:0;padding-bottom:6px;margin-bottom:-6px}
 
 .invoice-title{
     text-align:right;
@@ -1027,7 +1035,9 @@ body{
 }
 
 .invoice-meta{
-    text-align:right;
+    display:flex;
+    align-items:center;
+    justify-content:flex-end;
 }
 
 .invoice-title h2{
@@ -1280,7 +1290,7 @@ window.addEventListener('load', function () {
 
     <section class="topbar">
         <?php if($show_company_profile){ ?>
-        <div class="company">
+        <div class="company"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'company'); ?>>
             <div class="company-head">
                 <?php if($show_general_company_logo){ ?>
                     <img
@@ -1313,14 +1323,17 @@ window.addEventListener('load', function () {
             <?php } ?>
         </div>
         <?php }elseif($invoice_header_url !== ''){ ?>
-        <div class="invoice-header-image"><img src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Invoice Header"></div>
+        <div class="invoice-header-image"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'header', true); ?>><img src="<?= htmlspecialchars($invoice_header_url); ?>" alt="Invoice Header"<?= invoice_pad_ui_part_img_style($invoice_pad_ui, 'header'); ?>></div>
         <?= print_invoice_header_fit_script('.invoice-header-image', '.topbar', '.invoice-title'); ?>
         <?php } ?>
 
-        <div class="invoice-title">
+        <div class="invoice-title"<?= $invoice_part_style('title'); ?>>
             <h2>Sales Invoice</h2>
-            <div class="muted">Invoice No</div>
+            <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($invoice['invoice_date'] ?? '')); ?></strong></div>
             <strong><?= htmlspecialchars($invoice['invoice_no']); ?></strong>
+            <?php if(($invoice_challan_no = sales_document_invoice_challan_no($conn, $user_id, $invoice_id)) !== ''){ ?>
+            <div><span class="muted">Ref :</span> <strong><?= htmlspecialchars($invoice_challan_no); ?></strong></div>
+            <?php } ?>
             <?php if($show_invoice_barcode){ ?>
             <div class="invoice-barcode-wrap">
                 <?= printing_invoice_barcode_html($invoice['invoice_no'], 1, 40); ?>
@@ -1329,10 +1342,12 @@ window.addEventListener('load', function () {
         </div>
 
     </section>
+    <?php // The line under the header: its own part, so Move Objects can move / resize it. ?>
+    <div class="header-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'hline'); ?>></div>
 
     <section class="info-grid">
 
-        <div class="panel">
+        <div class="panel"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'billto'); ?>>
             <div class="panel-title">Bill To</div>
 
             <div class="line">
@@ -1351,11 +1366,10 @@ window.addEventListener('load', function () {
             </div>
         </div>
 
+        <?php // Paid / Due status: right of Bill To, level with the middle of its box. ?>
         <div class="invoice-meta">
-            <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($invoice['invoice_date'] ?? '')); ?></strong></div>
             <?php if(!$is_eshop_invoice){ ?>
-            <br>
-            <span class="status <?= $status_class[$invoice['payment_status']] ?? 'status-due'; ?>">
+            <span class="status <?= $status_class[$invoice['payment_status']] ?? 'status-due'; ?>"<?= $invoice_part_style('status'); ?>>
                 <?= $status_label[$invoice['payment_status']] ?? 'Due'; ?>
             </span>
             <?php } ?>
@@ -1485,17 +1499,20 @@ window.addEventListener('load', function () {
 
     <div class="print-end">
     <section class="signatures">
-        <div class="signature-line">Customer Signature</div>
-        <div class="signature-line">Authorized Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign1'); ?>>Customer Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign2'); ?>>Authorized Signature</div>
     </section>
 
     <?= print_promo_html($conn); ?>
 
+    <?php // Thank-you note and Powered by: moved together as one part. ?>
+    <div<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'thanks'); ?>>
     <div class="footer-note">
         <?= htmlspecialchars(print_thanks_text($conn)); ?>
     </div>
 
 <?= printing_powered_by_html(); ?>
+    </div>
     </div>
 </div>
 </main>

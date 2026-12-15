@@ -12,7 +12,7 @@ require_once __DIR__ . '/printing_helper.php';
 require_once __DIR__ . '/pad_print_helper.php';
 
 const INVOICE_PAD_MAX_OBJECTS = 10;
-const INVOICE_PAD_KINDS = ['invoice', 'quotation', 'challan'];
+const INVOICE_PAD_KINDS = ['invoice', 'quotation', 'challan', 'purchase'];
 
 function invoice_pad_kind($kind)
 {
@@ -99,9 +99,9 @@ function invoice_pad_clean_objects($company_id, array $list, $kind = 'invoice')
         $clean[] = [
             'file' => $file,
             'url' => printing_file_url($file),
-            'x' => $num('x', -100, 210, 85),
-            'y' => $num('y', -100, 297, 120),
-            'w' => $num('w', 5, 210, 40),
+            'x' => $num('x', -100, 400, 85),
+            'y' => $num('y', -100, 600, 120),
+            'w' => $num('w', 5, 400, 40),
         ];
         if (count($clean) >= INVOICE_PAD_MAX_OBJECTS) break;
     }
@@ -134,11 +134,17 @@ function invoice_pad_clean_stamps($list)
 {
     $clean = [];
     if (!is_array($list)) return $clean;
-    foreach (['seal', 'paid'] as $key) {
+    // title: the Sales Invoice block (no, date, barcode); status: the Paid / Due badge (x, y: their
+    // shift from their own place).
+    // header: the header banner (shifted like title, w = its width).
+    // company: the company header (logo, name, address), scaled like title.
+    // sign1-3: the signature lines; thanks: the thank-you note with Powered by; powered: Powered by
+    // alone (Quotation / Challan).
+    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2'] as $key) {
         $item = $list[$key] ?? null;
         if (!is_array($item)) continue;
         $num = fn($k, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$k] ?? null) ? (float)$item[$k] : $default)), 1);
-        $clean[$key] = ['x' => $num('x', -100, 210, 40), 'y' => $num('y', -100, 297, 200), 'w' => $num('w', 5, 210, 30)];
+        $clean[$key] = ['x' => $num('x', in_array($key, ['seal', 'paid'], true) ? -100 : -200, 400, 40), 'y' => $num('y', in_array($key, ['seal', 'paid'], true) ? -100 : -300, 600, 200), 'w' => $num('w', 5, 400, 30)];
     }
     return $clean;
 }

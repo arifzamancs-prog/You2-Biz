@@ -294,21 +294,44 @@ function sales_document_from_invoice($conn, $user_id, $invoice_id)
  * waits for its product details to load, then takes the quotation's price. Nothing is saved: the
  * invoice is checked and saved as usual.
  */
+// Links a saved invoice to the challan it was made from (only a challan not linked yet).
+function sales_document_link_challan_invoice($conn, $user_id, $challan_id, $invoice_id)
+{
+    if ((int)$challan_id <= 0 || (int)$invoice_id <= 0) return;
+    $stmt = mysqli_prepare($conn, "UPDATE sales_documents SET invoice_id=? WHERE id=? AND user_id=? AND doc_type='challan' AND invoice_id=0");
+    $invoice_id = (int)$invoice_id; $challan_id = (int)$challan_id; $user_id = (int)$user_id;
+    mysqli_stmt_bind_param($stmt, 'iii', $invoice_id, $challan_id, $user_id);
+    mysqli_stmt_execute($stmt);
+}
+
+// The challan an invoice was made from (its no is the invoice's Ref), or ''.
+function sales_document_invoice_challan_no($conn, $user_id, $invoice_id)
+{
+    $table = mysqli_query($conn, "SHOW TABLES LIKE 'sales_documents'");
+    if (!$table || mysqli_num_rows($table) === 0) return '';
+    $row = mysqli_fetch_row(mysqli_query($conn, "SELECT doc_no FROM sales_documents WHERE user_id=" . (int)$user_id . " AND doc_type='challan' AND invoice_id=" . (int)$invoice_id . " ORDER BY id LIMIT 1"));
+    return (string)($row[0] ?? '');
+}
+
 function sales_document_invoice_prefill_script(array $doc)
 {
+    $is_challan = ($doc['doc_type'] ?? '') === 'challan';
     $data = [
         'no' => (string)$doc['doc_no'],
+        'kind' => $is_challan ? 'challan' : 'quotation',
+        'id' => (int)$doc['id'],
         'customer' => ['id' => (int)$doc['customer_id'], 'name' => (string)$doc['customer_name'], 'phone' => (string)$doc['customer_phone'], 'address' => (string)($doc['customer_address'] ?? '')],
-        'lines' => array_map(fn($i) => ['product_id' => (int)$i['product_id'], 'variant' => (string)$i['variant_name'], 'qty' => (float)$i['quantity'], 'price' => (float)$i['unit_price'], 'discount' => (float)$i['discount']], $doc['items'] ?? []),
+        // A challan has no prices: the products keep their own sale price.
+        'lines' => array_map(fn($i) => ['product_id' => (int)$i['product_id'], 'variant' => (string)$i['variant_name'], 'qty' => (float)$i['quantity'], 'price' => $is_challan ? null : (float)$i['unit_price'], 'discount' => $is_challan ? 0 : (float)$i['discount']], $doc['items'] ?? []),
         'charges' => array_map(fn($c) => ['id' => (int)$c['charge_id'], 'value' => (float)$c['input_value']], $doc['charges'] ?? []),
-        'notes' => trim('Quotation ' . $doc['doc_no'] . (trim((string)$doc['notes']) !== '' ? ' - ' . trim((string)$doc['notes']) : '')),
+        'notes' => $is_challan ? trim((string)$doc['notes']) : trim('Quotation ' . $doc['doc_no'] . (trim((string)$doc['notes']) !== '' ? ' - ' . trim((string)$doc['notes']) : '')),
     ];
     return '<script>
 $(window).on("load", function(){
     var q = ' . json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
     var table = $("#productTable tbody");
     if(!table.length) return;
-    $("<div class=\"alert alert-info py-2 mb-2\">").text("Filled from quotation " + q.no + ". Check and save the invoice.").insertBefore($("#productTable").closest(".table-responsive").length ? $("#productTable").closest(".table-responsive") : $("#productTable"));
+    $("<div class=\"alert alert-info py-2 mb-2\">").text("Filled from " + q.kind + " " + q.no + ". Check and save the invoice." + (q.kind === "challan" ? " Ref: " + q.no + "." : "")).insertBefore($("#productTable").closest(".table-responsive").length ? $("#productTable").closest(".table-responsive") : $("#productTable"));
 
     // Customer: the registered one, or the instant customer\'s name, phone and address.
     if(q.customer.id > 0){
@@ -321,10 +344,13 @@ $(window).on("load", function(){
         $("[name=customer_address]").val(q.customer.address);
     }
     $("textarea[name=notes]").val(q.notes);
+    // Challan: saved with the invoice, which is then linked to it (Ref on the print).
+    if(q.kind === "challan") $("<input type=\"hidden\" name=\"from_challan_id\">").val(q.id).appendTo(table.closest("form"));
 
     // The quotation\'s per-unit discount goes into the first "less" product charge (a percent is
     // worked out from the price); without one, the price itself is lowered by it.
     function setDiscount(row, line){
+        if(line.price === null) return;
         var price = line.price, box = row.find(".item-charge[data-charge-type=less]").first();
         row.find(".item-charge").each(function(){ $(this).val("0.00"); });
         if(line.discount > 0 && box.length){

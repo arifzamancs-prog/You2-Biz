@@ -66,7 +66,8 @@ body{margin:0;background:#eef1f5;color:#1f2933;font-family:Arial,Helvetica,sans-
 .toolbar{width:<?= $pos ? '80mm' : '210mm'; ?>;margin:12px auto 0;text-align:right}
 .toolbar button{background:#2563eb;border:0;border-radius:4px;color:#fff;cursor:pointer;font-size:14px;padding:8px 16px}
 .page{width:<?= $pos ? '80mm' : '210mm'; ?>;min-height:<?= $pos ? '0' : '297mm'; ?>;margin:10px auto 20px;background:#fff;padding:<?= $pos ? '4mm' : '14mm 12mm'; ?>;box-shadow:0 2px 12px rgba(0,0,0,.08)}
-.head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;border-bottom:2px solid #111827;padding-bottom:16px}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding-bottom:16px}
+.header-line{border-top:2px solid #111827;height:0;padding-bottom:6px;margin-bottom:-6px}
 .company{display:flex;gap:12px;align-items:center}
 .company img{max-height:60px;max-width:110px;object-fit:contain}
 .company h1{margin:0 0 4px;font-size:22px}
@@ -116,7 +117,7 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
 <div class="page-body">
     <section class="head">
         <?php if ($show_profile) { ?>
-        <div class="company">
+        <div class="company"<?= invoice_pad_ui_part_attr($pad_ui, 'company'); ?>>
             <?php if ($show_logo) { ?><img src="<?= htmlspecialchars($company_logo_url); ?>" alt=""><?php } ?>
             <div>
                 <h1><?= htmlspecialchars($account_name); ?></h1>
@@ -126,10 +127,10 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
             </div>
         </div>
         <?php } elseif ($header_url !== '') { ?>
-        <div class="header-image"><img src="<?= htmlspecialchars($header_url); ?>" alt=""></div>
+        <div class="header-image"<?= invoice_pad_ui_part_attr($pad_ui, 'header', true); ?>><img src="<?= htmlspecialchars($header_url); ?>" alt=""<?= invoice_pad_ui_part_img_style($pad_ui, 'header'); ?>></div>
         <?= function_exists('print_invoice_header_fit_script') && !$pos ? print_invoice_header_fit_script('.header-image', '.head', '.title') : ''; ?>
         <?php } ?>
-        <div class="title">
+        <div class="title"<?= invoice_pad_ui_part_attr($pad_ui, 'title'); ?>>
             <h2><?= htmlspecialchars($title); ?></h2>
             <div class="muted"><?= $is_quotation ? 'Quotation No' : 'Challan No'; ?></div>
             <strong><?= htmlspecialchars($doc['doc_no']); ?></strong>
@@ -137,9 +138,11 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
             <?php if ($is_quotation && $doc['valid_until']) { ?><div class="muted">Valid till: <?= htmlspecialchars(app_date($doc['valid_until'])); ?></div><?php } ?>
         </div>
     </section>
+    <?php // The line under the header: its own part, so Move Objects can move / resize it. ?>
+    <div class="header-line"<?= invoice_pad_ui_part_attr($pad_ui, 'hline'); ?>></div>
 
     <section class="boxes">
-        <div class="box">
+        <div class="box"<?= invoice_pad_ui_part_attr($pad_ui, 'billto'); ?>>
             <div class="label"><?= $is_quotation ? 'Quotation For' : 'Deliver To'; ?></div>
             <strong><?= htmlspecialchars($doc['customer_name']); ?></strong>
             <?php if ($doc['customer_phone'] !== '') { ?><div>Phone: <?= htmlspecialchars($doc['customer_phone']); ?></div><?php } ?>
@@ -151,7 +154,7 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
             <?php } ?>
         </div>
         <?php if (!$is_quotation && ($doc['vehicle'] !== '' || $invoice_no !== '')) { ?>
-        <div class="box">
+        <div class="box"<?= invoice_pad_ui_part_attr($pad_ui, 'box2'); ?>>
             <?php if ($invoice_no !== '') { ?><div class="label">Invoice</div><div><?= htmlspecialchars($invoice_no); ?></div><?php } ?>
             <?php if ($doc['vehicle'] !== '') { ?><div class="label" style="margin-top:4px">SCM Name</div><div><?= htmlspecialchars($doc['vehicle']); ?></div><?php } ?>
         </div>
@@ -207,12 +210,12 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
 
     <div class="sign">
         <?php if ($is_quotation) { ?>
-            <div>Company Signature</div><div>Authorized Signature</div>
+            <div<?= invoice_pad_ui_part_attr($pad_ui, 'sign1'); ?>>Company Signature</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign2'); ?>>Authorized Signature</div>
         <?php } else { ?>
-            <div>Received By</div><div>Delivered By</div><div>Authorized Signature</div>
+            <div<?= invoice_pad_ui_part_attr($pad_ui, 'sign1'); ?>>Received By</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign2'); ?>>Delivered By</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign3'); ?>>Authorized Signature</div>
         <?php } ?>
     </div>
-    <div class="powered"><?= function_exists('printing_powered_by_html') ? printing_powered_by_html() : 'Powered by You2 Technologies'; ?></div>
+    <div class="powered"<?= invoice_pad_ui_part_attr($pad_ui, 'powered'); ?>><?= function_exists('printing_powered_by_html') ? printing_powered_by_html() : 'Powered by You2 Technologies'; ?></div>
 </div>
 </main>
 <?= invoice_pad_ui_script($pad_ui); ?>

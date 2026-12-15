@@ -29,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
 }
 
 $branch_sql = function_exists('branch_scope_sql') ? branch_scope_sql($conn, 'sales_documents') : '';
-$stmt = mysqli_prepare($conn, "SELECT id, doc_no, doc_date, customer_name, customer_phone, grand_total, invoice_id, valid_until, created_by_name, (SELECT COUNT(*) FROM sales_document_items i WHERE i.document_id=sales_documents.id) AS item_count, (SELECT COALESCE(SUM(quantity),0) FROM sales_document_items i WHERE i.document_id=sales_documents.id) AS qty_total FROM sales_documents WHERE user_id=? AND doc_type=? {$branch_sql} ORDER BY id DESC");
+$stmt = mysqli_prepare($conn, "SELECT id, doc_no, doc_date, customer_name, customer_phone, grand_total, COALESCE((SELECT inv.id FROM invoices inv WHERE inv.id=sales_documents.invoice_id AND inv.user_id=sales_documents.user_id), 0) AS invoice_id, valid_until, created_by_name, (SELECT COUNT(*) FROM sales_document_items i WHERE i.document_id=sales_documents.id) AS item_count, (SELECT COALESCE(SUM(quantity),0) FROM sales_document_items i WHERE i.document_id=sales_documents.id) AS qty_total FROM sales_documents WHERE user_id=? AND doc_type=? {$branch_sql} ORDER BY id DESC");
 mysqli_stmt_bind_param($stmt, 'is', $user_id, $type);
 mysqli_stmt_execute($stmt);
 $rows = mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
@@ -86,6 +86,9 @@ require_once '../includes/sidebar.php';
                         <?php if ($type === 'quotation' && !is_agent_user()) { ?>
                         <?php // Make the invoice from this quotation (Create Invoice, filled in; saved there as usual). ?>
                         <a href="create_invoice.php?from_quotation=<?= (int)$row['id']; ?>" class="btn btn-primary btn-sm" title="Create Invoice from this quotation"><i class="fas fa-file-invoice"></i> Invoice</a>
+                        <?php } elseif ($type === 'challan' && !is_agent_user() && (int)$row['invoice_id'] <= 0) { ?>
+                        <?php // Make the invoice from this challan: its company and products filled in, the challan no as Ref. ?>
+                        <a href="create_invoice.php?from_challan=<?= (int)$row['id']; ?>" class="btn btn-primary btn-sm" title="Create Invoice from this challan"><i class="fas fa-file-invoice"></i> Invoice</a>
                         <?php } ?>
                         <?php if (manager_can_modify()) { ?>
                         <a href="sales_document.php?id=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm">Edit</a>

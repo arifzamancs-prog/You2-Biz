@@ -20,6 +20,15 @@ if (empty($_SESSION['invoice_pad_csrf']) || !hash_equals($_SESSION['invoice_pad_
 $action = (string)($_POST['action'] ?? '');
 // Which print the settings belong to: invoice, quotation or challan.
 $kind = invoice_pad_kind((string)($_POST['kind'] ?? 'invoice'));
+// Reset: back to how the print was at first: normal header, no objects or text, and the seal,
+// PAID, banner and other parts in their own places. Uploaded pads stay to choose from again.
+if ($action === 'reset') {
+    invoice_pad_save_file($conn, $company_id, '', $kind);
+    invoice_pad_objects_save($conn, $company_id, [], $kind);
+    invoice_pad_stamps_save($conn, $company_id, [], $kind);
+    invoice_pad_boxes_save($conn, $company_id, '[]', $kind);
+    $reply(['ok' => true]);
+}
 if ($action === 'choose_pad') {
     $ok = invoice_pad_save_file($conn, $company_id, (string)($_POST['file'] ?? ''), $kind);
     $reply($ok ? ['ok' => true] : ['ok' => false, 'error' => 'Pad not found.']);

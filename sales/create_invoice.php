@@ -2227,5 +2227,13 @@ if($from_quotation_id > 0 && empty($exchange_invoice)){
     $from_quotation = sales_documents_enabled($conn, (int)$user_id) ? sales_document_get($conn, (int)$user_id, $from_quotation_id) : null;
     if($from_quotation && $from_quotation['doc_type'] === 'quotation') $page_script .= sales_document_invoice_prefill_script($from_quotation);
 }
+// Challan → Invoice: the challan's company and products (at their sale price); once saved, the
+// invoice is linked to the challan, whose no is printed on the invoice as Ref.
+$from_challan_id = (int)($_GET['from_challan'] ?? 0);
+if($from_challan_id > 0 && empty($exchange_invoice)){
+    require_once '../includes/sales_document_helper.php';
+    $from_challan = sales_documents_enabled($conn, (int)$user_id) ? sales_document_get($conn, (int)$user_id, $from_challan_id) : null;
+    if($from_challan && $from_challan['doc_type'] === 'challan' && (int)$from_challan['invoice_id'] <= 0) $page_script .= sales_document_invoice_prefill_script($from_challan);
+}
 require_once '../includes/footer.php';
 ?>
