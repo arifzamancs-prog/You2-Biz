@@ -597,26 +597,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $company_id = (int)($_POST['company_id'] ?? 0);
     $form_action = $_POST['form_action'] ?? 'update_company';
 
-    // Company groups: child companies of a mother company (the mother's admin switches into them).
-    if ($form_action === 'company_group_add' || strpos($form_action, 'company_group_remove_') === 0) {
-        if ($company_id <= 0) {
-            super_admin_flash_and_redirect('Invalid company selected.', 'danger');
-        }
-        if ($form_action === 'company_group_add') {
-            [$group_ok, $group_message] = company_group_add($conn, $company_id, (int)($_POST['group_child_id'] ?? 0));
-            super_admin_flash_and_redirect($group_message, $group_ok ? 'success' : 'danger');
-        }
-        $group_child_id = (int)substr($form_action, strlen('company_group_remove_'));
-        $group_child = company_group_company($conn, $group_child_id);
-        // Only a child of this company, or this company itself (when it is a child).
-        if (!$group_child || ((int)($group_child['mother_company_id'] ?? 0) !== $company_id && $group_child_id !== $company_id)) {
-            super_admin_flash_and_redirect('That company is not in this group.', 'danger');
-        }
-        company_group_remove($conn, $group_child_id)
-            ? super_admin_flash_and_redirect($group_child['name'] . ' removed from the company group.', 'success')
-            : super_admin_flash_and_redirect('Could not remove the company from the group.', 'danger');
-    }
-
     if ($form_action === 'update_multi_branch') {
         if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
             super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
@@ -1684,13 +1664,7 @@ require_once '../includes/sidebar.php';
 // Summary cards with the dashboard's Edit / Reset Layout (assets/js/dashboard_layout.js): drag a
 // card to the top row (large) or the bottom row (small); Edit removes a card to the Card Tray.
 // Every card filters the company list below (click again, or click Companies, to show all).
-// Company groups (mother / child companies) for the Control column.
-$sa_group_map = company_group_map($conn);
-$sa_group_companies = [];
-$sa_group_list = mysqli_query($conn, "SELECT id, name, company_type FROM users WHERE role='admin' ORDER BY name, id");
-while ($sa_group_list && ($sa_group_row = mysqli_fetch_assoc($sa_group_list))) {
-    $sa_group_companies[(int)$sa_group_row['id']] = $sa_group_row;
-}
+// Company groups and the Super Admin's company switch: Super Admin > Company Switch.
 
 // Default: Companies, Active, Blocked, Trial, Online Now on the first line; Expired and the
 // login cards on the next line. Edit moves any card to the Card Tray (and back).
@@ -2447,45 +2421,6 @@ document.addEventListener('DOMContentLoaded', function () {
                                     </div>
                                 </div>
 
-                                <?php
-                                $group_id = (int)$row['id'];
-                                $group_mother = (int)($sa_group_map['mother'][$group_id] ?? 0);
-                                $group_children = $sa_group_map['children'][$group_id] ?? [];
-                                ?>
-                                <div class="sa-section">
-                                    <div class="sa-section-title">Mother Company</div>
-                                    <?php if ($group_mother > 0) { ?>
-                                        <div class="sa-group-line">
-                                            <span><i class="fas fa-level-up-alt fa-rotate-90 mr-1 text-muted"></i>Child of <strong><?= htmlspecialchars($sa_group_companies[$group_mother]['name'] ?? ('#' . $group_mother)); ?></strong></span>
-                                            <button type="submit" name="form_action" value="company_group_remove_<?= $group_id; ?>" class="btn btn-link btn-sm text-danger p-0" onclick="return confirm('Take this company out of its mother company?');" title="Remove from group"><i class="fas fa-unlink"></i></button>
-                                        </div>
-                                    <?php } else { ?>
-                                        <?php foreach ($group_children as $group_child) { ?>
-                                            <div class="sa-group-line">
-                                                <span><i class="fas fa-building mr-1 text-muted"></i><?= htmlspecialchars($group_child['name']); ?> <small class="text-muted">#<?= (int)$group_child['id']; ?></small></span>
-                                                <button type="submit" name="form_action" value="company_group_remove_<?= (int)$group_child['id']; ?>" class="btn btn-link btn-sm text-danger p-0" onclick="return confirm('Remove this child company?');" title="Remove child company"><i class="fas fa-times"></i></button>
-                                            </div>
-                                        <?php } ?>
-                                        <div class="input-group input-group-sm sa-group-pick">
-                                            <?php // Every registered company, searchable; those that cannot be added are greyed with the reason. ?>
-                                            <select name="group_child_id" class="form-control sa-group-select" data-placeholder="<?= $group_children ? 'Add another child company' : 'Add child company'; ?>">
-                                                <option value=""></option>
-                                                <?php foreach ($sa_group_companies as $candidate_id => $candidate) {
-                                                    if ($candidate_id === $group_id || (int)($sa_group_map['mother'][$candidate_id] ?? 0) === $group_id) continue;
-                                                    $candidate_mother = (int)($sa_group_map['mother'][$candidate_id] ?? 0);
-                                                    $candidate_reason = $candidate_mother > 0
-                                                        ? 'in ' . ($sa_group_companies[$candidate_mother]['name'] ?? ('#' . $candidate_mother))
-                                                        : (!empty($sa_group_map['children'][$candidate_id]) ? 'mother company' : ''); ?>
-                                                    <option value="<?= (int)$candidate_id; ?>"<?= $candidate_reason !== '' ? ' disabled' : ''; ?>><?= htmlspecialchars($candidate['name'] . ' #' . $candidate_id . ($candidate['company_type'] ? ' · ' . company_type_label($candidate['company_type']) : '') . ($candidate_reason !== '' ? ' (' . $candidate_reason . ')' : '')); ?></option>
-                                                <?php } ?>
-                                            </select>
-                                            <div class="input-group-append">
-                                                <button type="submit" name="form_action" value="company_group_add" class="btn btn-outline-primary" title="Add child company"><i class="fas fa-plus"></i></button>
-                                            </div>
-                                        </div>
-                                    <?php } ?>
-                                </div>
-
                                 <div class="sa-section">
                                     <div class="sa-section-title">Limits</div>
                                     <div class="form-row">
@@ -2956,8 +2891,5 @@ document.addEventListener("DOMContentLoaded", function(){
 </script>
 ';
 
-// Mother Company: the child company list is searchable (every registered company).
-$page_script .= '<style>.sa-group-pick{flex-wrap:nowrap}.sa-group-pick .select2-container{flex:1 1 auto;width:1% !important}.sa-group-pick .select2-container--bootstrap4 .select2-selection{border-top-right-radius:0;border-bottom-right-radius:0}</style>'
-    . '<script>$(function () { if (!$.fn.select2) return; $(".sa-group-select").each(function () { $(this).select2({ theme: "bootstrap4", width: "style", placeholder: $(this).data("placeholder"), dropdownAutoWidth: true }); }); });</script>';
 require_once '../includes/footer.php';
 ?>

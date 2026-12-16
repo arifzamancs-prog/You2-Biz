@@ -105,9 +105,12 @@ td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1p
 .avail{color:#15803d;font-weight:bold}
 /* New Arrival / Hot Sale mark beside the name (these products lead the list). */
 .tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:3px;font-size:9.5px;font-weight:bold;letter-spacing:.4px;color:#fff;vertical-align:1px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.tag-new{background:#2563eb}.tag-hot{background:#dc2626}.tag-offer{background:#d97706}
-/* Offered rows: light orange background (kept in print). */
-tr.row-offer td{background:#ffedd5;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.tag-new{background:#2563eb}.tag-hot{background:#dc2626}.tag-offer{background:#d97706}.tag-soon{background:#0891b2}
+.soon{color:#0891b2;font-weight:bold}
+/* Rows take a light shade of their status colour (kept in print): Offered orange, New Arrival
+   blue, Hot Sale red, Coming Soon cyan. */
+tr.row-offer td,tr.row-new td,tr.row-hot td,tr.row-soon td{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot td{background:#fee2e2}tr.row-soon td{background:#cffafe}
 .empty{text-align:center;color:#6b7280;padding:24px 6px}
 .powered{margin-top:18px;text-align:center;font-size:10px;color:#6b7280}
 /* You2 Biz card left of the paper (screen only), below it on narrower screens. */
@@ -185,16 +188,19 @@ tr.row-offer td{background:#ffedd5;-webkit-print-color-adjust:exact;print-color-
                 $photo = $file_url('products', $product['photo_path']);
                 $search = strtolower($product['product_name'] . ' ' . implode(' ', array_keys($product['variants'])));
             ?>
-                <tr<?= ($product['share_tag'] ?? '') === 'offer' ? ' class="row-offer"' : ''; ?> data-search="<?= htmlspecialchars($search); ?>" data-category="<?= htmlspecialchars(trim((string)($product['category_name'] ?? ''))); ?>">
+                <tr<?= in_array($product['share_tag'] ?? '', ['offer', 'new', 'hot', 'soon'], true) ? ' class="row-' . $product['share_tag'] . '"' : ''; ?> data-search="<?= htmlspecialchars($search); ?>" data-category="<?= htmlspecialchars(trim((string)($product['category_name'] ?? ''))); ?>">
                     <td class="photo"><img src="<?= htmlspecialchars($photo !== '' ? $photo : $fallback_photo); ?>" alt="" loading="lazy"></td>
                     <td>
                         <?= htmlspecialchars($product['product_name']); ?>
-                        <?php if (($product['share_tag'] ?? '') === 'offer') { ?><span class="tag tag-offer">OFFER</span><?php } elseif (($product['share_tag'] ?? '') === 'new') { ?><span class="tag tag-new">NEW ARRIVAL</span><?php } elseif (($product['share_tag'] ?? '') === 'hot') { ?><span class="tag tag-hot">HOT SALE</span><?php } ?>
+                        <?php if (($product['share_tag'] ?? '') === 'offer') { ?><span class="tag tag-offer">OFFER</span><?php } elseif (($product['share_tag'] ?? '') === 'new') { ?><span class="tag tag-new">NEW ARRIVAL</span><?php } elseif (($product['share_tag'] ?? '') === 'hot') { ?><span class="tag tag-hot">HOT SALE</span><?php } elseif (($product['share_tag'] ?? '') === 'soon') { ?><span class="tag tag-soon">COMING SOON</span><?php } ?>
                         <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . ((float)$count > 0 ? 'Available' : 'Stock out'), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
                     </td>
-                    <?php if ($show_price) { ?><td class="num"><?= (float)$product['sale_price'] > 0 ? 'BDT ' . number_format((float)$product['sale_price'], 2) : '-'; ?></td><?php } ?>
+                    <?php // Stock out: the price shows N/A (a Coming Soon product shows its price). ?>
+                    <?php $coming_soon = ($product['share_tag'] ?? '') === 'soon'; ?>
+                    <?php if ($show_price) { ?><td class="num"><?= !$coming_soon && $product['tracks_stock'] && (float)$product['stock'] <= 0 ? 'N/A' : ((float)$product['sale_price'] > 0 ? 'BDT ' . number_format((float)$product['sale_price'], 2) : '-'); ?></td><?php } ?>
                     <td class="num">
-                        <?php if ($product['tracks_stock'] && (float)$product['stock'] <= 0) { ?><span class="out">Stock out</span>
+                        <?php if ($coming_soon) { ?><span class="soon">Coming Soon</span>
+                        <?php } elseif ($product['tracks_stock'] && (float)$product['stock'] <= 0) { ?><span class="out">Stock out</span>
                         <?php } else { ?><span class="avail">Available</span><?php } ?>
                     </td>
                 </tr>

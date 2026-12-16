@@ -3,15 +3,18 @@
 // Printable transaction history (ledger) of one Partner Shop. ?type= limits it to one kind of
 // entry (Brought, Paid, Given, Received, Opening Due), as the Type filter on the ledger page.
 // partner_ledger_share.php shows this same page to the partner itself (public link, no login):
-// it sets $partner and $user_id first, and the page then speaks to the partner ("You owe" =
-// the partner owes) with the You2 Technologies panels beside the paper.
+// it sets $partner and $user_id first and adds the You2 Technologies panels beside the paper.
+// The printed copy is the partner's copy either way: it speaks to the partner ("You owe" = the
+// partner owes, "We owe" = the shop owes) and shows the last update, the same as the link.
 $public_view = defined('PARTNER_LEDGER_PUBLIC');
+$partner_copy = true;
 if (!$public_view) {
     require_once '../includes/auth.php';
 }
 require_once __DIR__ . '/../includes/db.php';
 require_once __DIR__ . '/../includes/partner_shop_helper.php';
 require_once __DIR__ . '/../includes/printing_helper.php';
+require_once __DIR__ . '/../includes/invoice_pad_ui.php';
 
 if (!$public_view) {
     $user_id = (int)$_SESSION['user_id'];
@@ -48,21 +51,31 @@ $company_logo_url = should_print_company_logo($conn) ? current_print_company_log
 $GLOBALS['printing_branch_context'] = (int)$partner['branch_id'];
 $header_image_url = should_print_company_profile($conn) ? '' : print_invoice_header_url($conn);
 $show_company_block = should_print_company_profile($conn);
+// Ledger Settings (as Invoice Settings): pad, objects, text and moved parts. Saved for the company,
+// so the shared link shows the same; the settings button and panel are only on the company's print.
+$pad_ui = invoice_pad_ui($conn, $user_id, 'partner', true, ['top' => 16, 'side' => 14, 'bottom' => 16]);
+if ($public_view) $pad_ui['editable'] = false;
+if ($pad_ui['image']) {
+    // The pad already carries the company header.
+    $show_company_block = false;
+    $header_image_url = '';
+}
+$part = fn($key, $resizable = false) => invoice_pad_ui_part_attr($pad_ui, $key, $resizable);
 $total_we = array_sum(array_column($rows, 'we_owe'));
 $total_they = array_sum(array_column($rows, 'they_owe'));
 $money = fn($value) => number_format(abs((float)$value), 2);
 // net > 0: the partner owes the company. The partner's own copy says it the other way round.
-$balance_text = function ($net) use ($money, $public_view) {
+$balance_text = function ($net) use ($money, $partner_copy) {
     if (abs($net) < 0.005) return 'Settled';
-    if ($public_view) return ($net > 0 ? 'You owe ' : 'We owe ') . $money($net);
+    if ($partner_copy) return ($net > 0 ? 'You owe ' : 'We owe ') . $money($net);
     return ($net > 0 ? 'They owe ' : 'You owe ') . $money($net);
 };
-$label = $public_view
+$label = $partner_copy
     ? ['we_owe' => 'We Owe', 'they_owe' => 'You Owe', 'brought' => 'Brought from you', 'paid' => 'Paid to you', 'given' => 'Given to you', 'received' => 'Received from you']
     : ['we_owe' => 'You Owe', 'they_owe' => 'They Owe', 'brought' => 'Brought from them', 'paid' => 'Paid', 'given' => 'Given to them', 'received' => 'Received'];
 // The partner's own copy names each entry from its side: what the shop gave, the partner brought.
-$type_text = function ($type) use ($public_view) {
-    if (!$public_view) return $type;
+$type_text = function ($type) use ($partner_copy) {
+    if (!$partner_copy) return $type;
     return ['Given' => 'Brought', 'Received' => 'Paid', 'Brought' => 'Given', 'Paid' => 'Received'][$type] ?? $type;
 };
 // Latest entry: the partner sees how fresh its copy is.
@@ -96,11 +109,12 @@ body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;mar
 .header-image img{max-width:100%;max-height:100%;object-fit:contain;object-position:left center;display:block}
 .title h2{margin:0 0 8px;font-size:24px;color:#111827;text-transform:uppercase}
 .partner{margin:14px 0 10px;display:flex;justify-content:space-between;gap:12px}
-.partner .box{border:1px solid #d7dde5;border-radius:6px;padding:8px 12px;flex:1}
+.partner .box{border:1px solid #111827;border-radius:6px;padding:8px 12px;flex:1}
 .partner .box strong{font-size:14px}
 table{width:100%;border-collapse:collapse;margin-top:8px}
 th{background:#111827;color:#fff;font-size:11px;text-transform:uppercase;letter-spacing:.3px;padding:7px 6px;text-align:left}
-td{border-bottom:1px solid #e5e7eb;padding:7px 6px;vertical-align:top}
+/* Clear black lines, so they show on paper. */
+td{border-bottom:1px solid #111827;padding:7px 6px;vertical-align:top}
 .num{text-align:right;white-space:nowrap}
 .nowrap{white-space:nowrap}
 /* Ref No: a narrow column; long numbers break onto a second line instead of widening it. */
@@ -146,6 +160,8 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
     .sign{margin-top:30px}
     .sign div{width:44%;font-size:9.5px}
 }
+/* Powered by under the signatures (the printed copy and the shared link). */
+.powered{margin-top:18px;text-align:center;font-size:10px;color:#6b7280}
 <?php if ($public_view) { ?>
 /* Public link: one You2 Technologies card in the empty space left of the paper (screen only);
    below the paper on narrower screens. */
@@ -195,13 +211,17 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 }
 <?php } ?>
 </style>
+<?= invoice_pad_ui_head($pad_ui); ?>
 </head>
 <body>
-<div class="toolbar"><button type="button" onclick="window.print()">Print</button></div>
+<div class="toolbar"><?= invoice_pad_ui_button($pad_ui); ?><button type="button" onclick="window.print()">Print</button></div>
+<?= invoice_pad_ui_panel($pad_ui); ?>
 <main class="page">
+<?= invoice_pad_ui_layer($pad_ui); ?>
+<div class="page-body">
     <section class="head">
         <?php if ($show_company_block) { ?>
-        <div class="company">
+        <div class="company"<?= $part('company'); ?>>
             <?php if ($company_logo_url !== '') { ?><img src="<?= htmlspecialchars($company_logo_url); ?>" alt=""><?php } ?>
             <div>
                 <h1><?= htmlspecialchars($company_name); ?></h1>
@@ -210,28 +230,28 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
             </div>
         </div>
         <?php } elseif ($header_image_url !== '') { ?>
-        <div class="header-image"><img src="<?= htmlspecialchars($header_image_url); ?>" alt=""></div>
+        <div class="header-image"<?= $part('header', true); ?>><img src="<?= htmlspecialchars($header_image_url); ?>" alt=""<?= invoice_pad_ui_part_img_style($pad_ui, 'header'); ?>></div>
         <?= print_invoice_header_fit_script('.header-image', '.head', '.title'); ?>
         <?php } ?>
-        <div class="title">
-            <h2>PARTNER LEDGER</h2>
+        <div class="title"<?= $part('title'); ?>>
+            <h2<?= invoice_pad_ui_heading_attr($pad_ui); ?>>PARTNER LEDGER</h2>
             <div class="muted">Printed: <?= htmlspecialchars(app_date(date('Y-m-d'))); ?></div>
-            <?php if ($public_view && $last_update !== '') { ?><div class="muted">Last update: <?= htmlspecialchars(app_date($last_update) . (strlen($last_update) > 10 ? ' ' . date('h:i A', strtotime($last_update)) : '')); ?></div><?php } ?>
-            <?php if ($type !== '') { ?><div class="muted">Only: <?= htmlspecialchars($type); ?></div><?php } ?>
+            <?php if ($partner_copy && $last_update !== '') { ?><div class="muted">Last update: <?= htmlspecialchars(app_date($last_update) . (strlen($last_update) > 10 ? ' ' . date('h:i A', strtotime($last_update)) : '')); ?></div><?php } ?>
+            <?php if ($type !== '') { ?><div class="muted">Only: <?= htmlspecialchars($type_text($type)); ?></div><?php } ?>
         </div>
     </section>
 
     <section class="partner">
-        <div class="box">
+        <div class="box"<?= $part('billto'); ?>>
             <div class="muted">Partner Shop</div>
             <strong><?= htmlspecialchars($partner['name']); ?></strong>
             <?php if (!empty($partner['phone'])) { ?><div>Phone: <?= htmlspecialchars($partner['phone']); ?></div><?php } ?>
             <?php if (!empty($partner['address'])) { ?><div><?= htmlspecialchars($partner['address']); ?></div><?php } ?>
         </div>
-        <div class="box">
+        <div class="box"<?= $part('box2'); ?>>
             <div><?= $label['brought']; ?>: <strong><?= $money($balance['brought']); ?></strong> · <?= $label['paid']; ?>: <?= $money($balance['paid']); ?></div>
             <div><?= $label['given']; ?>: <strong><?= $money($balance['given']); ?></strong> · <?= $label['received']; ?>: <?= $money($balance['received']); ?></div>
-            <div style="margin-top:4px">Balance: <strong class="<?= ($public_view ? $balance['net'] > 0.004 : $balance['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($balance['net'])); ?></strong></div>
+            <div style="margin-top:4px">Balance: <strong class="<?= ($partner_copy ? $balance['net'] > 0.004 : $balance['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($balance['net'])); ?></strong></div>
         </div>
     </section>
 
@@ -257,7 +277,7 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
                     <td data-label="Details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
                     <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= partner_owe_amount_html($row['we_owe'], $row); ?></td>
                     <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= partner_owe_amount_html($row['they_owe'], $row); ?></td>
-                    <td data-label="Balance" class="num <?= ($public_view ? $row['net'] > 0.004 : $row['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($row['net'])); ?></td>
+                    <td data-label="Balance" class="num <?= ($partner_copy ? $row['net'] > 0.004 : $row['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($row['net'])); ?></td>
                 </tr>
             <?php } ?>
         </tbody>
@@ -267,7 +287,7 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
                 <?php // Date, Type and Ref No + Details as three cells (not one colspan="4"), so the phone
                       // layout can hide the Type cell like the Type column and the totals stay under
                       // We Owe / You Owe / Balance. ?>
-                <td class="nowrap">Total<?= $type !== '' ? ' (' . htmlspecialchars($type) . ')' : ''; ?></td>
+                <td class="nowrap">Total<?= $type !== '' ? ' (' . htmlspecialchars($type_text($type)) . ')' : ''; ?></td>
                 <td></td>
                 <td colspan="2"></td>
                 <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= ($total_we < 0 ? '−' : '') . $money($total_we); ?></td>
@@ -278,9 +298,13 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
         <?php } ?>
     </table>
 
-    <div class="sign"><div>Partner Signature</div><div>Authorized Signature</div></div>
-    <?php if ($public_view) { ?><div class="powered">Powered by You2 Technologies</div><?php } ?>
+    <div class="print-end">
+    <div class="sign"><div<?= $part('sign1'); ?>>Partner Signature</div><div<?= $part('sign2'); ?>>Authorized Signature</div></div>
+    <div class="powered"<?= $part('powered'); ?>>Powered by You2 Technologies</div>
+    </div>
+</div>
 </main>
+<?= invoice_pad_ui_script($pad_ui); ?>
 <?php if ($public_view) {
     $y2_site = 'https://www.you2technologies.com';
     $y2_ad = '<div class="y2-ad">'
@@ -294,6 +318,15 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
 <div class="y2-bottom"><?= $y2_ad; ?></div>
 <?php } ?>
 <script src="<?= htmlspecialchars(app_path('assets/js/a4_pages.js')); ?>"></script>
-<script>A4Pages.init({page: 'main.page', table: 'table.ledger'});</script>
+<?php // A4 sheets on screen, except with Ledger Settings in use (one sheet with the pad / objects,
+      // which then print on every page) or while they are being arranged. ?>
+<script>
+(function () {
+    var arranging = location.hash.indexOf('#invoice-settings') === 0;
+    if (!<?= $pad_ui['on'] ? 'true' : 'false'; ?> && !arranging) A4Pages.init({page: 'main.page', table: 'table.ledger'});
+    var btn = document.getElementById('inv-set-btn');
+    if (btn) btn.addEventListener('click', function () { A4Pages.stop(); });
+})();
+</script>
 </body>
 </html>

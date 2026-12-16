@@ -493,23 +493,42 @@ function partner_shop_purchase_no($conn)
  */
 function partner_shop_bring($conn, $user_id, $branch_id, array $partner, $product_id, $variant_name, $qty, $unit_cost, $serial_text = '', $note = '')
 {
+    return partner_shop_bring_items($conn, $user_id, $branch_id, $partner, [[
+        'product_id' => $product_id, 'variant_name' => $variant_name, 'qty' => $qty, 'unit_cost' => $unit_cost, 'serials' => $serial_text,
+    ]], $note);
+}
+
+/*
+ * Several products brought at once: one due purchase with a line for each product (each with its
+ * own variant, quantity, cost and serials) and a FIFO batch for each line.
+ * $items: [['product_id', 'variant_name', 'qty', 'unit_cost', 'serials'], ...]. Call inside a
+ * transaction. Returns [purchase_id, purchase_no].
+ */
+function partner_shop_bring_items($conn, $user_id, $branch_id, array $partner, array $items, $note = '')
+{
     $user_id = (int)$user_id;
     $branch_id = (int)$branch_id;
-    $product_id = (int)$product_id;
-    $variant_name = trim((string)$variant_name);
-    $unit_cost = round((float)$unit_cost, 2);
-    if ((string)(int)$qty !== trim((string)$qty) || (int)$qty <= 0) throw new RuntimeException('Quantity must be a whole number of at least 1.');
-    $qty = (int)$qty;
-    if (!is_finite($unit_cost) || $unit_cost <= 0) throw new RuntimeException('Enter the purchase price (cost) agreed with the partner.');
     if ($branch_id <= 0) throw new RuntimeException('Select a branch first.');
+    $lines = [];
+    foreach (array_values($items) as $index => $item) {
+        $product_id = (int)($item['product_id'] ?? 0);
+        $variant_name = trim((string)($item['variant_name'] ?? ''));
+        $qty = trim((string)($item['qty'] ?? ''));
+        $unit_cost = round((float)($item['unit_cost'] ?? 0), 2);
+        $where = count($items) > 1 ? ' (line ' . ($index + 1) . ')' : '';
+        $product = mysqli_fetch_assoc(mysqli_query($conn, "SELECT p.id, p.product_name FROM products p INNER JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id WHERE p.id={$product_id} AND p.user_id={$user_id} AND p.status='active' AND c.category_type='stock_product' LIMIT 1"));
+        if (!$product) throw new RuntimeException('Select an active stock product' . $where . '.');
+        if ((string)(int)$qty !== $qty || (int)$qty <= 0) throw new RuntimeException($product['product_name'] . ': quantity must be a whole number of at least 1.');
+        if (!is_finite($unit_cost) || $unit_cost <= 0) throw new RuntimeException($product['product_name'] . ': enter the purchase price (cost) agreed with the partner.');
+        $variants = product_variant_names($conn, $product_id, $user_id);
+        if ($variants && !in_array($variant_name, $variants, true)) throw new RuntimeException($product['product_name'] . ': select the variant brought from the partner.');
+        if (!$variants) $variant_name = '';
+        $lines[] = ['product' => $product, 'product_id' => $product_id, 'variant_name' => $variant_name, 'qty' => (int)$qty, 'unit_cost' => $unit_cost,
+            'total' => round((int)$qty * $unit_cost, 2), 'serials' => (string)($item['serials'] ?? '')];
+    }
+    if (!$lines) throw new RuntimeException('Add at least one product.');
 
-    $product = mysqli_fetch_assoc(mysqli_query($conn, "SELECT p.id, p.product_name FROM products p INNER JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id WHERE p.id={$product_id} AND p.user_id={$user_id} AND p.status='active' AND c.category_type='stock_product' LIMIT 1"));
-    if (!$product) throw new RuntimeException('Select an active stock product.');
-    $variants = product_variant_names($conn, $product_id, $user_id);
-    if ($variants && !in_array($variant_name, $variants, true)) throw new RuntimeException('Select the variant brought from the partner.');
-    if (!$variants) $variant_name = '';
-
-    $total = round($qty * $unit_cost, 2);
+    $total = round(array_sum(array_column($lines, 'total')), 2);
     $purchase_no = partner_shop_purchase_no($conn);
     $date = date('Y-m-d');
     $wallet_id = 0;
@@ -522,25 +541,32 @@ function partner_shop_bring($conn, $user_id, $branch_id, array $partner, $produc
     if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The purchase could not be saved.');
     $purchase_id = (int)mysqli_insert_id($conn);
 
-    $stmt = mysqli_prepare($conn, 'INSERT INTO purchase_items (purchase_id, product_id, variant_name, quantity, unit_cost, total_cost) VALUES (?,?,?,?,?,?)');
-    mysqli_stmt_bind_param($stmt, 'iisidd', $purchase_id, $product_id, $variant_name, $qty, $unit_cost, $total);
-    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The purchase item could not be saved.');
-
-    // Product Serial: one serial for each piece brought.
-    if (product_serial_feature_enabled() && product_serial_is_enabled($conn, $user_id, $product_id)) {
-        $serials = product_serial_parse((string)$serial_text);
-        product_serial_check_counts([$variant_name => $serials], [$variant_name => $qty], $product['product_name'] . ' serials');
-        product_serial_add($conn, $user_id, $product_id, $variant_name, $serials, $branch_id, 'purchase', $purchase_id);
-    }
-
-    if (!fifo_inventory_create_batch($conn, $user_id, $product_id, $qty, $unit_cost, 'purchase', $purchase_id, $purchase_no, $date, $branch_id, $variant_name)) {
-        throw new RuntimeException('Stock could not be added.');
-    }
-    mysqli_query($conn, "UPDATE products SET current_stock = current_stock + {$qty} WHERE id={$product_id} AND user_id={$user_id}");
-    $stmt = mysqli_prepare($conn, "INSERT INTO stock_transactions (user_id, product_id, transaction_type, quantity, note, txn_date, reference_no) VALUES (?,?,'stock_in',?,?,?,?)");
+    $item_stmt = mysqli_prepare($conn, 'INSERT INTO purchase_items (purchase_id, product_id, variant_name, quantity, unit_cost, total_cost) VALUES (?,?,?,?,?,?)');
+    $stock_stmt = mysqli_prepare($conn, "INSERT INTO stock_transactions (user_id, product_id, transaction_type, quantity, note, txn_date, reference_no) VALUES (?,?,'stock_in',?,?,?,?)");
     $stock_note = 'Partner Shop';
-    mysqli_stmt_bind_param($stmt, 'iidsss', $user_id, $product_id, $qty, $stock_note, $date, $purchase_no);
-    mysqli_stmt_execute($stmt);
+    foreach ($lines as $line) {
+        $product_id = $line['product_id'];
+        $variant_name = $line['variant_name'];
+        $qty = $line['qty'];
+        $unit_cost = $line['unit_cost'];
+        $line_total = $line['total'];
+        mysqli_stmt_bind_param($item_stmt, 'iisidd', $purchase_id, $product_id, $variant_name, $qty, $unit_cost, $line_total);
+        if (!mysqli_stmt_execute($item_stmt)) throw new RuntimeException('The purchase item could not be saved.');
+
+        // Product Serial: one serial for each piece brought.
+        if (product_serial_feature_enabled() && product_serial_is_enabled($conn, $user_id, $product_id)) {
+            $serials = product_serial_parse($line['serials']);
+            product_serial_check_counts([$variant_name => $serials], [$variant_name => $qty], $line['product']['product_name'] . ' serials');
+            product_serial_add($conn, $user_id, $product_id, $variant_name, $serials, $branch_id, 'purchase', $purchase_id);
+        }
+
+        if (!fifo_inventory_create_batch($conn, $user_id, $product_id, $qty, $unit_cost, 'purchase', $purchase_id, $purchase_no, $date, $branch_id, $variant_name)) {
+            throw new RuntimeException('Stock could not be added.');
+        }
+        mysqli_query($conn, "UPDATE products SET current_stock = current_stock + {$qty} WHERE id={$product_id} AND user_id={$user_id}");
+        mysqli_stmt_bind_param($stock_stmt, 'iidsss', $user_id, $product_id, $qty, $stock_note, $date, $purchase_no);
+        mysqli_stmt_execute($stock_stmt);
+    }
 
     return [$purchase_id, $purchase_no];
 }

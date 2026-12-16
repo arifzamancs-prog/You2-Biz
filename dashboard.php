@@ -258,12 +258,16 @@ $total_expense = dashboard_value(
 
 $customer_due = customer_due_report_total($conn, $user_id);
 
+// Partner Shop purchases are settled on the Partner Ledger, not on Vendor Payment (whose list
+// leaves them out), so the Vendor Due card leaves them out too.
+require_once __DIR__ . '/includes/partner_shop_flag_helper.php';
+$partner_supplier_scope = partner_shop_exclude_sql($conn, (int)$user_id, 'supplier_id', 'supplier');
 $supplier_due = dashboard_value(
     $conn,
     "SELECT COALESCE(SUM(due_amount),0)
      FROM purchases
      WHERE user_id=?
-     {$purchase_scope}",
+     {$purchase_scope}{$partner_supplier_scope}",
     "i",
     [$user_id]
 );
@@ -593,7 +597,7 @@ $chart_series = [
 $chart_sources = [
     'purchase' => ["SELECT {period} AS period, COALESCE(SUM(total_amount),0) AS total FROM purchases WHERE user_id=? {$purchase_scope} AND purchase_date >= ? GROUP BY period", 'purchase_date'],
     'expense' => ["SELECT {period} AS period, COALESCE(SUM(amount),0) AS total FROM expenses WHERE user_id=? {$expense_scope} AND approval_status='approved' AND txn_date >= ? GROUP BY period", 'txn_date'],
-    'supplier_due' => ["SELECT {period} AS period, COALESCE(SUM(due_amount),0) AS total FROM purchases WHERE user_id=? {$purchase_scope} AND purchase_date >= ? GROUP BY period", 'purchase_date'],
+    'supplier_due' => ["SELECT {period} AS period, COALESCE(SUM(due_amount),0) AS total FROM purchases WHERE user_id=? {$purchase_scope}{$partner_supplier_scope} AND purchase_date >= ? GROUP BY period", 'purchase_date'],
 ];
 $chart_days = [];
 $chart_years = [];
@@ -1078,52 +1082,7 @@ body.dash-editing .dash-card-tray-wrap { display: block; }
 
 <div class="<?= $dashboard_is_agent ? 'agent-dashboard' : ''; ?>">
 
-<?php if (!empty($dashboard_travel_plane)) { ?>
-<div class="row align-items-center mb-2">
-
-    <div class="col-12 text-md-right">
-
-        <!-- Travel Agency: a small plane flying between two airports beside the heading. -->
-        <style>
-            .dash-plane{width:280px;max-width:100%;height:80px;vertical-align:middle}
-            .dash-plane .dp-trail{animation:dp-dash 1.4s linear infinite}
-            @keyframes dp-dash{to{stroke-dashoffset:-20}}
-            @media (prefers-reduced-motion:reduce){.dash-plane .dp-trail{animation:none}}
-        </style>
-        <svg class="dash-plane d-none d-md-inline-block" viewBox="0 0 280 80" aria-hidden="true">
-            <path d="M206 30a9 9 0 0 1 17-3 7 7 0 0 1 11 6h-30a5 5 0 0 1 2-3z" fill="#dbe7f5"/>
-            <path d="M40 34a7 7 0 0 1 13-2 5 5 0 0 1 8 4H37a4 4 0 0 1 3-2z" fill="#e6eef8"/>
-            <path id="dpRoute" d="M18 64 C 80 6, 200 6, 262 58" fill="none" stroke="#9fbfe6" stroke-width="1.6" stroke-dasharray="5 5" class="dp-trail"/>
-            <circle cx="18" cy="64" r="4" fill="#2f80ed"/>
-            <circle cx="262" cy="58" r="4" fill="#f2994a"/>
-            <g class="dp-plane" transform="translate(18 64) rotate(-45)">
-                <path d="M11 0 L-4 -2.4 L-7.5 -9 L-10.5 -9 L-8.3 -2.2 L-12.8 -2.2 L-15 -6 L-17.3 -6 L-15.8 0 L-17.3 6 L-15 6 L-12.8 2.2 L-8.3 2.2 L-10.5 9 L-7.5 9 L-4 2.4 Z" fill="#1f5fbf"/>
-            </g>
-        </svg>
-        <script>
-        (function () {
-            var svg = document.querySelector('.dash-plane');
-            if (!svg || !window.requestAnimationFrame) return;
-            if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-            var route = svg.querySelector('#dpRoute'), plane = svg.querySelector('.dp-plane');
-            if (!route.getTotalLength) return;
-            var length = route.getTotalLength(), duration = 6000, start = null;
-            var ease = function (t) { return t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; };
-            var frame = function (now) {
-                if (start === null) start = now;
-                var d = ease(((now - start) % duration) / duration) * length;
-                var p = route.getPointAtLength(d), a = route.getPointAtLength(Math.max(0, d - 1)), b = route.getPointAtLength(Math.min(length, d + 1));
-                plane.setAttribute('transform', 'translate(' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + ') rotate(' + (Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI).toFixed(1) + ')');
-                requestAnimationFrame(frame);
-            };
-            requestAnimationFrame(frame);
-        })();
-        </script>
-
-    </div>
-
-</div>
-<?php } ?>
+<?php // Travel Agency: no plane animation above the cards (the space is kept for the cards). ?>
 
 <?php
 // Summary cards. Each one renders in both shapes: the top row shows the large coloured

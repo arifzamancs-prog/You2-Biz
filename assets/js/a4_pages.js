@@ -14,6 +14,8 @@
     var src = null;
     var sheets = [];
     var narrow = window.matchMedia('(max-width: 820px)');
+    // stop(): back to the single page for good (e.g. while print settings are being arranged).
+    var stopped = false;
 
     function addStyle() {
         if (document.getElementById('a4-pages-style')) return;
@@ -58,7 +60,7 @@
 
     function paginate() {
         clear();
-        if (!src) return;
+        if (!src || stopped) return;
         var srcTable = src.querySelector(opts.table);
         if (!srcTable || !srcTable.tBodies.length) return;
 
@@ -155,6 +157,7 @@
             window.addEventListener('beforeprint', paginate);
             window.addEventListener('afterprint', refresh);
         },
-        refresh: refresh
+        refresh: refresh,
+        stop: function () { stopped = true; clear(); }
     };
 })();

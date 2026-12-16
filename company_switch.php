@@ -19,9 +19,10 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST'
 
 if (!$ok) {
     $_SESSION['company_switch_notice'] = ['bad' => true, 'text' => $message];
-    header('Location: ' . app_path('dashboard.php'));
+    header('Location: ' . app_path(!empty($_SESSION['super_admin']) ? 'super_admin/index.php' : 'dashboard.php'));
     exit;
 }
 $_SESSION['company_switch_notice'] = ['bad' => false, 'text' => 'Now working in ' . ($_SESSION['user_name'] ?? 'the company') . '.'];
-header('Location: ' . app_path('dashboard.php'));
+// Back to the Super Admin: its own page.
+header('Location: ' . app_path(!empty($_SESSION['super_admin']) ? 'super_admin/index.php' : 'dashboard.php'));
 exit;

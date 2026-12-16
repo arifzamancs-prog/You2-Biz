@@ -675,6 +675,12 @@ unset($_SESSION['company_switch_notice']);
                                 'label' => 'Subscription',
                             ],
                             [
+                                // My company switch and mother / child companies.
+                                'href' => app_path('super_admin/company_switch.php'),
+                                'label' => 'Company Switch',
+                                'icon' => 'fas fa-random',
+                            ],
+                            [
                                 'href' => app_path('reports/service_charge.php'),
                                 'label' => 'Service Charge',
                                 'icon' => 'fas fa-file-invoice-dollar',

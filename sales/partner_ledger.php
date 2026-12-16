@@ -70,11 +70,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'bring
     } else {
         mysqli_begin_transaction($conn);
         try {
-            [, $purchase_no] = partner_shop_bring(
-                $conn, $user_id, $branch_id, $partner, (int)($_POST['product_id'] ?? 0),
-                $_POST['variant_name'] ?? '', trim((string)($_POST['qty'] ?? '')), $_POST['unit_cost'] ?? 0,
-                $_POST['serials'] ?? '', $_POST['note'] ?? ''
-            );
+            // Several products at once (the list under the form), or the one product in the fields.
+            $bring_items = is_array($_POST['items'] ?? null) ? array_values($_POST['items']) : [];
+            if (!$bring_items) {
+                $bring_items[] = ['product_id' => $_POST['product_id'] ?? 0, 'variant_name' => $_POST['variant_name'] ?? '', 'qty' => $_POST['qty'] ?? '', 'unit_cost' => $_POST['unit_cost'] ?? 0, 'serials' => $_POST['serials'] ?? ''];
+            }
+            [, $purchase_no] = partner_shop_bring_items($conn, $user_id, $branch_id, $partner, $bring_items, $_POST['note'] ?? '');
             mysqli_commit($conn);
             $_SESSION['partner_success'] = 'Brought into stock (' . $purchase_no . '). You owe them for it until it is paid.';
             header('Location: partner_ledger.php?id=' . $partner_id);
@@ -288,7 +289,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                 <input type="hidden" name="action" value="bring">
                 <h6 class="font-weight-bold mb-2"><i class="fas fa-dolly mr-1"></i>Bring Product from <?= htmlspecialchars($partner['name']); ?> (Stock In)</h6>
                 <div class="row">
-                    <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1 d-flex justify-content-between" for="bring_product"><span>Product</span><?php if ($bring_categories) { ?><a href="#" id="bring_new_toggle" class="font-weight-normal small"><i class="fas fa-plus mr-1"></i>New product</a><?php } ?></label>
+                    <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1 d-flex justify-content-between" for="bring_product"><span>Product</span><?php if ($bring_categories) { ?><a href="#" id="bring_new_toggle" class="font-weight-normal small"><i class="fas fa-plus mr-1"></i>New product</a><?php } ?></label>
                         <select name="product_id" id="bring_product" class="form-control" required>
                             <option value="">Select product</option>
                             <?php foreach ($bring_products as $bring_product) { ?><option value="<?= $bring_product['id']; ?>" <?= (int)($bring_post['product_id'] ?? 0) === $bring_product['id'] ? 'selected' : ''; ?>><?= htmlspecialchars($bring_product['name']); ?></option><?php } ?>
@@ -312,12 +313,15 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                     <div class="col-md-2 d-none" id="bring_variant_wrap"><div class="form-group mb-2"><label class="mb-1" for="bring_variant">Variant</label>
                         <select name="variant_name" id="bring_variant" class="form-control" data-selected="<?= htmlspecialchars((string)($bring_post['variant_name'] ?? '')); ?>"></select>
                     </div></div>
-                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="bring_qty">Quantity</label><input type="number" step="1" min="1" name="qty" id="bring_qty" class="form-control" value="<?= htmlspecialchars((string)($bring_post['qty'] ?? '1')); ?>" required></div></div>
+                    <div class="col-md-1"><div class="form-group mb-2"><label class="mb-1" for="bring_qty">Qty</label><input type="number" step="1" min="1" name="qty" id="bring_qty" class="form-control" value="<?= htmlspecialchars((string)($bring_post['qty'] ?? '1')); ?>" required></div></div>
                     <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="bring_cost">Cost (each)</label><input type="number" step="0.01" min="0.01" name="unit_cost" id="bring_cost" class="form-control" value="<?= htmlspecialchars((string)($bring_post['unit_cost'] ?? '')); ?>" required></div></div>
                     <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1">Total</label><input type="text" id="bring_total" class="form-control" readonly></div></div>
+                    <div class="col-md"><div class="form-group mb-2"><label class="mb-1" for="bring_note">Note</label><input type="text" name="note" id="bring_note" class="form-control" maxlength="255" value="<?= htmlspecialchars((string)($bring_post['note'] ?? '')); ?>"></div></div>
                     <div class="col-md-6 d-none" id="bring_serial_wrap"><div class="form-group mb-2"><label class="mb-1" for="bring_serials">Serials <small class="text-muted">(one per piece, a line each)</small></label><textarea name="serials" id="bring_serials" class="form-control" rows="2"><?= htmlspecialchars((string)($bring_post['serials'] ?? '')); ?></textarea></div></div>
-                    <div class="col-md-6"><div class="form-group mb-2"><label class="mb-1" for="bring_note">Note</label><input type="text" name="note" id="bring_note" class="form-control" maxlength="255" value="<?= htmlspecialchars((string)($bring_post['note'] ?? '')); ?>"></div></div>
                 </div>
+                <?php // More than one product: "Add to list" keeps this one and clears the fields for the next. ?>
+                <div class="mb-2"><button type="button" class="btn btn-outline-secondary btn-sm" id="bring_add"><i class="fas fa-plus mr-1"></i>Add to list</button> <small class="text-muted ml-1">Bring several products at once: add each to the list, then Save.</small></div>
+                <div class="table-responsive d-none" id="bring_list_wrap"><table class="table table-sm table-bordered bg-white mb-2"><thead class="thead-light"><tr><th>Product</th><th style="width:80px">Qty</th><th style="width:110px" class="text-right">Cost (each)</th><th style="width:110px" class="text-right">Total</th><th style="width:40px"></th></tr></thead><tbody id="bring_list"></tbody><tfoot><tr><th colspan="3" class="text-right">Total</th><th class="text-right" id="bring_list_total"></th><th></th></tr></tfoot></table></div>
                 <button type="submit" class="btn btn-warning btn-sm"><i class="fas fa-check mr-1"></i>Save Stock In</button>
                 <?php // The branch the stock goes into: the selected branch (the partner's own; see partner_shop_bring). ?>
                 <span class="badge badge-light border ml-2 px-2 py-1" style="font-size:.85rem"><i class="fas fa-warehouse mr-1 text-warning"></i>Stock goes into: <strong><?= htmlspecialchars($bring_branch_names[(int)$branch_id] ?? ('Branch #' . (int)$branch_id)); ?></strong></span>
@@ -371,6 +375,84 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
             qty.addEventListener('input', showTotal);
             cost.addEventListener('input', showTotal);
             choose(cost.value !== '');
+
+            // The list: products added one by one, saved together as one purchase.
+            var list = <?= json_encode(array_values(array_filter(is_array($bring_post['items'] ?? null) ? $bring_post['items'] : [], 'is_array')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+            var listBody = document.getElementById('bring_list'), listWrap = document.getElementById('bring_list_wrap'), bringForm = document.getElementById('partner-bring-form');
+            var serials = document.getElementById('bring_serials');
+            function drawList() {
+                listBody.innerHTML = '';
+                var sum = 0;
+                list.forEach(function (line, index) {
+                    var item = products[line.product_id] || {name: 'Product #' + line.product_id};
+                    var lineTotal = (parseFloat(line.qty) || 0) * (parseFloat(line.unit_cost) || 0);
+                    sum += lineTotal;
+                    var tr = document.createElement('tr');
+                    tr.innerHTML = '<td>' + esc(item.name) + (line.variant_name ? ' <small class="text-muted">(' + esc(line.variant_name) + ')</small>' : '') + (line.serials ? '<div class="small text-muted">' + esc(line.serials.split(/\s*\n\s*/).filter(Boolean).join(', ')) + '</div>' : '') + '</td>'
+                        + '<td>' + esc(String(line.qty)) + '</td><td class="text-right">' + (parseFloat(line.unit_cost) || 0).toFixed(2) + '</td><td class="text-right">' + lineTotal.toFixed(2) + '</td>'
+                        + '<td class="text-center"><button type="button" class="btn btn-link btn-sm text-danger p-0" title="Remove" data-i="' + index + '"><i class="fas fa-times"></i></button></td>';
+                    listBody.appendChild(tr);
+                });
+                document.getElementById('bring_list_total').textContent = sum.toFixed(2);
+                listWrap.classList.toggle('d-none', !list.length);
+                // With a list, the fields may stay empty when saving.
+                [product, qty, cost].forEach(function (f) { f.required = !list.length; });
+                if (list.length) variant.required = false;
+            }
+            listBody.addEventListener('click', function (event) {
+                var b = event.target.closest('button[data-i]');
+                if (!b) return;
+                list.splice(+b.getAttribute('data-i'), 1);
+                drawList();
+            });
+            function currentLine(report) {
+                var item = products[product.value] || null;
+                if (!item) { if (report) alert('Select the product.'); return null; }
+                if (item.variants.length && !variant.value) { if (report) alert('Select the variant.'); return null; }
+                var n = qty.value.trim();
+                if (!/^[1-9][0-9]*$/.test(n)) { if (report) alert('Quantity must be a whole number of at least 1.'); return null; }
+                if (!(parseFloat(cost.value) > 0)) { if (report) alert('Enter the cost.'); return null; }
+                return {product_id: item.id, variant_name: item.variants.length ? variant.value : '', qty: n, unit_cost: cost.value, serials: item.serial ? serials.value : ''};
+            }
+            function clearFields() {
+                product.value = '';
+                if (window.jQuery) jQuery(product).trigger('change.select2');
+                qty.value = '1'; cost.value = ''; serials.value = '';
+                choose(false);
+            }
+            document.getElementById('bring_add').addEventListener('click', function () {
+                var line = currentLine(true);
+                if (!line) return;
+                // The same product (variant and cost) again: its line's quantity goes up.
+                var same = list.filter(function (l) { return +l.product_id === +line.product_id && (l.variant_name || '') === line.variant_name && parseFloat(l.unit_cost) === parseFloat(line.unit_cost); })[0];
+                if (same) {
+                    same.qty = String((parseInt(same.qty, 10) || 0) + parseInt(line.qty, 10));
+                    same.serials = [same.serials, line.serials].filter(function (t) { return t && String(t).trim() !== ''; }).join('\n');
+                } else {
+                    list.push(line);
+                }
+                clearFields();
+                drawList();
+            });
+            // Save: the list (and the product still in the fields, if one is chosen) as items[...].
+            bringForm.addEventListener('submit', function (event) {
+                bringForm.querySelectorAll('input[data-bring-item]').forEach(function (i) { i.remove(); });
+                if (!list.length) return;
+                var lines = list.slice();
+                if (product.value) {
+                    var line = currentLine(true);
+                    if (!line) { event.preventDefault(); return; }
+                    lines.push(line);
+                }
+                lines.forEach(function (line, index) {
+                    Object.keys(line).forEach(function (key) {
+                        var input = document.createElement('input');
+                        input.type = 'hidden'; input.name = 'items[' + index + '][' + key + ']'; input.value = line[key]; input.setAttribute('data-bring-item', '1');
+                        bringForm.appendChild(input);
+                    });
+                });
+            });
+            drawList();
 
             // New product: saved with the normal Add Product page, then added to the list and chosen.
             var categories = <?= json_encode(array_column($bring_categories, null, 'id'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
@@ -438,7 +520,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
             <form class="border rounded p-3 bg-light" autocomplete="off" id="partner-give-form" data-no-ajax="true">
                 <h6 class="font-weight-bold mb-2"><i class="fas fa-people-carry mr-1"></i>Give Product to <?= htmlspecialchars($partner['name']); ?></h6>
                 <div class="row">
-                    <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1" for="give_product">Product</label>
+                    <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1" for="give_product">Product</label>
                         <select id="give_product" class="form-control">
                             <option value="">Select product</option>
                             <?php foreach ($bring_products as $bring_product) { ?><option value="<?= $bring_product['id']; ?>"><?= htmlspecialchars($bring_product['name']); ?></option><?php } ?>
@@ -446,12 +528,14 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                         <small id="give_stock" class="form-text font-weight-bold d-none"></small>
                     </div></div>
                     <div class="col-md-2 d-none" id="give_variant_wrap"><div class="form-group mb-2"><label class="mb-1" for="give_variant">Variant</label><select id="give_variant" class="form-control"></select></div></div>
-                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="give_qty">Quantity</label><input type="number" step="1" min="1" id="give_qty" class="form-control" value="1"></div></div>
+                    <div class="col-md-1"><div class="form-group mb-2"><label class="mb-1" for="give_qty">Qty</label><input type="number" step="1" min="1" id="give_qty" class="form-control" value="1"></div></div>
                     <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="give_price">Price (each)</label><input type="number" step="0.01" min="0" id="give_price" class="form-control"></div></div>
                     <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1">Total</label><input type="text" id="give_total" class="form-control" readonly></div></div>
+                    <div class="col-md"><div class="form-group mb-2"><label class="mb-1" for="give_note">Note</label><input type="text" id="give_note" class="form-control" maxlength="255"></div></div>
                     <div class="col-md-6 d-none" id="give_serial_wrap"><div class="form-group mb-2"><label class="mb-1" for="give_serials">Serials <small class="text-muted">(one per piece, a line each)</small></label><textarea id="give_serials" class="form-control" rows="2"></textarea></div></div>
-                    <div class="col-md-6"><div class="form-group mb-2"><label class="mb-1" for="give_note">Note</label><input type="text" id="give_note" class="form-control" maxlength="255"></div></div>
                 </div>
+                <div class="mb-2"><button type="button" class="btn btn-outline-secondary btn-sm" id="give_add"><i class="fas fa-plus mr-1"></i>Add to list</button> <small class="text-muted ml-1">Give several products at once: add each to the list, then Save.</small></div>
+                <div class="table-responsive d-none" id="give_list_wrap"><table class="table table-sm table-bordered bg-white mb-2"><thead class="thead-light"><tr><th>Product</th><th style="width:80px">Qty</th><th style="width:110px" class="text-right">Price (each)</th><th style="width:110px" class="text-right">Total</th><th style="width:40px"></th></tr></thead><tbody id="give_list"></tbody><tfoot><tr><th colspan="3" class="text-right">Total</th><th class="text-right" id="give_list_total"></th><th></th></tr></tfoot></table></div>
                 <button type="submit" class="btn btn-info btn-sm" id="give_save"><i class="fas fa-check mr-1"></i>Save Give</button>
                 <small class="text-muted ml-2">Made as a due invoice to <?= htmlspecialchars($partner['name']); ?> from this branch's stock; they owe you for it until it is received.</small>
                 <div id="give_error" class="alert alert-danger py-2 mt-2 mb-0 d-none"></div>
@@ -466,6 +550,12 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
             var form = document.getElementById('partner-give-form'), product = el('product'), variant = el('variant');
             var qty = el('qty'), price = el('price'), total = el('total'), stockText = el('stock'), error = el('error'), save = el('save');
             function fmt(n) { return (Math.round(n * 100) / 100).toString(); }
+            // This branch's stock of a product (one variant, or all of them).
+            function hereFor(item, name) {
+                var variants = item.stock[thisBranch] || {}, sum = 0, only = item.variants.length && name ? name : null;
+                Object.keys(variants).forEach(function (v) { if (only === null || v === only) sum += variants[v]; });
+                return sum;
+            }
             function here(item) {
                 var variants = item.stock[thisBranch] || {}, sum = 0, only = item.variants.length && variant.value ? variant.value : null;
                 Object.keys(variants).forEach(function (name) { if (only === null || name === only) sum += variants[name]; });
@@ -501,25 +591,90 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                     .on('select2:select select2:clear', choose);
             });
             function fail(text) { error.textContent = text; error.classList.remove('d-none'); }
+            // The list: products added one by one, saved together as one invoice.
+            var list = [], listBody = el('list'), listWrap = el('list_wrap');
+            function esc(text) { var d = document.createElement('div'); d.textContent = text; return d.innerHTML; }
+            // The product in the fields as a line, or the reason it cannot be one.
+            function currentLine() {
+                var item = products[product.value] || null, n = parseFloat(qty.value), each = parseFloat(price.value);
+                if (!item) return 'Select the product.';
+                if (!(n >= 1) || Math.floor(n) !== n) return 'Quantity must be a whole number of at least 1.';
+                if (!(each >= 0) || price.value === '') return 'Enter the price.';
+                return {id: item.id, variant: item.variants.length ? variant.value : '', qty: n, price: each, serials: item.serial ? el('serials').value : ''};
+            }
+            function drawList() {
+                listBody.innerHTML = '';
+                var sum = 0;
+                list.forEach(function (line, index) {
+                    var lineTotal = line.qty * line.price;
+                    sum += lineTotal;
+                    var tr = document.createElement('tr');
+                    tr.innerHTML = '<td>' + esc(products[line.id].name) + (line.variant ? ' <small class="text-muted">(' + esc(line.variant) + ')</small>' : '') + (line.serials ? '<div class="small text-muted">' + esc(line.serials.split(/\s*\n\s*/).filter(Boolean).join(', ')) + '</div>' : '') + '</td>'
+                        + '<td>' + line.qty + '</td><td class="text-right">' + line.price.toFixed(2) + '</td><td class="text-right">' + lineTotal.toFixed(2) + '</td>'
+                        + '<td class="text-center"><button type="button" class="btn btn-link btn-sm text-danger p-0" title="Remove" data-i="' + index + '"><i class="fas fa-times"></i></button></td>';
+                    listBody.appendChild(tr);
+                });
+                el('list_total').textContent = sum.toFixed(2);
+                listWrap.classList.toggle('d-none', !list.length);
+            }
+            listBody.addEventListener('click', function (event) {
+                var b = event.target.closest('button[data-i]');
+                if (!b) return;
+                list.splice(+b.getAttribute('data-i'), 1);
+                drawList();
+            });
+            el('add').addEventListener('click', function () {
+                error.classList.add('d-none');
+                var line = currentLine();
+                if (typeof line === 'string') return fail(line);
+                var already = list.reduce(function (t, l) { return t + (l.id === line.id && l.variant === line.variant ? l.qty : 0); }, 0);
+                var have = hereFor(products[line.id], line.variant);
+                if (already + line.qty > have) return fail('Only ' + fmt(have) + ' in this branch\'s stock.');
+                // The same product (variant and price) again: its line's quantity goes up.
+                var same = list.filter(function (l) { return l.id === line.id && l.variant === line.variant && l.price === line.price; })[0];
+                if (same) {
+                    same.qty += line.qty;
+                    same.serials = [same.serials, line.serials].filter(function (t) { return t && t.trim() !== ''; }).join('\n');
+                } else {
+                    list.push(line);
+                }
+                product.value = '';
+                if (window.jQuery) jQuery(product).trigger('change.select2');
+                qty.value = '1'; el('serials').value = '';
+                choose();
+                drawList();
+            });
             form.addEventListener('submit', function (event) {
                 event.preventDefault();
                 error.classList.add('d-none');
-                var item = products[product.value] || null, n = parseFloat(qty.value), each = parseFloat(price.value);
-                if (!item) return fail('Select the product.');
-                if (!(n >= 1) || Math.floor(n) !== n) return fail('Quantity must be a whole number of at least 1.');
-                if (!(each >= 0) || price.value === '') return fail('Enter the price.');
-                if (n > here(item)) return fail('Only ' + fmt(here(item)) + ' in this branch\'s stock.');
-                var grand = Math.round(n * each * 100) / 100;
+                // The list, and the product still in the fields (if one is chosen).
+                var lines = list.slice();
+                if (product.value || !lines.length) {
+                    var current = currentLine();
+                    if (typeof current === 'string') return fail(current);
+                    lines.push(current);
+                }
+                // Each product (and variant) within this branch's stock, counting every line of it.
+                var need = {};
+                for (var i = 0; i < lines.length; i++) {
+                    var key = lines[i].id + '|' + lines[i].variant;
+                    need[key] = (need[key] || 0) + lines[i].qty;
+                    var have = hereFor(products[lines[i].id], lines[i].variant);
+                    if (need[key] > have) return fail(products[lines[i].id].name + (lines[i].variant ? ' (' + lines[i].variant + ')' : '') + ': only ' + fmt(have) + ' in this branch\'s stock.');
+                }
+                var grand = Math.round(lines.reduce(function (t, l) { return t + l.qty * l.price; }, 0) * 100) / 100;
                 var data = new FormData();
                 data.append('stock_csrf', <?= json_encode(stock_csrf_token()); ?>);
                 data.append('ajax', '1');
                 data.append('action', 'print');
                 data.append('customer_id', <?= (int)$partner['customer_id']; ?>);
-                data.append('product_id[0]', item.id);
-                data.append('variant_name[0]', item.variants.length ? variant.value : '');
-                data.append('qty[0]', n);
-                data.append('price[0]', each);
-                data.append('item_serial[0]', item.serial ? el('serials').value : '');
+                lines.forEach(function (line, index) {
+                    data.append('product_id[' + index + ']', line.id);
+                    data.append('variant_name[' + index + ']', line.variant);
+                    data.append('qty[' + index + ']', line.qty);
+                    data.append('price[' + index + ']', line.price);
+                    data.append('item_serial[' + index + ']', line.serials);
+                });
                 data.append('grand_total', grand);
                 data.append('paid_amount', 0);
                 data.append('due_amount', grand);

@@ -130,7 +130,7 @@ $sql = "SELECT
             ON c.id = p.category_id
         WHERE p.user_id=?
         {$filter_sql}
-        ORDER BY p.id DESC";
+        ORDER BY p.product_name ASC, p.id ASC";
 
 $stmt = mysqli_prepare($conn,$sql);
 
@@ -433,8 +433,8 @@ require_once '../includes/sidebar.php';
 
                     <?php if($row['status']=='active' && $can_share_hide){
                         // Status on the shared list: Active, Hide, Hot Sale or New Arrival (click to choose).
-                        $share_status = (int)($row['share_hidden'] ?? 0) === 1 ? 'hide' : (in_array($row['share_tag'] ?? '', ['hot', 'new', 'offer'], true) ? $row['share_tag'] : 'active');
-                        $share_badges = ['active' => ['Active', 'badge-success'], 'hide' => ['Hide', 'badge-secondary'], 'hot' => ['Hot Sale', 'badge-danger'], 'new' => ['New Arrival', 'badge-primary'], 'offer' => ['Offered', 'badge-warning']]; ?>
+                        $share_status = (int)($row['share_hidden'] ?? 0) === 1 ? 'hide' : (in_array($row['share_tag'] ?? '', ['hot', 'new', 'offer', 'soon'], true) ? $row['share_tag'] : 'active');
+                        $share_badges = ['active' => ['Active', 'badge-success'], 'hide' => ['Hide', 'badge-secondary'], 'hot' => ['Hot Sale', 'badge-danger'], 'new' => ['New Arrival', 'badge-primary'], 'offer' => ['Offered', 'badge-warning'], 'soon' => ['Coming Soon', 'badge-info']]; ?>
 
                         <button type="button" class="badge border-0 product-share-toggle <?= $share_badges[$share_status][1]; ?>" data-product-id="<?= (int)$row['id']; ?>" data-status="<?= $share_status; ?>" title="Status on the shared Product List. Click to change it." style="cursor:pointer"><?= $share_badges[$share_status][0]; ?> <i class="fas fa-caret-down ml-1"></i></button>
 
@@ -613,7 +613,7 @@ $(function () {
     });
     // Status on the shared Product List (Partner Shop companies): a small menu under the badge with
     // Active, Hide, Hot Sale and New Arrival. New Arrival products come first on the list, then Hot Sale.
-    const shareStatuses = {active: ['Active', 'badge-success', 'Shown on the shared list.'], hide: ['Hide', 'badge-secondary', 'Hidden from the shared list.'], hot: ['Hot Sale', 'badge-danger', 'Shown near the top as Hot Sale.'], new: ['New Arrival', 'badge-primary', 'Shown at the top as New Arrival.'], offer: ['Offered', 'badge-warning', 'Shown at the very top as Offered.']};
+    const shareStatuses = {active: ['Active', 'badge-success', 'Shown on the shared list.'], hide: ['Hide', 'badge-secondary', 'Hidden from the shared list.'], hot: ['Hot Sale', 'badge-danger', 'Shown near the top as Hot Sale.'], new: ['New Arrival', 'badge-primary', 'Shown at the top as New Arrival.'], offer: ['Offered', 'badge-warning', 'Shown at the very top as Offered.'], soon: ['Coming Soon', 'badge-info', 'Shown as Coming Soon.']};
     const shareMenu = $('<div class="dropdown-menu shadow" style="position:absolute;display:none;z-index:2000;min-width:0"></div>').appendTo('body');
     Object.keys(shareStatuses).forEach(function (key) {
         $('<button type="button" class="dropdown-item py-1"></button>').attr('data-status', key)
@@ -645,7 +645,7 @@ $(function () {
             button.innerHTML = '';
             button.append(shareStatuses[data.status][0] + ' ');
             $(button).append('<i class="fas fa-caret-down ml-1"></i>');
-            $('#product-message').attr('class', 'alert alert-success').text({active: 'Product shown on the shared Product List.', hide: 'Product hidden from the shared Product List.', hot: 'Product marked Hot Sale: it is shown near the top of the shared Product List.', new: 'Product marked New Arrival: it is shown at the top of the shared Product List.', offer: 'Product marked Offered: it is shown at the very top of the shared Product List.'}[data.status]);
+            $('#product-message').attr('class', 'alert alert-success').text({active: 'Product shown on the shared Product List.', hide: 'Product hidden from the shared Product List.', hot: 'Product marked Hot Sale: it is shown near the top of the shared Product List.', new: 'Product marked New Arrival: it is shown at the top of the shared Product List.', offer: 'Product marked Offered: it is shown at the very top of the shared Product List.', soon: 'Product marked Coming Soon on the shared Product List.'}[data.status]);
         } catch (error) { $('#product-message').attr('class', 'alert alert-danger').text(error.message); }
         finally { button.disabled = false; }
     });

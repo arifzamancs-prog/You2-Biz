@@ -134,7 +134,7 @@ function product_share_rows($conn, $user_id)
         FROM products p
         LEFT JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id
         WHERE p.user_id={$user_id} AND p.status='active'{$hidden_sql}
-        ORDER BY (p.share_tag='offer') DESC, (p.share_tag='new') DESC, (p.share_tag='hot') DESC, p.product_name ASC");
+        ORDER BY (p.share_tag='offer') DESC, (p.share_tag='new') DESC, (p.share_tag='hot') DESC, (p.share_tag='soon') DESC, p.product_name ASC");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $row['tracks_stock'] = ($row['category_type'] ?? '') !== 'non_stock';
         $row['variants'] = [];
@@ -172,18 +172,18 @@ function product_share_ensure_hidden_column($conn)
 }
 
 /*
- * Status of an Active product on the shared list: 'active' (shown), 'hide', 'hot' (Hot Sale) or
- * 'new' (New Arrival). Hot Sale and New Arrival are shown, near the top. False when there is no
+ * Status of an Active product on the shared list: 'active' (shown), 'hide', 'hot' (Hot Sale),
+ * 'new' (New Arrival), 'offer' (Offered) or 'soon' (Coming Soon). Hot Sale and New Arrival are shown, near the top. False when there is no
  * such Active product.
  */
 function product_share_set_status($conn, $user_id, $product_id, $status)
 {
-    if (!in_array($status, ['active', 'hide', 'hot', 'new', 'offer'], true)) return false;
+    if (!in_array($status, ['active', 'hide', 'hot', 'new', 'offer', 'soon'], true)) return false;
     product_share_ensure_hidden_column($conn);
     $user_id = (int)$user_id;
     $product_id = (int)$product_id;
     $hidden = $status === 'hide' ? 1 : 0;
-    $tag = in_array($status, ['hot', 'new', 'offer'], true) ? $status : '';
+    $tag = in_array($status, ['hot', 'new', 'offer', 'soon'], true) ? $status : '';
     $stmt = mysqli_prepare($conn, "UPDATE products SET share_hidden=?, share_tag=? WHERE id=? AND user_id=? AND status='active'");
     mysqli_stmt_bind_param($stmt, 'isii', $hidden, $tag, $product_id, $user_id);
     if (!mysqli_stmt_execute($stmt)) return false;

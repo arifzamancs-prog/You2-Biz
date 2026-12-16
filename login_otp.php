@@ -100,6 +100,12 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
             $_SESSION['avatar'] = SUPER_ADMIN_PROFILE_AVATAR;
             $_SESSION['login_avatar'] = SUPER_ADMIN_PROFILE_AVATAR;
             login_email_otp_clear();
+            // Logged out (or the session ended) while in a company: that company opens again.
+            require_once 'includes/company_group_helper.php';
+            if (company_group_super_admin_resume($conn)) {
+                header("Location: dashboard.php");
+                exit;
+            }
             header("Location: super_admin/index.php");
             exit;
         }

@@ -11,6 +11,9 @@
  * - Only the mother's admin switches. Someone who logs in straight to a child company cannot
  *   switch anywhere (the switch rights come from the company that was logged in to).
  * - Every switch is checked again on the server and written to company_switch_log.
+ * - Super Admin: companies put on the Super Admin's switch list (users.super_admin_switch) open
+ *   from the Super Admin's sidebar the same way, and "Super Admin" in their menu comes back.
+ *   Only a session that really started as the Super Admin can come back.
  */
 
 require_once __DIR__ . '/schema_cache_helper.php';
@@ -33,6 +36,44 @@ function company_group_ensure($conn)
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         KEY idx_company_switch_origin (origin_company_id, id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+}
+
+function company_group_super_admin_ensure($conn)
+{
+    company_group_ensure($conn);
+    if (!schema_once('company_group_super_admin_column')) {
+        return;
+    }
+    $column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'super_admin_switch'");
+    if ($column && mysqli_num_rows($column) === 0) {
+        mysqli_query($conn, 'ALTER TABLE users ADD COLUMN super_admin_switch TINYINT(1) NOT NULL DEFAULT 0');
+    }
+}
+
+// The companies on the Super Admin's switch list, by name.
+function company_group_super_admin_companies($conn)
+{
+    company_group_super_admin_ensure($conn);
+    $result = mysqli_query($conn, "SELECT id, name, email, phone, avatar, company_type, status, subscription_status
+        FROM users WHERE super_admin_switch=1 AND role='admin' ORDER BY name, id");
+    return $result ? mysqli_fetch_all($result, MYSQLI_ASSOC) : [];
+}
+
+// Super Admin: put a company on (or take it off) the switch list.
+function company_group_super_admin_set($conn, $company_id, $on)
+{
+    company_group_super_admin_ensure($conn);
+    $company_id = (int)$company_id;
+    $value = $on ? 1 : 0;
+    $stmt = mysqli_prepare($conn, "UPDATE users SET super_admin_switch=? WHERE id=? AND role='admin' LIMIT 1");
+    mysqli_stmt_bind_param($stmt, 'ii', $value, $company_id);
+    return mysqli_stmt_execute($stmt);
+}
+
+// The Super Admin as the "mother" of its switch list (id 0).
+function company_group_super_admin_row()
+{
+    return ['id' => 0, 'name' => defined('SUPER_ADMIN_NAME') ? SUPER_ADMIN_NAME : 'Super Admin', 'status' => 'active', 'company_type' => '', '_super_admin' => true];
 }
 
 function company_group_company($conn, $company_id)
@@ -140,6 +181,14 @@ function company_group_origin()
 function company_group_switch_targets($conn)
 {
     static $cache = [];
+    // Super Admin, or a company opened from the Super Admin's switch list.
+    $from_super_admin = !empty($_SESSION['company_group_super_admin']) && empty($_SESSION['super_admin']);
+    if (!empty($_SESSION['super_admin']) || (function_exists('is_super_admin_user') && is_super_admin_user()) || $from_super_admin) {
+        if (!($conn instanceof mysqli)) return null;
+        $super_admin_children = company_group_super_admin_companies($conn);
+        if (!$super_admin_children && !$from_super_admin) return null;
+        return ['mother' => company_group_super_admin_row(), 'children' => $super_admin_children, 'current' => $from_super_admin ? (int)($_SESSION['user_id'] ?? 0) : 0, 'super_admin' => true];
+    }
     $origin = company_group_origin();
     if ($origin <= 0 || !($conn instanceof mysqli)) {
         return null;
@@ -201,6 +250,31 @@ function company_group_switch($conn, $target_id)
     if ($target_id === (int)$targets['current']) {
         return [true, ''];
     }
+    $ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64);
+    // Back to the Super Admin: only a session that started as the Super Admin (its flag is set
+    // only by a switch made from the Super Admin's own session).
+    if (!empty($targets['super_admin']) && $target_id === 0) {
+        if (empty($_SESSION['company_group_super_admin'])) {
+            return [false, 'Switching company is not available for this login.'];
+        }
+        $from = (int)$targets['current'];
+        $zero = 0;
+        $log = mysqli_prepare($conn, 'INSERT INTO company_switch_log (origin_company_id, from_company_id, to_company_id, ip_address) VALUES (?,?,?,?)');
+        mysqli_stmt_bind_param($log, 'iiis', $zero, $from, $zero, $ip);
+        mysqli_stmt_execute($log);
+        session_regenerate_id(true);
+        $_SESSION = [];
+        $_SESSION['super_admin'] = true;
+        $_SESSION['user_role'] = 'super_admin';
+        $_SESSION['login_user_id'] = 0;
+        $_SESSION['user_id'] = 0;
+        $_SESSION['login_name'] = defined('SUPER_ADMIN_NAME') ? SUPER_ADMIN_NAME : 'Super Admin';
+        $_SESSION['user_name'] = $_SESSION['login_name'];
+        $_SESSION['avatar'] = defined('SUPER_ADMIN_PROFILE_AVATAR') ? SUPER_ADMIN_PROFILE_AVATAR : '';
+        $_SESSION['login_avatar'] = $_SESSION['avatar'];
+        company_group_super_admin_remember($conn, 0);
+        return [true, ''];
+    }
     $company = company_group_company($conn, $target_id);
     if (!$company) {
         return [false, 'Company not found.'];
@@ -212,7 +286,6 @@ function company_group_switch($conn, $target_id)
 
     $origin = (int)$targets['mother']['id'];
     $from = (int)$targets['current'];
-    $ip = substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64);
     $log = mysqli_prepare($conn, 'INSERT INTO company_switch_log (origin_company_id, from_company_id, to_company_id, ip_address) VALUES (?,?,?,?)');
     mysqli_stmt_bind_param($log, 'iiis', $origin, $from, $target_id, $ip);
     mysqli_stmt_execute($log);
@@ -222,7 +295,44 @@ function company_group_switch($conn, $target_id)
     $_SESSION = [];
     complete_user_login($conn, $company, $company, $target_id, 'admin');
     $_SESSION['company_group_origin'] = $origin;
+    if (!empty($targets['super_admin'])) {
+        $_SESSION['company_group_super_admin'] = 1;
+        company_group_super_admin_remember($conn, $target_id);
+    }
     return [true, ''];
+}
+
+/*
+ * Super Admin's last company: while the Super Admin works in a company of the switch list, that
+ * company is kept; after a logout or a lost session the next Super Admin login opens it again.
+ * Going back to Super Admin (menu) clears it.
+ */
+function company_group_super_admin_remember($conn, $company_id)
+{
+    require_once __DIR__ . '/system_settings_helper.php';
+    system_setting_save($conn, 'super_admin_last_company', (int)$company_id > 0 ? (string)(int)$company_id : '');
+}
+
+// Right after a Super Admin login: opens the last company again. true when it did.
+function company_group_super_admin_resume($conn)
+{
+    if (empty($_SESSION['super_admin'])) return false;
+    require_once __DIR__ . '/system_settings_helper.php';
+    $company_id = (int)system_setting($conn, 'super_admin_last_company', '');
+    if ($company_id <= 0) return false;
+    // An update is running: only the Super Admin may work, so stay there.
+    if (function_exists('maintenance_active') && maintenance_active()) return false;
+    $on_list = in_array($company_id, array_map('intval', array_column(company_group_super_admin_companies($conn), 'id')), true);
+    $company = $on_list ? company_group_company($conn, $company_id) : null;
+    if (!$company || company_group_blocked_reason($conn, $company) !== '') {
+        company_group_super_admin_remember($conn, 0);
+        return false;
+    }
+    [$ok] = company_group_switch($conn, $company_id);
+    if ($ok) {
+        $_SESSION['company_switch_notice'] = ['bad' => false, 'text' => 'Back in ' . ($company['name'] ?? 'the company') . ' (your last company). Use Super Admin in the company menu to go back.'];
+    }
+    return $ok;
 }
 
 // The group's companies as switch buttons (sidebar company name and the navbar menu).
@@ -237,11 +347,11 @@ function company_group_menu_items($conn, $group, $item_class = 'company-switch-i
     foreach ($rows as $company) {
         $id = (int)$company['id'];
         $current = $id === (int)$group['current'];
-        $reason = $current ? '' : company_group_blocked_reason($conn, $company);
+        $reason = $current || !empty($company['_super_admin']) ? '' : company_group_blocked_reason($conn, $company);
         $type = function_exists('company_type_label') ? company_type_label($company['company_type'] ?? '') : (string)($company['company_type'] ?? '');
         $label = '<span class="company-switch-name">' . htmlspecialchars((string)$company['name']) . '</span>'
-            . '<small class="company-switch-meta">' . htmlspecialchars(!empty($company['_mother']) ? 'Mother company' : ($type !== '' ? $type : 'Company')) . ($reason !== '' ? ' · ' . htmlspecialchars($reason) : '') . '</small>';
-        $icon = $current ? 'fas fa-check-circle' : (!empty($company['_mother']) ? 'fas fa-home' : 'far fa-building');
+            . '<small class="company-switch-meta">' . htmlspecialchars(!empty($company['_super_admin']) ? 'Super Admin' : (!empty($company['_mother']) ? 'Mother company' : ($type !== '' ? $type : 'Company'))) . ($reason !== '' ? ' · ' . htmlspecialchars($reason) : '') . '</small>';
+        $icon = $current ? 'fas fa-check-circle' : (!empty($company['_super_admin']) ? 'fas fa-user-shield' : (!empty($company['_mother']) ? 'fas fa-home' : 'far fa-building'));
         if ($current || $reason !== '') {
             $html .= '<div class="' . $item_class . ($current ? ' is-current' : ' is-blocked') . '"><i class="' . $icon . '"></i><span class="company-switch-text">' . $label . '</span></div>';
             continue;
