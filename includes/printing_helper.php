@@ -780,7 +780,8 @@ function printing_invoice_barcode_html($invoice_no, $bar_width = 1.5, $bar_heigh
         . '})();</script>';
 }
 
-function current_print_company_logo_url($conn)
+// $mode: 'print' (A4 / Custom prints) or 'pos' (thermal receipt: the logo in solid black).
+function current_print_company_logo_url($conn, $mode = 'print')
 {
     $logo_url = branding_logo_url($conn);
     $default_logo_url = branding_default_logo_url();
@@ -869,7 +870,84 @@ function current_print_company_logo_url($conn)
         return $logo_url;
     }
 
-    return printing_upload_dir_url() . '/' . rawurlencode($transparent_filename);
+    // A logo made for a dark background (white / light parts on black): its background was taken
+    // away above, so its light parts would vanish on white paper. The print copy makes them dark.
+    $paper_path = printing_logo_paper_variant($logo_path, $extension, $transparent_path, $mode);
+
+    return printing_upload_dir_url() . '/' . rawurlencode(basename($paper_path));
+}
+
+/*
+ * Logo on paper. Only for a logo whose own background is dark (its corners): its white and grey
+ * parts turn dark (white → black), coloured parts keep their colour; 'pos' (thermal receipt, one
+ * colour) makes every part black. Any other logo is returned as it is. Made once, then reused.
+ */
+function printing_logo_paper_variant($source_path, $extension, $transparent_path, $mode)
+{
+    if(!function_exists('imagecreatefrompng') || !function_exists('imagecolorat')){
+        return $transparent_path;
+    }
+    $mode = $mode === 'pos' ? 'pos' : 'print';
+    $variant_path = printing_upload_dir_path() . '/print-logo-' . md5(basename($transparent_path) . '|' . $mode . '|paper-v1') . '.png';
+    if(is_file($variant_path) && (int)@filemtime($variant_path) >= (int)@filemtime($transparent_path)){
+        return $variant_path;
+    }
+    // Not a dark-background logo: a marker file keeps the answer, so the image is read only once.
+    $plain_marker = $variant_path . '.plain';
+    if(is_file($plain_marker) && (int)@filemtime($plain_marker) >= (int)@filemtime($transparent_path)){
+        return $transparent_path;
+    }
+
+    $source = function_exists('branding_create_image_resource') ? branding_create_image_resource($source_path, $extension) : false;
+    if(!$source){
+        return $transparent_path;
+    }
+    $width = imagesx($source);
+    $height = imagesy($source);
+    $light = 0;
+    foreach([[0, 0], [$width - 1, 0], [0, $height - 1], [$width - 1, $height - 1]] as $point){
+        $rgb = imagecolorat($source, $point[0], $point[1]);
+        $light += 0.299 * (($rgb >> 16) & 0xFF) + 0.587 * (($rgb >> 8) & 0xFF) + 0.114 * ($rgb & 0xFF);
+    }
+    imagedestroy($source);
+    if($light / 4 >= 90){
+        @touch($plain_marker);
+        return $transparent_path;
+    }
+
+    $image = @imagecreatefrompng($transparent_path);
+    if(!$image){
+        return $transparent_path;
+    }
+    imagepalettetotruecolor($image);
+    imagealphablending($image, false);
+    imagesavealpha($image, true);
+    $width = imagesx($image);
+    $height = imagesy($image);
+    for($x = 0; $x < $width; $x++){
+        for($y = 0; $y < $height; $y++){
+            $rgba = imagecolorat($image, $x, $y);
+            $alpha = ($rgba >> 24) & 0x7F;
+            if($alpha >= 127){
+                continue;
+            }
+            $red = ($rgba >> 16) & 0xFF;
+            $green = ($rgba >> 8) & 0xFF;
+            $blue = $rgba & 0xFF;
+            if($mode === 'pos'){
+                $red = $green = $blue = 0;
+            }elseif(max($red, $green, $blue) - min($red, $green, $blue) < 40){
+                // White / grey: its lightness turned round (white → black).
+                $red = $green = $blue = 255 - (int)round(0.299 * $red + 0.587 * $green + 0.114 * $blue);
+            }else{
+                continue;
+            }
+            imagesetpixel($image, $x, $y, imagecolorallocatealpha($image, $red, $green, $blue, $alpha));
+        }
+    }
+    $saved = @imagepng($image, $variant_path);
+    imagedestroy($image);
+    return $saved ? $variant_path : $transparent_path;
 }
 
 // Company website from My Profile (empty when not set).

@@ -15,6 +15,7 @@ require_once 'includes/customer_portal_helper.php';
 require_once 'includes/staff_helper.php';
 require_once 'includes/system_notice_helper.php';
 require_once 'includes/maintenance_helper.php';
+require_once 'includes/schema_cache_helper.php';
 
 // Emergency system update: the page takes no input. Only the Super Admin logs in, at login.php?admin=1.
 $maintenance_admin_login = maintenance_active() && isset($_GET['admin']);
@@ -22,12 +23,18 @@ if (maintenance_active() && !$maintenance_admin_login) {
     maintenance_page();
 }
 
-ensure_manager_access_columns($conn);
-ensure_signup_message_settings_table($conn);
-ensure_login_email_otp_columns($conn);
-ensure_customer_portal_columns($conn);
-ensure_customer_access_table($conn);
-signup_message_send_trial_warnings($conn);
+// Table checks: once per session (the page load before Sign In runs them, the sign-in skips them).
+if (schema_once('login_page_tables')) {
+    ensure_manager_access_columns($conn);
+    ensure_signup_message_settings_table($conn);
+    ensure_login_email_otp_columns($conn);
+    ensure_customer_portal_columns($conn);
+    ensure_customer_access_table($conn);
+}
+// Trial reminder emails: at most once an hour, after the page is sent, never during a sign-in.
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    signup_message_schedule_trial_warnings($conn);
+}
 
 function repair_manager_staff_link_after_import($conn, $user, $owner_id)
 {

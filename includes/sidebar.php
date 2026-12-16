@@ -597,13 +597,20 @@ if(
     }
 }
 
+// Company groups: the mother company's admin opens its child companies from the company name.
+require_once __DIR__ . '/company_group_helper.php';
+$company_group = (isset($conn) && $conn instanceof mysqli) ? company_group_switch_targets($conn) : null;
+$company_group_in_child = $company_group && (int)$company_group['current'] !== (int)$company_group['mother']['id'];
+$company_switch_notice = $_SESSION['company_switch_notice'] ?? null;
+unset($_SESSION['company_switch_notice']);
+
 ?>
 
 <?php ob_start(); ?>
 <aside class="main-sidebar sidebar-dark-primary elevation-4 app-sidebar">
 
-    <a href="<?= htmlspecialchars($sidebar_dashboard_href); ?>"
-       class="brand-link app-brand">
+    <a href="<?= $company_group ? '#' : htmlspecialchars($sidebar_dashboard_href); ?>"
+       class="brand-link app-brand<?= $company_group ? ' app-brand--switch' : ''; ?><?= $company_group_in_child ? ' app-brand--child' : ''; ?>"<?= $company_group ? ' id="company-switch-toggle" role="button" aria-haspopup="true" aria-expanded="false" title="Switch company"' : ''; ?>>
         <img
             src="<?= htmlspecialchars($sidebar_avatar); ?>"
             alt="Account"
@@ -625,8 +632,18 @@ if(
                     <?php } ?>
                 </span>
             <?php } ?>
+            <?php if ($company_group_in_child) { ?>
+                <span class="app-brand-via"><i class="fas fa-sitemap mr-1"></i>via <?= htmlspecialchars((string)$company_group['mother']['name']); ?></span>
+            <?php } ?>
         </span>
+        <?php if ($company_group) { ?><i class="fas fa-chevron-down app-brand-caret" aria-hidden="true"></i><?php } ?>
     </a>
+    <?php if ($company_group) { ?>
+    <div class="company-switch-menu" id="company-switch-menu" hidden>
+        <div class="company-switch-head">Switch company</div>
+        <?= company_group_menu_items($conn, $company_group); ?>
+    </div>
+    <?php } ?>
 
     <div class="sidebar">
 
@@ -1238,7 +1255,7 @@ if(
                     if((is_admin_user() || manager_has_selected_admin_sidebar_permission('branch_management')) && company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_admin_items[] = ['href' => app_path('user_management/branch_manage.php'), 'label' => 'Branch Management', 'icon' => 'fas fa-code-branch'];
                     if(is_admin_user() || manager_has_selected_admin_sidebar_permission('wallet_approvals')) $sidebar_admin_items[] = ['href' => app_path('user_management/wallet_approvals.php'), 'label' => 'Wallet Approvals', 'icon' => 'fas fa-check-circle'];
                     if(is_admin_user() && fifo_inventory_damage_return_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_admin_items[] = ['href' => app_path('user_management/dump_approval.php'), 'label' => 'Dumps Approval', 'icon' => 'fas fa-dumpster'];
-                    if(is_admin_user() || manager_has_selected_admin_sidebar_permission('invoice_charges')) $sidebar_admin_items[] = ['href' => app_path('user_management/invoice_charges.php'), 'label' => 'Invoice Charges', 'icon' => 'fas fa-percentage'];
+                    if(is_admin_user() || manager_has_selected_admin_sidebar_permission('invoice_charges')) $sidebar_admin_items[] = ['href' => app_path('user_management/invoice_charges.php'), 'label' => 'Invoice Settings', 'icon' => 'fas fa-percentage'];
                     if(is_admin_user() || manager_has_selected_admin_sidebar_permission('printing_option')) $sidebar_admin_items[] = ['href' => app_path('user_management/printing_option.php'), 'label' => 'Printing Option', 'icon' => 'fas fa-print'];
                     // Pad Print: write on the company pad (header or own pad image) and print. Every company type.
                     if(is_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/pad_print.php'), 'label' => 'Pad Print', 'icon' => 'fas fa-file-alt'];
@@ -1324,6 +1341,47 @@ if (sidebar_saved_layout_exists($conn, (int)($_SESSION['user_id'] ?? 0))) {
     $sidebar_layout_items = $sidebar_available_items;
 }
 echo $sidebar_rendered_html;
+// Admins arrange the sidebar by dragging its menus (saved to Sidebar Settings).
+$sidebar_drag_enabled = is_admin_user() && !is_super_admin_user() && !is_manager_user() && isset($conn) && $conn instanceof mysqli;
+if ($sidebar_drag_enabled && empty($_SESSION['sidebar_drag_csrf'])) {
+    $_SESSION['sidebar_drag_csrf'] = bin2hex(random_bytes(32));
+}
+?>
+<?php if ($sidebar_drag_enabled) { ?>
+<script>
+// Each menu gets its Sidebar Settings id (in the order the server read them), before the
+// saved layout moves anything.
+(function () {
+    var nav = document.querySelector('.nav-sidebar');
+    if (!nav) return;
+    var walk = <?= json_encode($GLOBALS['sidebar_rendered_walk'] ?? [], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+    var used = {}, index = 0;
+    var clean = function (s) { return String(s || '').replace(/\s+/g, ' ').trim(); };
+    var same = function (entry, href, label) { return entry && (entry.href !== '' ? entry.href === href : (href === '' && clean(entry.label) === label)); };
+    (function tag(list) {
+        Array.prototype.forEach.call(list.children, function (li) {
+            if (li.tagName !== 'LI' || li.classList.contains('nav-header')) return;
+            var link = li.querySelector(':scope > a');
+            if (!link) return;
+            var href = link.getAttribute('href') || '';
+            if (href === '#') href = '';
+            var p = link.querySelector('p'), label = '';
+            if (p) Array.prototype.forEach.call(p.childNodes, function (n) { if (n.nodeType === 3) label += n.textContent; });
+            label = clean(label);
+            var entry = walk[index++];
+            if (!same(entry, href, label) || used[entry.id]) {
+                entry = null;
+                for (var i = 0; i < walk.length; i++) { if (!used[walk[i].id] && same(walk[i], href, label)) { entry = walk[i]; break; } }
+            }
+            if (entry) { li.setAttribute('data-sid', entry.id); used[entry.id] = 1; }
+            var sub = li.querySelector(':scope > ul');
+            if (sub) tag(sub);
+        });
+    })(nav);
+})();
+</script>
+<?php } ?>
+<?php
 ?>
 <script>
 // The sidebar keeps its scroll position from page to page: a menu clicked low in a
@@ -1541,6 +1599,223 @@ window.appSidebarScroll = function () {
 })();
 window.appSidebarScroll();
 </script>
+<?php if ($sidebar_drag_enabled) { ?>
+<style>
+body.sb-dragging, body.sb-dragging * { cursor: grabbing !important; user-select: none !important; }
+.nav-sidebar li.sb-drag-src > a.nav-link { opacity: .35; }
+.sb-drag-ghost { position: fixed; z-index: 3000; pointer-events: none; padding: 6px 12px; border-radius: 6px; background: #2563eb; color: #fff; font-size: 14px; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.35); transform: translate(14px, -50%); }
+.sb-drop-line { position: fixed; z-index: 2999; height: 3px; border-radius: 2px; background: #facc15; box-shadow: 0 0 6px #facc15; pointer-events: none; display: none; }
+.nav-sidebar a.nav-link.sb-drop-into { outline: 2px dashed #facc15; outline-offset: -2px; background: rgba(250,204,21,.18) !important; }
+.sb-toast { position: fixed; left: 16px; bottom: 16px; z-index: 3001; pointer-events: none; padding: 8px 14px; border-radius: 6px; background: #16a34a; color: #fff; font-size: 13px; box-shadow: 0 6px 18px rgba(0,0,0,.25); transition: opacity .3s; }
+.sb-toast.bad { background: #dc2626; }
+</style>
+<script>
+// Drag a menu (or a submenu) up or down in the sidebar; drop it on the middle of a menu group
+// to put it inside that group. Each drop is saved to Sidebar Settings at once.
+(function () {
+    var nav = document.querySelector('.nav-sidebar');
+    if (!nav) return;
+    var all = <?= json_encode(array_values(array_map(static function ($item) {
+        return ['id' => (string)$item['id'], 'parent' => (string)($item['parent'] ?? ''), 'sort' => (int)($item['sort'] ?? 0), 'section' => (string)($item['section'] ?? 'MAIN'), 'visible' => (int)($item['visible'] ?? 1)];
+    }, $sidebar_available_items)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+    var saveUrl = <?= json_encode(app_path('user_management/sidebar_settings.php')); ?>;
+    var csrf = <?= json_encode($_SESSION['sidebar_drag_csrf']); ?>;
+    var sections = ['MAIN', 'OPERATIONS', 'INSIGHTS', 'ADMIN', 'HELP', 'SESSION'];
+    var box = document.querySelector('.main-sidebar .sidebar');
+    var press = null, drag = null, target = null, suppressClick = false;
+    var line = document.createElement('div');
+    line.className = 'sb-drop-line';
+    document.body.appendChild(line);
+
+    var hasSubmenus = function (li) {
+        var sub = li.querySelector(':scope > ul.nav-treeview');
+        return !!(sub && sub.querySelector(':scope > li'));
+    };
+    var ensureTree = function (li) {
+        if (!li.classList.contains('has-treeview')) {
+            li.classList.add('has-treeview');
+            var link = li.querySelector(':scope > .nav-link');
+            if (link) link.setAttribute('href', '#');
+            var p = link ? link.querySelector('p') : null;
+            if (p && !p.querySelector('.right')) {
+                var arrow = document.createElement('i');
+                arrow.className = 'right fas fa-angle-left';
+                p.appendChild(arrow);
+            }
+        }
+        var list = li.querySelector(':scope > ul.nav-treeview');
+        if (!list) {
+            list = document.createElement('ul');
+            list.className = 'nav nav-treeview';
+            li.appendChild(list);
+        }
+        return list;
+    };
+    var toast = function (text, bad) {
+        var t = document.createElement('div');
+        t.className = 'sb-toast' + (bad ? ' bad' : '');
+        t.textContent = text;
+        document.body.appendChild(t);
+        setTimeout(function () { t.style.opacity = '0'; }, 1800);
+        setTimeout(function () { t.remove(); }, 2200);
+    };
+    var clearTarget = function () {
+        line.style.display = 'none';
+        var into = nav.querySelector('.sb-drop-into');
+        if (into) into.classList.remove('sb-drop-into');
+        target = null;
+    };
+
+    // Links are not dragged as links inside the sidebar.
+    nav.addEventListener('dragstart', function (e) { e.preventDefault(); });
+    nav.addEventListener('pointerdown', function (e) {
+        if (e.button !== 0 || e.pointerType === 'touch' || document.body.classList.contains('sidebar-collapse')) return;
+        var link = e.target.closest('a.nav-link');
+        var li = link ? link.parentElement : null;
+        if (!li || li.tagName !== 'LI' || !li.hasAttribute('data-sid')) return;
+        press = { li: li, link: link, x: e.clientX, y: e.clientY };
+    });
+    document.addEventListener('pointermove', function (e) {
+        if (!press) return;
+        if (!drag) {
+            if (Math.abs(e.clientY - press.y) < 6 && Math.abs(e.clientX - press.x) < 6) return;
+            var label = press.link.querySelector('p');
+            var ghost = document.createElement('div');
+            ghost.className = 'sb-drag-ghost';
+            ghost.textContent = label ? label.textContent.trim() : 'Menu';
+            document.body.appendChild(ghost);
+            drag = { li: press.li, ghost: ghost, group: hasSubmenus(press.li) };
+            press.li.classList.add('sb-drag-src');
+            document.body.classList.add('sb-dragging');
+            if (window.getSelection) window.getSelection().removeAllRanges();
+        }
+        e.preventDefault();
+        drag.ghost.style.left = e.clientX + 'px';
+        drag.ghost.style.top = e.clientY + 'px';
+        // Near the top or bottom edge the sidebar scrolls.
+        if (box) {
+            var b = box.getBoundingClientRect();
+            if (e.clientY < b.top + 40) box.scrollTop -= 10;
+            else if (e.clientY > b.bottom - 40) box.scrollTop += 10;
+        }
+        clearTarget();
+        var el = document.elementFromPoint(e.clientX, e.clientY);
+        var li = el ? el.closest('li') : null;
+        if (!li || !nav.contains(li) || drag.li.contains(li) || li.classList.contains('sidebar-bottom-break')) return;
+        var mode, rect, link = null;
+        if (li.classList.contains('nav-header')) {
+            if (li.parentElement !== nav) return;
+            mode = 'after';
+            rect = li.getBoundingClientRect();
+        } else {
+            link = li.querySelector(':scope > a.nav-link');
+            if (!link) return;
+            rect = link.getBoundingClientRect();
+            var at = (e.clientY - rect.top) / rect.height;
+            var group = li.classList.contains('has-treeview');
+            if (group && at > 0.3 && at < 0.7) mode = 'into';
+            else if (at < 0.5) mode = 'before';
+            else mode = group && li.classList.contains('menu-open') ? 'first' : 'after';
+        }
+        // A menu that has its own submenus stays a main menu (no third level).
+        var inside = mode === 'into' || mode === 'first' || li.parentElement !== nav;
+        if (drag.group && inside) return;
+        target = { li: li, mode: mode };
+        if (mode === 'into') {
+            link.classList.add('sb-drop-into');
+        } else {
+            var y = mode === 'before' ? rect.top : rect.bottom;
+            var left = mode === 'first' ? rect.left + 18 : rect.left;
+            line.style.left = left + 'px';
+            line.style.width = Math.max(40, rect.right - left) + 'px';
+            line.style.top = (y - 1) + 'px';
+            line.style.display = 'block';
+        }
+    });
+    var finish = function () {
+        if (!drag) { press = null; return; }
+        var src = drag.li, t = target;
+        drag.ghost.remove();
+        src.classList.remove('sb-drag-src');
+        document.body.classList.remove('sb-dragging');
+        clearTarget();
+        drag = null;
+        press = null;
+        suppressClick = true;
+        setTimeout(function () { suppressClick = false; }, 0);
+        if (!t) return;
+        if (t.mode === 'before') {
+            t.li.parentNode.insertBefore(src, t.li);
+        } else if (t.mode === 'after') {
+            t.li.parentNode.insertBefore(src, t.li.nextSibling);
+        } else {
+            var list = ensureTree(t.li);
+            if (t.mode === 'first') list.insertBefore(src, list.firstChild); else list.appendChild(src);
+            t.li.classList.add('menu-open');
+            list.style.display = 'block';
+        }
+        save();
+    };
+    document.addEventListener('pointerup', finish);
+    document.addEventListener('pointercancel', function () { target = null; finish(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && drag) { target = null; finish(); } });
+    // The click that ends a drag does not open the menu's page.
+    document.addEventListener('click', function (e) {
+        if (suppressClick && nav.contains(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+
+    // The order on screen, with the hidden menus kept where they were, saved as Sidebar Settings.
+    function save() {
+        var byId = {};
+        all.forEach(function (item) { byId[item.id] = item; });
+        var oldOrder = all.slice().sort(function (a, b) { return a.sort - b.sort; }).map(function (item) { return item.id; });
+        var shown = [], seen = {};
+        (function walk(list, parent, section) {
+            Array.prototype.forEach.call(list.children, function (li) {
+                if (li.tagName !== 'LI') return;
+                if (li.classList.contains('nav-header')) {
+                    var name = li.textContent.trim();
+                    if (!parent && sections.indexOf(name) !== -1) section = name;
+                    return;
+                }
+                var id = li.getAttribute('data-sid');
+                var known = id && byId[id] && !seen[id];
+                if (known) {
+                    seen[id] = 1;
+                    byId[id].parent = parent;
+                    byId[id].section = section;
+                    shown.push(id);
+                }
+                var sub = li.querySelector(':scope > ul.nav-treeview');
+                if (sub) walk(sub, known ? id : parent, section);
+            });
+        })(nav, '', 'MAIN');
+        var after = {}, lead = [], previous = null;
+        oldOrder.forEach(function (id) {
+            if (seen[id]) { previous = id; return; }
+            if (previous) (after[previous] = after[previous] || []).push(id); else lead.push(id);
+        });
+        var order = lead.slice();
+        shown.forEach(function (id) { order.push(id); (after[id] || []).forEach(function (h) { order.push(h); }); });
+        var data = new FormData();
+        data.append('action', 'sidebar_drag');
+        data.append('csrf', csrf);
+        order.forEach(function (id, i) {
+            var item = byId[id];
+            item.sort = (i + 1) * 10;
+            data.append('items[' + id + '][parent]', item.parent || '');
+            data.append('items[' + id + '][sort]', item.sort);
+            data.append('items[' + id + '][visible]', item.visible);
+            data.append('items[' + id + '][section]', item.section || 'MAIN');
+        });
+        fetch(saveUrl, { method: 'POST', body: data, credentials: 'same-origin' })
+            .then(function (r) { return r.json(); })
+            .then(function (res) { toast(res.ok ? 'Menu order saved' : (res.error || 'Could not save'), !res.ok); })
+            .catch(function () { toast('Could not save the menu order', true); });
+    }
+})();
+</script>
+<?php } ?>
 <?php if(is_manager_user()){ ?>
 <script>
 // Staff (branch) login: right after the Dashboard come Sales, then Wallets, then the other menus;
@@ -1648,6 +1923,82 @@ document.addEventListener('DOMContentLoaded', function () {
         contexts.forEach(function (context) { observer.observe(context); });
     }
 });
+</script>
+
+<style>
+.app-brand--switch{cursor:pointer;position:relative;padding-right:30px !important}
+.app-brand--switch:hover{background:rgba(255,255,255,.06)}
+.app-brand-caret{position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:11px;color:rgba(255,255,255,.65);transition:transform .15s}
+.app-brand--switch[aria-expanded="true"] .app-brand-caret{transform:translateY(-50%) rotate(180deg)}
+.app-brand--child{box-shadow:inset 4px 0 0 #f59e0b}
+.app-brand-via{display:block;margin-top:3px;font-size:10px;font-weight:600;color:#fbbf24;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.company-switch-menu{position:absolute;left:8px;right:8px;z-index:1060;background:#fff;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.35);padding:6px;max-height:70vh;overflow:auto}
+.company-switch-head{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#6b7280;padding:4px 8px 6px}
+.company-switch-item,.company-switch-nav-item{display:flex;align-items:flex-start;gap:9px;width:100%;border:0;background:none;text-align:left;padding:7px 8px;border-radius:6px;color:#1f2937;cursor:pointer;line-height:1.2}
+.company-switch-item:hover,.company-switch-nav-item:hover{background:#eff6ff}
+.company-switch-item i,.company-switch-nav-item i{width:16px;margin-top:2px;color:#2563eb;text-align:center}
+.company-switch-item.is-current,.company-switch-nav-item.is-current{background:#f0fdf4;cursor:default}
+.company-switch-item.is-current i,.company-switch-nav-item.is-current i{color:#16a34a}
+.company-switch-item.is-blocked,.company-switch-nav-item.is-blocked{opacity:.55;cursor:not-allowed}
+.company-switch-text{display:flex;flex-direction:column;min-width:0}
+.company-switch-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.company-switch-meta{font-size:11px;color:#6b7280}
+.company-switch-toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:3100;padding:9px 16px;border-radius:6px;background:#16a34a;color:#fff;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25);transition:opacity .4s;pointer-events:none}
+.company-switch-toast.bad{background:#dc2626}
+.company-stale-cover{position:fixed;inset:0;z-index:3200;background:rgba(15,23,42,.72);display:flex;align-items:center;justify-content:center;padding:20px}
+.company-stale-cover > div{background:#fff;border-radius:10px;max-width:420px;padding:22px 24px;text-align:center;box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.company-stale-cover h5{font-weight:700;margin-bottom:8px}
+</style>
+<script>
+(function () {
+    // Company name at the top of the sidebar: opens the list of the group's companies.
+    var toggle = document.getElementById('company-switch-toggle'), menu = document.getElementById('company-switch-menu');
+    if (toggle && menu) {
+        var place = function () { menu.style.top = (toggle.offsetTop + toggle.offsetHeight + 4) + 'px'; };
+        var open = function (show) {
+            if (show) place();
+            menu.hidden = !show;
+            toggle.setAttribute('aria-expanded', show ? 'true' : 'false');
+        };
+        toggle.addEventListener('click', function (e) { e.preventDefault(); open(menu.hidden); });
+        document.addEventListener('click', function (e) { if (!menu.hidden && !menu.contains(e.target) && !toggle.contains(e.target)) open(false); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') open(false); });
+        menu.addEventListener('submit', function (e) {
+            var button = e.target.querySelector('button');
+            if (button) { button.disabled = true; button.style.opacity = '.6'; }
+        });
+    }
+    <?php if (is_array($company_switch_notice) && ($company_switch_notice['text'] ?? '') !== '') { ?>
+    var note = document.createElement('div');
+    note.className = 'company-switch-toast<?= !empty($company_switch_notice['bad']) ? ' bad' : ''; ?>';
+    note.textContent = <?= json_encode((string)$company_switch_notice['text']); ?>;
+    document.body.appendChild(note);
+    setTimeout(function () { note.style.opacity = '0'; }, 3500);
+    setTimeout(function () { note.remove(); }, 4000);
+    <?php } ?>
+    // Another tab of this browser moved to another company (switch or a new login): this tab's
+    // page belongs to the old company, so it is covered until it is reloaded (nothing is saved
+    // into the wrong company by mistake).
+    var key = 'app_company_session', mine = <?= json_encode((int)($_SESSION['user_id'] ?? 0) . ':' . (int)($_SESSION['login_user_id'] ?? 0)); ?>;
+    var name = <?= json_encode((string)($_SESSION['user_name'] ?? '')); ?>;
+    try { localStorage.setItem(key, JSON.stringify({ id: mine, name: name })); } catch (e) {}
+    window.addEventListener('storage', function (e) {
+        if (e.key !== key || !e.newValue) return;
+        var now;
+        try { now = JSON.parse(e.newValue); } catch (err) { return; }
+        if (!now || now.id === mine || document.querySelector('.company-stale-cover')) return;
+        var cover = document.createElement('div');
+        cover.className = 'company-stale-cover';
+        cover.innerHTML = '<div><h5><i class="fas fa-exchange-alt text-primary mr-1"></i>Company changed</h5>'
+            + '<p class="mb-3">Another tab is now working in <strong></strong>. This page still shows <strong></strong>; reload it before you continue.</p>'
+            + '<button type="button" class="btn btn-primary"><i class="fas fa-sync-alt mr-1"></i>Reload</button></div>';
+        var names = cover.querySelectorAll('strong');
+        names[0].textContent = now.name || 'another company';
+        names[1].textContent = name || 'the previous company';
+        cover.querySelector('button').addEventListener('click', function () { location.reload(); });
+        document.body.appendChild(cover);
+    });
+})();
 </script>
 
 <div class="content-wrapper">

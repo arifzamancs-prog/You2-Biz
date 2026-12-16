@@ -27,6 +27,7 @@ $variant_photos_enabled = eshop_variant_images_enabled($conn, (int)$user_id);
 $show_warranty = product_warranty_enabled();
 if ($show_warranty) product_warranty_schema($conn);
 require_once '../includes/product_serial_helper.php';
+require_once '../includes/product_purchase_details_helper.php';
 $show_serial = product_serial_schema($conn);
 
 $message = '';
@@ -233,6 +234,8 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         $stock_saved = true;
         // Warranty belongs to the Product Serial option; off means no warranty.
         product_warranty_save($conn, $user_id, $product_id, $serial_on ? ($_POST['warranty_months'] ?? 0) : 0);
+        // Purchase Details (RMB, USD, BDT, Weight, SH Cost) when its switch is on.
+        product_purchase_details_save($conn, $user_id, $product_id, $_POST);
         if(!empty($category_variants)){
             $variant_stmt = mysqli_prepare($conn, 'INSERT INTO product_variants(user_id,product_id,variant_name) VALUES (?,?,?)');
             foreach($variant_opening as $variant => $variant_qty){
@@ -478,6 +481,7 @@ if (!$modal_form) {
                             name="purchase_price"
                             class="form-control"
                             value="<?= htmlspecialchars((string)($form_data['purchase_price'] ?? '0'), ENT_QUOTES, 'UTF-8') ?>">
+                        <?= product_purchase_details_switch_html(!empty($form_data['purchase_details_on'])); ?>
 
                     </div>
 
@@ -523,6 +527,9 @@ if (!$modal_form) {
                 <?php } ?>
 
             </div>
+
+            <?php // Purchase Details: shown while its switch (under Purchase Price) is on. ?>
+            <?= product_purchase_details_fields_html(!empty($form_data['purchase_details_on']), $form_data['purchase_details'] ?? []); ?>
 
             <div class="row">
 
@@ -677,6 +684,7 @@ category.addEventListener('change',syncVariants); syncVariants();
     form.querySelectorAll('#variant-opening-fields input[type=number]').forEach(f=>{f.value='0';f.dispatchEvent(new Event('input'));});
     form.querySelectorAll('#variant-opening-fields input[type=file]').forEach(f=>{f.value='';});
     if(window.productSerialReset)window.productSerialReset();
+    if(window.productPurchaseDetailsReset)window.productPurchaseDetailsReset();
     const name=form.querySelector('[name="product_name"]'); if(name)name.focus();
   };
   form.addEventListener('submit',async function(e){
@@ -766,6 +774,8 @@ if($variant_photos_enabled) echo eshop_variant_photo_script('#variant-opening-fi
 <?php // Product Photo: drag & drop a photo onto the box, or choose it as before. ?>
 <script src="<?= htmlspecialchars(app_path('assets/js/file_drop.js') . '?v=' . @filemtime(__DIR__ . '/../assets/js/file_drop.js')); ?>"></script>
 <script>if (window.FileDrop) FileDrop.attach(document.getElementById('product_photo'), { text: 'Drag & drop the product photo here, or choose a file', wrongType: 'Use a JPG, PNG or WEBP photo.' });</script>
+<?php // Purchase Details / Product Serial switches open as they were last left (not after a failed save). ?>
+<?= product_form_switch_memory_script($user_id, $_SERVER['REQUEST_METHOD'] !== 'POST' ? 'add' : false); ?>
 <?php
 if (!$modal_form) require_once '../includes/footer.php';
 ?>

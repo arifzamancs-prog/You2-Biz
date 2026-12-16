@@ -20,6 +20,7 @@ require_once '../includes/wallet_helper.php';
 require_once '../includes/printing_helper.php';
 require_once '../includes/pricing_plan_visibility_helper.php';
 require_once '../includes/product_category_helper.php';
+require_once '../includes/company_group_helper.php';
 require_once '../includes/multi_branch_helper.php';
 require_once '../includes/air_ticket_helper.php';
 require_once '../includes/stock_module_helper.php';
@@ -595,6 +596,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $company_id = (int)($_POST['company_id'] ?? 0);
     $form_action = $_POST['form_action'] ?? 'update_company';
+
+    // Company groups: child companies of a mother company (the mother's admin switches into them).
+    if ($form_action === 'company_group_add' || strpos($form_action, 'company_group_remove_') === 0) {
+        if ($company_id <= 0) {
+            super_admin_flash_and_redirect('Invalid company selected.', 'danger');
+        }
+        if ($form_action === 'company_group_add') {
+            [$group_ok, $group_message] = company_group_add($conn, $company_id, (int)($_POST['group_child_id'] ?? 0));
+            super_admin_flash_and_redirect($group_message, $group_ok ? 'success' : 'danger');
+        }
+        $group_child_id = (int)substr($form_action, strlen('company_group_remove_'));
+        $group_child = company_group_company($conn, $group_child_id);
+        // Only a child of this company, or this company itself (when it is a child).
+        if (!$group_child || ((int)($group_child['mother_company_id'] ?? 0) !== $company_id && $group_child_id !== $company_id)) {
+            super_admin_flash_and_redirect('That company is not in this group.', 'danger');
+        }
+        company_group_remove($conn, $group_child_id)
+            ? super_admin_flash_and_redirect($group_child['name'] . ' removed from the company group.', 'success')
+            : super_admin_flash_and_redirect('Could not remove the company from the group.', 'danger');
+    }
 
     if ($form_action === 'update_multi_branch') {
         if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
@@ -1400,12 +1421,12 @@ $summary_sql = "SELECT
                     SUM(COALESCE(NULLIF(LOWER(subscription_status),''),'trial')='trial' AND (subscription_expires_at IS NULL OR DATE(subscription_expires_at)>=CURDATE())) AS trial_companies,
                     SUM(LOWER(COALESCE(subscription_status,''))='expired' OR (COALESCE(NULLIF(LOWER(subscription_status),''),'trial')='trial' AND DATE(subscription_expires_at)<CURDATE())) AS expired_companies,
                     COALESCE(SUM(" . online_presence_sql('users') . "), 0) AS online_companies,
-                    -- Login or any activity (users.last_seen_at / last_login) in the last 3 days.
-                    COALESCE(SUM(((users.last_seen_at IS NOT NULL AND users.last_seen_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)) OR (users.last_login IS NOT NULL AND users.last_login >= DATE_SUB(NOW(), INTERVAL 3 DAY)))), 0) AS recent_companies,
-                    -- No login or activity in the last 30 days (or never).
-                    COALESCE(SUM(((users.last_seen_at IS NULL OR users.last_seen_at < DATE_SUB(NOW(), INTERVAL 30 DAY)) AND (users.last_login IS NULL OR users.last_login < DATE_SUB(NOW(), INTERVAL 30 DAY)))), 0) AS idle_companies,
-                    -- No login or activity in the last 3 days (or never).
-                    COALESCE(SUM(((users.last_seen_at IS NULL OR users.last_seen_at < DATE_SUB(NOW(), INTERVAL 3 DAY)) AND (users.last_login IS NULL OR users.last_login < DATE_SUB(NOW(), INTERVAL 3 DAY)))), 0) AS idle3_companies
+                    -- Login or any activity (users.last_seen_at / last_login) today (since midnight).
+                    COALESCE(SUM(((users.last_seen_at IS NOT NULL AND users.last_seen_at >= CURDATE()) OR (users.last_login IS NOT NULL AND users.last_login >= CURDATE()))), 0) AS recent_companies,
+                    -- Login or any activity in the last 30 days.
+                    COALESCE(SUM(((users.last_seen_at IS NOT NULL AND users.last_seen_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)) OR (users.last_login IS NOT NULL AND users.last_login >= DATE_SUB(NOW(), INTERVAL 30 DAY)))), 0) AS idle_companies,
+                    -- Login or any activity in the last 7 days.
+                    COALESCE(SUM(((users.last_seen_at IS NOT NULL AND users.last_seen_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)) OR (users.last_login IS NOT NULL AND users.last_login >= DATE_SUB(NOW(), INTERVAL 7 DAY)))), 0) AS idle3_companies
                 FROM users
                 WHERE role='admin'";
 
@@ -1458,9 +1479,9 @@ $single_user_license_company_id_early = (int)system_setting($conn, 'single_user_
 $sa_light = mysqli_query($conn, "SELECT u.id, u.name, u.email, u.phone, u.company_type, u.multi_branch_enabled, u.bill_reminder_enabled,
         u.subscription_status, u.subscription_expires_at,
         (" . online_presence_sql('u') . ") AS is_online,
-        (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_recent,
-        (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 30 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 30 DAY)))) AS is_idle,
-        (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 3 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_idle3,
+        (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= CURDATE()) OR (u.last_login IS NOT NULL AND u.last_login >= CURDATE()))) AS is_recent,
+        (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 30 DAY)))) AS is_idle,
+        (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 7 DAY)))) AS is_idle3,
         {$sa_eshop_col} AS eshop_on
     FROM users u
     {$sa_eshop_join}
@@ -1536,9 +1557,9 @@ $sql = "SELECT
             u.last_login,
             u.last_seen_at,
             (" . online_presence_sql('u') . ") AS is_online,
-            (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 3 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_recent,
-            (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 30 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 30 DAY)))) AS is_idle,
-            (((u.last_seen_at IS NULL OR u.last_seen_at < DATE_SUB(NOW(), INTERVAL 3 DAY)) AND (u.last_login IS NULL OR u.last_login < DATE_SUB(NOW(), INTERVAL 3 DAY)))) AS is_idle3,
+            (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= CURDATE()) OR (u.last_login IS NOT NULL AND u.last_login >= CURDATE()))) AS is_recent,
+            (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 30 DAY)))) AS is_idle,
+            (((u.last_seen_at IS NOT NULL AND u.last_seen_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)) OR (u.last_login IS NOT NULL AND u.last_login >= DATE_SUB(NOW(), INTERVAL 7 DAY)))) AS is_idle3,
             (SELECT COUNT(*) FROM users m WHERE m.owner_id = u.id AND m.role='manager') AS manager_count,
             (SELECT COUNT(*) FROM products p WHERE p.user_id = u.id) AS product_count,
             (SELECT COUNT(*) FROM invoices i WHERE i.user_id = u.id) AS invoice_count
@@ -1663,6 +1684,14 @@ require_once '../includes/sidebar.php';
 // Summary cards with the dashboard's Edit / Reset Layout (assets/js/dashboard_layout.js): drag a
 // card to the top row (large) or the bottom row (small); Edit removes a card to the Card Tray.
 // Every card filters the company list below (click again, or click Companies, to show all).
+// Company groups (mother / child companies) for the Control column.
+$sa_group_map = company_group_map($conn);
+$sa_group_companies = [];
+$sa_group_list = mysqli_query($conn, "SELECT id, name, company_type FROM users WHERE role='admin' ORDER BY name, id");
+while ($sa_group_list && ($sa_group_row = mysqli_fetch_assoc($sa_group_list))) {
+    $sa_group_companies[(int)$sa_group_row['id']] = $sa_group_row;
+}
+
 // Default: Companies, Active, Blocked, Trial, Online Now on the first line; Expired and the
 // login cards on the next line. Edit moves any card to the Card Tray (and back).
 $sa_cards = [
@@ -1672,9 +1701,9 @@ $sa_cards = [
     ['key' => 'sa_trial', 'filter' => 'trial', 'color' => 'purple', 'icon' => 'fas fa-hourglass-half', 'label' => 'Trial', 'value' => (int)($summary['trial_companies'] ?? 0), 'title' => 'Companies on a trial that has not ended yet.'],
     ['key' => 'sa_online', 'filter' => 'online', 'color' => 'info', 'icon' => 'fas fa-signal', 'label' => 'Online Now', 'value' => (int)($summary['online_companies'] ?? 0), 'title' => 'Companies with a login active in the last ' . ONLINE_PRESENCE_MINUTES . ' minutes.'],
     ['key' => 'sa_expired', 'filter' => 'expired', 'color' => 'warning', 'icon' => 'fas fa-calendar-times', 'label' => 'Expired', 'value' => (int)($summary['expired_companies'] ?? 0), 'title' => 'Expired subscriptions, and trials past their expiry date.'],
-    ['key' => 'sa_recent', 'filter' => 'recent', 'color' => 'teal', 'icon' => 'fas fa-history', 'label' => 'Login last 3 days', 'value' => (int)($summary['recent_companies'] ?? 0), 'title' => 'Companies that logged in or used the software in the last 3 days.'],
-    ['key' => 'sa_idle3', 'filter' => 'idle3', 'color' => 'orange', 'icon' => 'fas fa-user-times', 'label' => 'Not login last 3 days', 'value' => (int)($summary['idle3_companies'] ?? 0), 'title' => 'Companies with no login or use of the software in the last 3 days (or never).'],
-    ['key' => 'sa_idle', 'filter' => 'idle', 'color' => 'secondary', 'icon' => 'fas fa-user-clock', 'label' => 'Not login last 30 days', 'value' => (int)($summary['idle_companies'] ?? 0), 'title' => 'Companies with no login or use of the software in the last 30 days (or never).'],
+    ['key' => 'sa_recent', 'filter' => 'recent', 'color' => 'teal', 'icon' => 'fas fa-history', 'label' => 'Login today', 'value' => (int)($summary['recent_companies'] ?? 0), 'title' => 'Companies that logged in or used the software today.'],
+    ['key' => 'sa_idle3', 'filter' => 'idle3', 'color' => 'primary', 'icon' => 'fas fa-calendar-check', 'label' => 'Login last 7 days', 'value' => (int)($summary['idle3_companies'] ?? 0), 'title' => 'Companies that logged in or used the software in the last 7 days.'],
+    ['key' => 'sa_idle', 'filter' => 'idle', 'color' => 'secondary', 'icon' => 'fas fa-calendar-alt', 'label' => 'Login last 30 days', 'value' => (int)($summary['idle_companies'] ?? 0), 'title' => 'Companies that logged in or used the software in the last 30 days.'],
 ];
 function sa_card_html($card)
 {
@@ -1775,7 +1804,7 @@ body.dash-editing .dash-card-tray-wrap { display: block; }
 /* Reset filters: an icon button as tall as the drop-downs beside it. */
 .sa-filter-reset{height:calc(1.5em + .5rem + 2px);width:calc(1.5em + .5rem + 2px);padding:0;display:inline-flex;align-items:center;justify-content:center}
 .info-box .info-box-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* Login last 3 days / Not login last 30 days: longer names, kept on one line with a smaller font. */
+/* Login last 7 days / Login last 30 days: longer names, kept on one line with a smaller font. */
 .info-box.sa-filter-card[data-filter=recent] .info-box-text,.info-box.sa-filter-card[data-filter=idle] .info-box-text,.info-box.sa-filter-card[data-filter=idle3] .info-box-text{font-size:.74rem;letter-spacing:-.02em}
 .small-box.sa-filter-card[data-filter=recent] .inner p,.small-box.sa-filter-card[data-filter=idle] .inner p,.small-box.sa-filter-card[data-filter=idle3] .inner p{font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 </style>
@@ -1915,6 +1944,7 @@ document.addEventListener('DOMContentLoaded', function () {
 .sa-control { min-width: 340px; }
 .sa-section { border-top: 1px dashed #dee2e6; padding-top: .55rem; margin-top: .2rem; }
 .sa-section:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+.sa-group-line { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .85rem; padding: .2rem .45rem; margin-bottom: .3rem; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: .3rem; }
 .sa-section-title { font-size: .72rem; font-weight: 700; color: #0d6efd; text-transform: uppercase; letter-spacing: .05em; margin-bottom: .4rem; }
 .sa-control-actions { display: flex; gap: .4rem; border-top: 1px solid #e9ecef; padding-top: .6rem; margin-top: .2rem; }
 .sa-control-actions .btn { min-width: 90px; margin: 0 !important; }
@@ -2417,6 +2447,45 @@ document.addEventListener('DOMContentLoaded', function () {
                                     </div>
                                 </div>
 
+                                <?php
+                                $group_id = (int)$row['id'];
+                                $group_mother = (int)($sa_group_map['mother'][$group_id] ?? 0);
+                                $group_children = $sa_group_map['children'][$group_id] ?? [];
+                                ?>
+                                <div class="sa-section">
+                                    <div class="sa-section-title">Mother Company</div>
+                                    <?php if ($group_mother > 0) { ?>
+                                        <div class="sa-group-line">
+                                            <span><i class="fas fa-level-up-alt fa-rotate-90 mr-1 text-muted"></i>Child of <strong><?= htmlspecialchars($sa_group_companies[$group_mother]['name'] ?? ('#' . $group_mother)); ?></strong></span>
+                                            <button type="submit" name="form_action" value="company_group_remove_<?= $group_id; ?>" class="btn btn-link btn-sm text-danger p-0" onclick="return confirm('Take this company out of its mother company?');" title="Remove from group"><i class="fas fa-unlink"></i></button>
+                                        </div>
+                                    <?php } else { ?>
+                                        <?php foreach ($group_children as $group_child) { ?>
+                                            <div class="sa-group-line">
+                                                <span><i class="fas fa-building mr-1 text-muted"></i><?= htmlspecialchars($group_child['name']); ?> <small class="text-muted">#<?= (int)$group_child['id']; ?></small></span>
+                                                <button type="submit" name="form_action" value="company_group_remove_<?= (int)$group_child['id']; ?>" class="btn btn-link btn-sm text-danger p-0" onclick="return confirm('Remove this child company?');" title="Remove child company"><i class="fas fa-times"></i></button>
+                                            </div>
+                                        <?php } ?>
+                                        <div class="input-group input-group-sm sa-group-pick">
+                                            <?php // Every registered company, searchable; those that cannot be added are greyed with the reason. ?>
+                                            <select name="group_child_id" class="form-control sa-group-select" data-placeholder="<?= $group_children ? 'Add another child company' : 'Add child company'; ?>">
+                                                <option value=""></option>
+                                                <?php foreach ($sa_group_companies as $candidate_id => $candidate) {
+                                                    if ($candidate_id === $group_id || (int)($sa_group_map['mother'][$candidate_id] ?? 0) === $group_id) continue;
+                                                    $candidate_mother = (int)($sa_group_map['mother'][$candidate_id] ?? 0);
+                                                    $candidate_reason = $candidate_mother > 0
+                                                        ? 'in ' . ($sa_group_companies[$candidate_mother]['name'] ?? ('#' . $candidate_mother))
+                                                        : (!empty($sa_group_map['children'][$candidate_id]) ? 'mother company' : ''); ?>
+                                                    <option value="<?= (int)$candidate_id; ?>"<?= $candidate_reason !== '' ? ' disabled' : ''; ?>><?= htmlspecialchars($candidate['name'] . ' #' . $candidate_id . ($candidate['company_type'] ? ' · ' . company_type_label($candidate['company_type']) : '') . ($candidate_reason !== '' ? ' (' . $candidate_reason . ')' : '')); ?></option>
+                                                <?php } ?>
+                                            </select>
+                                            <div class="input-group-append">
+                                                <button type="submit" name="form_action" value="company_group_add" class="btn btn-outline-primary" title="Add child company"><i class="fas fa-plus"></i></button>
+                                            </div>
+                                        </div>
+                                    <?php } ?>
+                                </div>
+
                                 <div class="sa-section">
                                     <div class="sa-section-title">Limits</div>
                                     <div class="form-row">
@@ -2887,5 +2956,8 @@ document.addEventListener("DOMContentLoaded", function(){
 </script>
 ';
 
+// Mother Company: the child company list is searchable (every registered company).
+$page_script .= '<style>.sa-group-pick{flex-wrap:nowrap}.sa-group-pick .select2-container{flex:1 1 auto;width:1% !important}.sa-group-pick .select2-container--bootstrap4 .select2-selection{border-top-right-radius:0;border-bottom-right-radius:0}</style>'
+    . '<script>$(function () { if (!$.fn.select2) return; $(".sa-group-select").each(function () { $(this).select2({ theme: "bootstrap4", width: "style", placeholder: $(this).data("placeholder"), dropdownAutoWidth: true }); }); });</script>';
 require_once '../includes/footer.php';
 ?>

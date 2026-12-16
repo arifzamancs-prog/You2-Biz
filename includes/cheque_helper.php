@@ -235,6 +235,33 @@ function cheque_details_for_document($conn, $user_id, $doc_type, $doc_id)
     return $row ?: cheque_draft($conn, $user_id, $doc_type, $doc_id);
 }
 
+// For printing a document: its cheque (no, date as dd-mm-yyyy, bank, amount), or null.
+// A pending (not yet posted) invoice shows the cheque typed on its form.
+function cheque_print_details($conn, $user_id, $doc_type, $doc_id)
+{
+    $doc_id = (int)$doc_id;
+    $user_id = (int)$user_id;
+    if($doc_id <= 0 || !cheque_table_exists($conn, 'cheque_receipts')){
+        return null;
+    }
+    $stmt = mysqli_prepare($conn, "SELECT c.cheque_no, c.cheque_date, c.bank_name, c.amount FROM cheque_receipts c
+        INNER JOIN transactions t ON t.id=c.transaction_id
+        WHERE c.user_id=? AND c.source_type=? AND c.reference_id=? ORDER BY c.id DESC LIMIT 1");
+    mysqli_stmt_bind_param($stmt, 'isi', $user_id, $doc_type, $doc_id);
+    mysqli_stmt_execute($stmt);
+    $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt)) ?: cheque_draft($conn, $user_id, $doc_type, $doc_id);
+    if(!$row || trim((string)($row['cheque_no'] ?? '')) === ''){
+        return null;
+    }
+    $date = cheque_normalize_date((string)($row['cheque_date'] ?? ''));
+    return [
+        'cheque_no' => trim((string)$row['cheque_no']),
+        'cheque_date' => $date !== '' ? date('d-m-Y', strtotime($date)) : trim((string)($row['cheque_date'] ?? '')),
+        'bank_name' => trim((string)($row['bank_name'] ?? '')),
+        'amount' => isset($row['amount']) ? (float)$row['amount'] : null,
+    ];
+}
+
 // A document whose cheque was already passed or bounced cannot be edited or deleted
 // (its money has left the Cheque Payment wallet). Returns the message, or ''.
 function cheque_document_lock_message($conn, $user_id, $doc_type, $doc_id)
@@ -294,6 +321,10 @@ function cheque_after_transaction($conn, $transaction_id, $txn_no, $user_id, $br
     }
 
     $customer_id = cheque_customer_for($conn, $user_id, $doc_type, $reference_id);
+    // A cheque is followed up with its customer: Instant Customer (no customer) cannot pay by cheque.
+    if($customer_id <= 0){
+        throw new Exception('Instant Customer cannot pay by Cheque. Enter the customer (name and phone) or choose another wallet.');
+    }
     $stmt = mysqli_prepare($conn, "INSERT INTO cheque_receipts
         (user_id, branch_id, wallet_id, transaction_id, txn_no, source_type, reference_id, customer_id, amount, cheque_no, cheque_date, bank_name)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -348,7 +379,7 @@ function cheque_fields_html($conn, $user_id, $wallet_field = 'receive_wallet_id'
     <div class="font-weight-bold text-info mb-2"><i class="fas fa-money-check mr-1"></i>Cheque details</div>
     <div class="form-row">
         <div class="col-md-4 mb-2"><label class="small mb-1">Cheque No.</label><input type="text" name="cheque_no" class="form-control form-control-sm" maxlength="60" value="<?= $e($no); ?>" autocomplete="off"></div>
-        <div class="col-md-4 mb-2"><label class="small mb-1">Cheque Date</label><input type="text" name="cheque_date" class="form-control form-control-sm cheque-date" placeholder="dd-mm-yyyy" value="<?= $e($date); ?>" autocomplete="off"></div>
+        <div class="col-md-4 mb-2"><label class="small mb-1">Cheque Date</label><div class="input-group input-group-sm cheque-date-group" style="position:relative"><input type="text" name="cheque_date" class="form-control form-control-sm cheque-date" placeholder="dd-mm-yyyy" value="<?= $e($date); ?>" autocomplete="off"><div class="input-group-append"><button type="button" class="btn btn-outline-info cheque-date-open" tabindex="-1" title="Pick a date"><i class="far fa-calendar-alt"></i></button></div><input type="date" class="cheque-date-picker" tabindex="-1" aria-hidden="true" style="position:absolute;left:0;bottom:0;width:100%;height:1px;opacity:0;pointer-events:none;border:0;padding:0"></div></div>
         <div class="col-md-4 mb-2"><label class="small mb-1">Bank Name</label><input type="text" name="cheque_bank" class="form-control form-control-sm" maxlength="120" value="<?= $e($bank); ?>" autocomplete="off"></div>
     </div>
 </div>
@@ -369,10 +400,25 @@ function cheque_fields_html($conn, $user_id, $wallet_field = 'receive_wallet_id'
         });
         return found;
     }
+    // Instant Customer: no customer chosen and no name / phone / address typed.
+    function isInstant(){
+        var id = form.querySelector('[name="customer_id"]');
+        if(!id || parseInt(id.value, 10) > 0){ return false; }
+        return !['customer_name', 'customer_phone', 'customer_address'].some(function(name){
+            var input = form.querySelector('[name="' + name + '"]');
+            return input && String(input.value || '').trim() !== '';
+        });
+    }
+    var instantNote = document.createElement('div');
+    instantNote.className = 'alert alert-danger py-1 px-2 mb-2 small cheque-instant-note';
+    instantNote.innerHTML = '<i class="fas fa-exclamation-triangle mr-1"></i>' + "Instant Customer cannot pay by Cheque. Enter the customer (name and phone) or choose another wallet.";
+    instantNote.style.display = 'none';
+    box.insertBefore(instantNote, box.children[1] || null);
     function refresh(){
         var on = usesCheque();
         box.style.display = on ? '' : 'none';
-        box.querySelectorAll('input').forEach(function(input){ input.required = on; });
+        instantNote.style.display = on && isInstant() ? '' : 'none';
+        box.querySelectorAll('input:not(.cheque-date-picker)').forEach(function(input){ input.required = on; });
     }
     form.addEventListener('change', refresh);
     form.addEventListener('input', refresh);
@@ -383,6 +429,12 @@ function cheque_fields_html($conn, $user_id, $wallet_field = 'receive_wallet_id'
     // dd-mm-yyyy check before sending.
     form.addEventListener('submit', function(event){
         if(!usesCheque()){ return; }
+        if(isInstant()){
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            alert("Instant Customer cannot pay by Cheque. Enter the customer (name and phone) or choose another wallet.");
+            return;
+        }
         var date = box.querySelector('.cheque-date');
         if(date && !/^\d{2}-\d{2}-\d{4}$/.test(date.value.trim())){
             event.preventDefault();
@@ -390,6 +442,24 @@ function cheque_fields_html($conn, $user_id, $wallet_field = 'receive_wallet_id'
             date.focus();
         }
     }, true);
+    var dateBox = box.querySelector('.cheque-date'), picker = box.querySelector('.cheque-date-picker');
+    function openCalendar(){
+        if(!picker || typeof picker.showPicker !== 'function'){ return; }
+        var m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(dateBox.value.trim());
+        picker.value = m ? m[3] + '-' + m[2] + '-' + m[1] : '';
+        try{ picker.showPicker(); }catch(e){}
+    }
+    if(dateBox && picker){
+        dateBox.addEventListener('click', openCalendar);
+        box.querySelector('.cheque-date-open').addEventListener('click', function(){ dateBox.focus(); openCalendar(); });
+        picker.addEventListener('change', function(){
+            var p = /^(\d{4})-(\d{2})-(\d{2})$/.exec(picker.value);
+            if(!p){ return; }
+            dateBox.value = p[3] + '-' + p[2] + '-' + p[1];
+            dateBox.dispatchEvent(new Event('input', {bubbles: true}));
+            dateBox.dispatchEvent(new Event('change', {bubbles: true}));
+        });
+    }
     refresh();
 })();
 </script>

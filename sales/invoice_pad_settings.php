@@ -25,7 +25,9 @@ $kind = invoice_pad_kind((string)($_POST['kind'] ?? 'invoice'));
 if ($action === 'reset') {
     invoice_pad_save_file($conn, $company_id, '', $kind);
     invoice_pad_objects_save($conn, $company_id, [], $kind);
-    invoice_pad_stamps_save($conn, $company_id, [], $kind);
+    // Traditional Style stays chosen; its parts go back to their default places.
+    $reset_keep = array_intersect_key(invoice_pad_settings($conn, $company_id, $kind)['stamps'], ['bill_style' => 1]);
+    invoice_pad_stamps_save($conn, $company_id, $reset_keep, $kind);
     invoice_pad_boxes_save($conn, $company_id, '[]', $kind);
     $reply(['ok' => true]);
 }

@@ -206,7 +206,7 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('branch_manage', 'Branch Management', app_path('user_management/branch_manage.php'), 'admin', 133),
         sidebar_setting_item('wallet_approvals', 'Wallet Approvals', app_path('user_management/wallet_approvals.php'), 'admin', 134),
         sidebar_setting_item('dump_approval', 'Dumps Approval', app_path('user_management/dump_approval.php'), 'admin', 135),
-        sidebar_setting_item('invoice_charges', 'Invoice Charges', app_path('user_management/invoice_charges.php'), 'admin', 135),
+        sidebar_setting_item('invoice_charges', 'Invoice Settings', app_path('user_management/invoice_charges.php'), 'admin', 135),
         sidebar_setting_item('printing_option', 'Printing Option', app_path('user_management/printing_option.php'), 'admin', 136),
         sidebar_setting_item('pad_print', 'Pad Print', app_path('user_management/pad_print.php'), 'admin', 136),
         sidebar_setting_item('barcode_labels', 'Barcode Labels', app_path('user_management/barcode_labels.php'), 'admin', 136),
@@ -656,7 +656,9 @@ function sidebar_rendered_layout($html, $conn, $user_id, $labels = [])
     foreach (json_decode($row['layout_json'] ?? '[]', true) ?: [] as $item) $saved[$item['id']] = $item;
     $result = [];
     $last_sort = [];
-    $walk = function ($list, $parent = '', $section = 'MAIN') use (&$walk, &$result, &$last_sort, $xpath, $known, $saved) {
+    // Every menu in the order it is drawn, so the sidebar can tell which menu is which (drag to arrange).
+    $walk_list = [];
+    $walk = function ($list, $parent = '', $section = 'MAIN') use (&$walk, &$result, &$last_sort, &$walk_list, $xpath, $known, $saved) {
         foreach ($list->childNodes as $node) {
             if (!($node instanceof DOMElement) || $node->tagName !== 'li') continue;
             if (strpos($node->getAttribute('class'), 'nav-header') !== false) {
@@ -679,6 +681,7 @@ function sidebar_rendered_layout($html, $conn, $user_id, $labels = [])
                 }
             }
             $id = $match['id'] ?? ('menu_' . substr(sha1($href ?: $label), 0, 16));
+            $walk_list[] = ['id' => $id, 'href' => $href, 'label' => $label];
             $item = sidebar_setting_item($id, $label, $href, $parent, count($result) * 10, $section);
             if ($match) {
                 $item['section'] = $match['section'];
@@ -703,6 +706,7 @@ function sidebar_rendered_layout($html, $conn, $user_id, $labels = [])
     };
     $list = $xpath->query('//ul[contains(concat(" ",normalize-space(@class)," ")," nav-sidebar ")]')->item(0);
     if ($list) $walk($list);
+    $GLOBALS['sidebar_rendered_walk'] = $walk_list;
     foreach ($result as $id => &$item) {
         $seen = [$id => true];
         $parent = $item['parent'];

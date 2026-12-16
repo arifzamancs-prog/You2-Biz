@@ -700,7 +700,7 @@ body{
 }
 
 .panel{
-    border:1px solid #d7dde5;
+    border:1px solid #111827;
     border-radius:6px;
     padding:14px;
 }
@@ -776,7 +776,7 @@ th{
 }
 
 td{
-    border-bottom:1px solid #e5e7eb;
+    border-bottom:1px solid #111827;
     padding:9px 8px;
     vertical-align:top;
 }
@@ -805,7 +805,7 @@ td{
 }
 
 .summary td{
-    border:1px solid #d7dde5;
+    border:1px solid #111827;
 }
 
 .summary .grand td{
@@ -942,11 +942,11 @@ td{
         <?php } ?>
 
         <div class="invoice-title"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'title'); ?>>
-            <h2>Purchase</h2>
+            <h2<?= invoice_pad_ui_heading_attr($purchase_pad_ui); ?>>Purchase</h2>
             <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($purchase['purchase_date'] ?? '')); ?></strong></div>
-            <strong><?= htmlspecialchars($purchase['purchase_no']); ?></strong>
+            <strong data-heading-part><?= htmlspecialchars($purchase['purchase_no']); ?></strong>
             <?php if($show_purchase_barcode){ ?>
-            <div class="invoice-barcode-wrap">
+            <div class="invoice-barcode-wrap" data-heading-part>
                 <?= printing_invoice_barcode_html($purchase['purchase_no'], 1, 40); ?>
             </div>
             <?php } ?>
@@ -954,7 +954,7 @@ td{
 
     </section>
     <?php // The line under the header: its own part, so Move Objects can move / resize it. ?>
-    <div class="header-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'hline'); ?>></div>
+    <div class="header-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'hline'); ?><?= invoice_pad_ui_remove_attr($purchase_pad_ui, 'hline'); ?>></div>
 
     <section class="info-grid">
 

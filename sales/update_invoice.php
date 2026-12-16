@@ -212,6 +212,10 @@ if($cheque_lock !== ''){
 $uses_cheque = $paid_amount > 0 && (is_cheque_wallet($conn, $receive_wallet_id)
     || array_filter(array_keys($receive_splits), fn($wallet_id) => is_cheque_wallet($conn, $wallet_id)));
 if($uses_cheque){
+    // A cheque is followed up with its customer: not for Instant Customer.
+    if($customer_id <= 0){
+        throw new Exception("Instant Customer cannot pay by Cheque. Enter the customer (name and phone) or choose another wallet.");
+    }
     $cheque_error = cheque_details_error(cheque_request_details());
     if($cheque_error !== ''){
         throw new Exception($cheque_error);

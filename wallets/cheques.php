@@ -136,7 +136,7 @@ if($status === 'cancelled'){
 }elseif($status !== 'all'){
     $where .= " AND t.id IS NOT NULL AND c.status='" . mysqli_real_escape_string($conn, $status) . "'";
 }
-$rows = mysqli_query($conn, "SELECT c.*, t.id AS live_txn, cu.customer_name,
+$rows = mysqli_query($conn, "SELECT c.*, t.id AS live_txn, cu.customer_name, cu.phone AS customer_phone,
         COALESCE(NULLIF(b.branch_name, ''), 'Head Office') AS branch_name,
         CASE c.source_type WHEN 'invoice' THEN i.invoice_no WHEN 'booking' THEN bi.invoice_no ELSE c.txn_no END AS source_no,
         cw.wallet_name AS cleared_wallet
@@ -195,7 +195,7 @@ $badges = ['pending' => 'warning', 'passed' => 'success', 'bounced' => 'danger']
                     <td><?= $e($row['cheque_no']); ?></td>
                     <td class="text-nowrap"><?= $e($row['cheque_date'] ? date('d-m-Y', strtotime((string)$row['cheque_date'])) : '-'); ?></td>
                     <td><?= $e($row['bank_name']); ?></td>
-                    <td><?= $e($row['customer_name'] ?: ((int)$row['customer_id'] > 0 ? '#' . $row['customer_id'] : 'Instant customer')); ?></td>
+                    <td><?= $e($row['customer_name'] ?: ((int)$row['customer_id'] > 0 ? '#' . $row['customer_id'] : 'Instant customer')); ?><?php if ((int)$row['customer_id'] > 0 && trim((string)($row['customer_phone'] ?? '')) !== '') { ?><div class="small text-muted"><i class="fas fa-phone-alt mr-1"></i><?= $e(trim((string)$row['customer_phone'])); ?></div><?php } ?></td>
                     <td><?= $e(ucfirst($row['source_type'] === 'payment' ? 'Due payment' : $row['source_type'])); ?><br><small class="text-muted"><?= $e($row['source_no'] ?: $row['txn_no']); ?></small></td>
                     <td><?= $e($row['branch_name']); ?></td>
                     <td class="text-right text-nowrap">BDT <?= number_format((float)$row['amount'], 2); ?></td>

@@ -1,0 +1,184 @@
+<?php
+/*
+ * Sales Invoice in the Bill layout (Invoice Settings → Traditional Style), included by print_invoice.php
+ * inside .page-body after the header (the company's own pad / header banner / profile).
+ * Bill No is the invoice's serial number in the company (10 invoices before it = Bill No 11).
+ * Every title prints whether its data exists or not; amounts print as 0.00 when there are none.
+ *   Total          = the products' total
+ *   Transportation = added charges named "Transport…"; Discount = deducted charges
+ *   NIT Amount     = Total + Transportation − Discount
+ *   Total Amount   = the invoice amount (with any other charge, e.g. VAT)
+ *   Previous Due   = the customer's balance before this invoice (minus = advance)
+ *   Total Due      = Total Amount + Previous Due; Payment = paid now; last Total Due = after payment
+ */
+
+if (!defined('BILL_STYLE_NUMBER')) {
+    define('BILL_STYLE_NUMBER', 1);
+    function bill_style_amount($value)
+    {
+        $value = round((float)$value, 2);
+        return ($value < 0 ? '-' : '') . number_format(abs($value), 2);
+    }
+}
+
+$bill_items_total = 0.0;
+foreach ($items as $bill_item) {
+    $bill_items_total += (float)$bill_item['total_price'];
+}
+$bill_transport = 0.0;
+$bill_discount = 0.0;
+foreach ($charges as $bill_charge) {
+    $bill_charge_amount = (float)$bill_charge['amount'];
+    if (($bill_charge['charge_type'] ?? '') === 'less') {
+        $bill_discount += $bill_charge_amount;
+    } elseif (stripos((string)($bill_charge['charge_name'] ?? ''), 'transport') !== false) {
+        $bill_transport += $bill_charge_amount;
+    }
+}
+$bill_net = $bill_items_total + $bill_transport - $bill_discount;
+$bill_previous_due = $is_existing_customer_invoice ? (float)$customer_balance_display_base : 0.0;
+$bill_due_before_payment = $sale_amount + $bill_previous_due;
+$bill_due_after_payment = $bill_due_before_payment - $cash_paid_amount;
+// Bill No: the company's invoice count up to this one (its 1st invoice = 1, 11th = 11).
+$bill_no = invoice_bill_no_map($conn, $user_id, $invoice_id);
+$bill_date = !empty($invoice['invoice_date']) ? date('d-M-Y', strtotime((string)$invoice['invoice_date'])) : '';
+$bill_cheque = function_exists('cheque_print_details') ? cheque_print_details($conn, $user_id, 'invoice', $invoice_id) : null;
+$bill_lines = [
+    ['Transportation', $bill_transport],
+    ['Discount', $bill_discount],
+    ['NIT Amount', $bill_net],
+    ['Total Amount', $sale_amount],
+    ['Previous Due', $bill_previous_due],
+    ['Total Due', $bill_due_before_payment],
+    ['Payment', $cash_paid_amount],
+    ['Total Due', $bill_due_after_payment],
+];
+?>
+<style>
+.page-body{font-size:15px;color:#111;line-height:1.4}
+.bill-head{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;margin-top:6px}
+.bill-buyer td,.bill-no td{border:0;padding:2px 0;vertical-align:top}
+.bill-buyer td:first-child,.bill-no td:first-child{white-space:nowrap}
+.bill-buyer td.colon,.bill-no td.colon{padding:2px 8px;width:1%}
+.bill-buyer{width:auto}
+.bill-no{width:auto;align-self:flex-start}
+.bill-grid{width:100%;border-collapse:collapse;margin-top:12px}
+.bill-grid th{background:none;color:#111;border:1px solid #111;font-size:15px;font-weight:bold;letter-spacing:0;text-transform:none;text-align:center;padding:8px 6px;white-space:nowrap}
+.bill-grid td{border:1px solid #111;padding:6px 8px;vertical-align:top}
+.bill-grid td.num{text-align:right;white-space:nowrap}
+.bill-grid td.qty{text-align:center}
+.bill-grid tr.bill-empty td{height:30px}
+.bill-grid tr.bill-total td{text-align:center;font-weight:bold}
+.bill-grid tr.bill-total td.num{text-align:right}
+.bill-sum{width:100%;border-collapse:collapse}
+.bill-sum td{border:0;padding:3px 8px;vertical-align:top}
+.bill-sum td.bill-label{text-align:right;white-space:nowrap;width:24%}
+.bill-sum td.bill-value{width:18%;text-align:right;white-space:nowrap;border-left:1px solid #111;border-right:1px solid #111}
+.bill-sum tr:last-child td.bill-value{border-bottom:1px solid #111}
+.bill-sum tr:last-child td{font-weight:bold}
+.bill-side{font-size:13px;padding:10px 12px 0 0 !important}
+.bill-side .cheque-box{width:auto;margin-bottom:10px}
+.bill-side .cheque-box td{border:0;padding:1px 0}
+.bill-side .cheque-box td:first-child{color:#555;width:42%}
+.bill-note{margin-bottom:6px}
+/* Default place of the signatures: about 22 mm above Powered by, which sits 15 mm above the foot of the sheet. Move
+   Objects shifts them from here. */
+.bill-sign{display:flex;justify-content:space-between;align-items:flex-start;gap:40px;margin-top:70px}
+.bill-sign div{border-top:1px solid #111;padding-top:6px;font-weight:bold;font-size:16px}
+.bill-sign .bill-sign-left{width:32%;margin-left:7mm;margin-top:.5mm}
+.bill-sign .bill-sign-right{width:50%;text-align:center;margin-right:2.7mm}
+.bill-powered{width:max-content;margin:calc(4px + 21.6mm) auto 15mm;padding-left:9.8mm}
+</style>
+
+<section class="bill-head">
+    <table class="bill-buyer"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'billto'); ?>>
+        <tr><td>Buyer Code</td><td class="colon">:</td><td><?= htmlspecialchars((string)($invoice['customer_code'] ?? '')); ?></td></tr>
+        <tr><td>Buyer Name</td><td class="colon">:</td><td><?= htmlspecialchars((string)($invoice['customer_name'] ?? '')); ?></td></tr>
+        <tr><td>Address</td><td class="colon">:</td><td><?= htmlspecialchars((string)($invoice['address'] ?? '')); ?></td></tr>
+        <tr><td>Phone</td><td class="colon">:</td><td><?= htmlspecialchars((string)($invoice['phone'] ?? '')); ?></td></tr>
+    </table>
+    <table class="bill-no"<?= $invoice_part_style('title'); ?>>
+        <tr><td>Bill No</td><td class="colon">:</td><td><?= $bill_no; ?></td></tr>
+        <tr><td>Bill Date</td><td class="colon">:</td><td><?= htmlspecialchars($bill_date); ?></td></tr>
+    </table>
+</section>
+
+<table class="bill-grid">
+    <thead>
+    <tr>
+        <th style="width:13%">Quantity</th>
+        <th>Description</th>
+        <th style="width:18%">Unit Rate(BDT)</th>
+        <th style="width:18%">Total (BDT)</th>
+    </tr>
+    </thead>
+    <tbody>
+    <?php if (empty($items)) { ?>
+    <tr class="bill-empty"><td></td><td></td><td></td><td></td></tr>
+    <?php } ?>
+    <?php foreach ($items as $item) { ?>
+    <tr>
+        <td class="qty"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
+        <td>
+            <?= invoice_print_item_name_html($item); ?>
+            <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if ($iw_text !== '') { ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
+        </td>
+        <td class="num"><?= number_format((float)$item['unit_price'], 2); ?></td>
+        <td class="num"><?= number_format((float)$item['total_price'], 2); ?></td>
+    </tr>
+    <?php } ?>
+    <tr class="bill-total">
+        <td colspan="2">Total</td>
+        <td colspan="2" class="num"><?= bill_style_amount($bill_items_total); ?></td>
+    </tr>
+    </tbody>
+</table>
+
+<table class="bill-sum">
+    <?php foreach ($bill_lines as $bill_index => $bill_line) { ?>
+    <tr>
+        <?php if ($bill_index === 0) { ?>
+        <td class="bill-side" rowspan="<?= count($bill_lines); ?>">
+            <?php if ($bill_cheque) { ?>
+            <div class="cheque-box">
+                <div class="cheque-box-title">Cheque Payment</div>
+                <table>
+                    <tr><td>Cheque No.</td><td><?= htmlspecialchars($bill_cheque['cheque_no']); ?></td></tr>
+                    <tr><td>Cheque Date</td><td><?= htmlspecialchars($bill_cheque['cheque_date']); ?></td></tr>
+                    <?php if ($bill_cheque['bank_name'] !== '') { ?><tr><td>Bank</td><td><?= htmlspecialchars($bill_cheque['bank_name']); ?></td></tr><?php } ?>
+                    <?php if ($bill_cheque['amount'] !== null) { ?><tr><td>Amount</td><td>BDT <?= number_format($bill_cheque['amount'], 2); ?></td></tr><?php } ?>
+                </table>
+            </div>
+            <?php } ?>
+            <?php if (!$hide_invoice_notes && !empty($invoice['notes'])) { ?>
+            <div class="bill-note"><strong>Notes:</strong> <?= nl2br(htmlspecialchars($invoice['notes'])); ?></div>
+            <?php } ?>
+            <?php if ($invoice_created_by_text !== '') { ?>
+            <div class="bill-note"><?= htmlspecialchars($invoice_created_by_text); ?></div>
+            <?php } ?>
+        </td>
+        <?php } ?>
+        <td class="bill-label"><?= htmlspecialchars($bill_line[0]); ?></td>
+        <td class="bill-value"><?= bill_style_amount($bill_line[1]); ?></td>
+    </tr>
+    <?php } ?>
+</table>
+
+<?php if ($grid_company_seal || $grid_paid_seal) { ?>
+<section class="stamp-grid">
+    <?php if ($grid_company_seal) { ?>
+    <div class="stamp-card"><img src="<?= htmlspecialchars($company_seal_url); ?>" alt="Company Seal" data-stamp="seal"></div>
+    <?php } ?>
+    <?php if ($grid_paid_seal) { ?>
+    <div class="stamp-card paid"><img src="<?= htmlspecialchars($paid_seal_url); ?>" alt="Paid Seal" data-stamp="paid"></div>
+    <?php } ?>
+</section>
+<?php } ?>
+
+<div class="print-end">
+    <section class="bill-sign">
+        <div class="bill-sign-left"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign1'); ?>>Received By</div>
+        <div class="bill-sign-right"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign2'); ?>>Authorised Signature and Company Seal</div>
+    </section>
+    <div class="bill-powered"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'powered'); ?>><?= printing_powered_by_html(); ?></div>
+</div>

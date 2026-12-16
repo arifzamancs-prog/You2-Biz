@@ -239,13 +239,30 @@ while(
 
 }
 
-/* Previous Due Entries */
+// A Previous Due made by a bounced cheque: "Bounced Cheque <no>, <dd-mm-yyyy>".
+if(!function_exists('ledger_bounced_cheque_note')){
+function ledger_bounced_cheque_note($value)
+{
+    $value = trim((string)$value);
+    if($value === ''){
+        return '';
+    }
+    [$no, $date] = array_pad(explode('|', $value, 2), 2, '');
+    $date = trim($date) !== '' && strtotime($date) ? date('d-m-Y', strtotime($date)) : '';
+    return 'Bounced Cheque ' . trim($no) . ($date !== '' ? ', ' . $date : '');
+}
+}
 
+/* Previous Due Entries (a bounced cheque's due shows that cheque's number and date) */
+
+$ledger_has_cheques = (bool)mysqli_fetch_row(mysqli_query($conn, "SHOW TABLES LIKE 'cheque_receipts'"));
 $sql = "SELECT
             entry_date,
             due_no,
             amount,
-            id
+            id"
+        . ($ledger_has_cheques ? ",
+            (SELECT CONCAT(cr.cheque_no, '|', COALESCE(cr.cheque_date, '')) FROM cheque_receipts cr WHERE cr.bounce_due_id=customer_opening_dues.id AND cr.user_id=customer_opening_dues.user_id ORDER BY cr.id DESC LIMIT 1) AS bounced_cheque" : '') . "
         FROM customer_opening_dues
         WHERE customer_id=?
         AND user_id=?";
@@ -290,7 +307,7 @@ while(
 
         'payment_type' => '',
 
-        'note' => '',
+        'note' => (($bounce = ledger_bounced_cheque_note($row['bounced_cheque'] ?? '')) !== '' ? '[' . $bounce . ']' : ''),
 
         'project_details' => '',
 

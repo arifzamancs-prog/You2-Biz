@@ -6,6 +6,11 @@ require_once __DIR__ . '/branch_helper.php';
 
 function ensure_staff_attendance_tables($conn)
 {
+    // Runs on every login and attendance page: the checks are needed once per session only.
+    require_once __DIR__ . '/schema_cache_helper.php';
+    if (!schema_once('staff_attendance_tables')) {
+        return;
+    }
     ensure_staff_table($conn);
     ensure_manager_access_columns($conn);
 

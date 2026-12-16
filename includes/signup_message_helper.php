@@ -434,8 +434,59 @@ function signup_message_send_trial_warnings($conn)
             $user_id = (int)$user['id'];
             mysqli_query($conn, "UPDATE users SET trial_warning_sent_at=NOW() WHERE id={$user_id}");
             $sent++;
+            continue;
+        }
+
+        $error = is_array($send_result) ? (string)($send_result[1] ?? '') : '';
+        if($error === 'SMTP recipient failed'){
+            // The mail server refuses this address: it will never take it, so it is not tried again.
+            $user_id = (int)$user['id'];
+            mysqli_query($conn, "UPDATE users SET trial_warning_sent_at=NOW() WHERE id={$user_id}");
+            continue;
+        }
+        if(preg_match('/^SMTP (connection|greeting|EHLO|STARTTLS|TLS|auth|username|password|sender)/', $error)){
+            // The mail server itself is not working: the rest wait for the next run.
+            break;
         }
     }
 
     return $sent;
+}
+
+/*
+ * Trial reminders used to be sent while the login page loaded, so every visitor (and every
+ * login) waited for up to 20 SMTP sends, and an address that failed was tried again on the
+ * next load. Now they run at most once an hour, after the page has gone to the browser.
+ */
+function signup_message_schedule_trial_warnings($conn)
+{
+    $dir = dirname(__DIR__) . '/uploads/system';
+    if(!is_dir($dir)){
+        @mkdir($dir, 0755, true);
+    }
+    $stamp = $dir . '/trial_warning_last_run.txt';
+    if(is_file($stamp) && filemtime($stamp) > time() - 3600){
+        return;
+    }
+    // Claimed before sending, so two visitors at the same moment do not both run it.
+    if(@file_put_contents($stamp, date('Y-m-d H:i:s')) === false){
+        return;
+    }
+
+    register_shutdown_function(function () use ($conn) {
+        // Let the browser have the page (and the next request the session) first.
+        if(session_status() === PHP_SESSION_ACTIVE){
+            session_write_close();
+        }
+        if(function_exists('fastcgi_finish_request')){
+            fastcgi_finish_request();
+        }
+        ignore_user_abort(true);
+        @set_time_limit(120);
+        try{
+            signup_message_send_trial_warnings($conn);
+        }catch(Throwable $e){
+            error_log('Trial warning emails: ' . $e->getMessage());
+        }
+    });
 }

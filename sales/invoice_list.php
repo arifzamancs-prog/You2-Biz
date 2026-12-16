@@ -111,6 +111,11 @@ if($invoice_ids){
     }
 }
 
+// Bill No (Invoice Settings → Traditional Style on): the invoice's serial number in the company, as on
+// the Traditional Style print (1st invoice = 1, 11th = 11).
+require_once '../includes/invoice_pad_helper.php';
+$invoice_bill_nos = !empty(invoice_pad_settings($conn, $user_id)['stamps']['bill_style']) ? invoice_bill_no_map($conn, $user_id) : null;
+
 // Wallets the paid amount went into, shown small under Paid (includes/paid_wallet_helper.php).
 $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids);
 ?>
@@ -176,6 +181,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
                         <tr>
 
+                            <?php if($invoice_bill_nos !== null){ ?><th class="invoice-list-bill">Bill No</th><?php } ?>
                             <th class="invoice-list-date">Date</th>
                             <th class="invoice-list-no">Invoice No</th>
                             <th class="invoice-list-products">Product</th>
@@ -225,6 +231,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                         <tr>
 
 
+                            <?php if($invoice_bill_nos !== null){ ?><td><?= (int)($invoice_bill_nos[(int)$row['id']] ?? 0); ?></td><?php } ?>
                             <td>
                                 <?php echo app_date($row['invoice_date']); ?>
                             </td>
@@ -349,6 +356,8 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                    target="_blank">
                                     <i class="fas fa-print"></i>
                                 </a>
+                                <?php // WhatsApp: the invoice PDF link to the customer's number (or a number typed). ?>
+                                <button type="button" class="btn btn-success btn-sm invoice-whatsapp" data-id="<?= (int)$row['id']; ?>" title="Send invoice on WhatsApp" aria-label="Send invoice on WhatsApp"><i class="fab fa-whatsapp"></i></button>
                                 <?php } ?>
                                 <?php if($invoice_challan_on && ($row['accounting_status'] ?? 'posted') !== 'pending'){ ?>
                                 <a href="sales_document.php?from_invoice=<?= (int)$row['id']; ?>" class="btn btn-secondary btn-sm" title="Delivery Challan" aria-label="Delivery Challan"><i class="fas fa-truck"></i></a>
@@ -395,10 +404,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                         <?= $is_eshop_row ? 'Create Invoice' : 'Pay & Print' ?>
                                     </a>
                                 <?php }else{ ?>
-                                    <a href="view_invoice.php?id=<?php echo $row['id']; ?>"
-                                       class="btn btn-success btn-sm">
-                                        View
-                                    </a>
+                                    <?php // No View button: the invoice number opens the invoice. ?>
                                     <?php if($is_eshop_row && (float)($row['due_amount'] ?? 0) > 0.009 && ($row_return_state ?? '') !== 'returned' && manager_can_modify()){ ?>
                                     <a href="payment_entry.php?id=<?= (int)$row['id']; ?>&return=invoice_list"
                                        class="btn btn-primary btn-sm"
@@ -430,9 +436,10 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
                     <style>
                         #example1 .invoice-list-no { width: 160px; min-width: 150px; }
-                        #example1 .invoice-list-products { min-width: 220px; }
-                        #example1 .invoice-list-status { width: 170px; }
+                        #example1 .invoice-list-products { min-width: 150px; }
+                        #example1 .invoice-list-status { width: 1%; }
                         /* Date, Total, Paid and Wallet only as wide as they need; Product takes the rest. */
+                        #example1 .invoice-list-bill { width: 1%; white-space: nowrap; }
                         #example1 .invoice-list-date { width: 1%; min-width: 95px; white-space: nowrap; }
                         #example1 .invoice-list-amount { width: 1%; min-width: 80px; white-space: nowrap; }
                         #example1 .invoice-list-wallet { width: 1%; min-width: 90px; }
@@ -446,6 +453,76 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
         </div>
 
 
+<?php // WhatsApp number for an invoice whose customer has no saved number (Instant Customer). ?>
+<div class="modal fade" id="invoice-whatsapp-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm" role="document">
+        <form class="modal-content" id="invoice-whatsapp-form">
+            <div class="modal-header py-2"><h5 class="modal-title"><i class="fab fa-whatsapp text-success mr-1"></i>Send on WhatsApp</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <div class="small text-muted mb-2" id="invoice-whatsapp-for"></div>
+                <label class="mb-1" for="invoice-whatsapp-number">WhatsApp Number</label>
+                <input type="tel" id="invoice-whatsapp-number" class="form-control" placeholder="01XXXXXXXXX" autocomplete="off" required>
+                <div class="invalid-feedback">Enter a valid mobile number.</div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-light border" data-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-success"><i class="fab fa-whatsapp mr-1"></i>Send</button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php ob_start(); ?>
+<script>
+(function () {
+    // The number as WhatsApp wants it: digits with the country code (01XXXXXXXXX gets 880).
+    var waNumber = function (phone) {
+        var d = String(phone || '').replace(/\D+/g, '');
+        if (d.indexOf('00') === 0) d = d.slice(2);
+        if (d.length === 11 && d.indexOf('01') === 0) d = '88' + d;
+        else if (d.length === 10 && d.charAt(0) === '1') d = '880' + d;
+        return d.length >= 8 && d.length <= 15 ? d : '';
+    };
+    var waLink = function (number, message) { return 'https://wa.me/' + number + '?text=' + encodeURIComponent(message); };
+    var pending = null;
+
+    // The rows are paged by DataTables, so the click is caught on the page.
+    $(document).on('click', '.invoice-whatsapp', function () {
+        var button = $(this);
+        // Opened at once (still the click), so the browser does not block it; filled in below.
+        var win = window.open('about:blank', '_blank');
+        button.prop('disabled', true);
+        $.getJSON('invoice_whatsapp.php', { id: button.data('id') }).done(function (res) {
+            if (!res || !res.ok) {
+                if (win) win.close();
+                alert((res && res.error) || 'Could not send the invoice.');
+                return;
+            }
+            if (res.phone) {
+                if (win) win.location.href = waLink(res.phone, res.message); else window.open(waLink(res.phone, res.message), '_blank');
+                return;
+            }
+            // No saved number: ask for it.
+            if (win) win.close();
+            pending = res;
+            $('#invoice-whatsapp-for').text(res.customer + ' — no mobile number saved.');
+            $('#invoice-whatsapp-number').val('').removeClass('is-invalid');
+            $('#invoice-whatsapp-modal').modal('show');
+        }).fail(function () {
+            if (win) win.close();
+            alert('Could not send the invoice. Please try again.');
+        }).always(function () { button.prop('disabled', false); });
+    });
+    $('#invoice-whatsapp-modal').on('shown.bs.modal', function () { $('#invoice-whatsapp-number').trigger('focus'); });
+    $('#invoice-whatsapp-form').on('submit', function (e) {
+        e.preventDefault();
+        var number = waNumber($('#invoice-whatsapp-number').val());
+        if (!number || !pending) { $('#invoice-whatsapp-number').addClass('is-invalid'); return; }
+        window.open(waLink(number, pending.message), '_blank');
+        $('#invoice-whatsapp-modal').modal('hide');
+    });
+})();
+</script>
+<?php $page_script = ($page_script ?? '') . ob_get_clean(); ?>
 <?php
 require_once '../includes/footer.php';
 ?>

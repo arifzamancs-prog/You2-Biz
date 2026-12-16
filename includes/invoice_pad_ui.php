@@ -14,13 +14,14 @@ require_once __DIR__ . '/invoice_pad_helper.php';
  * $allowed: A4 or Custom Size print (not POS). $plain_box: the page's own paddings (mm) used when
  * there is no pad. $sheet: the paper ['w', 'h'] in mm (A4 by default; Custom Size its own).
  * $stamps_shown: ['seal' => url, 'paid' => url] shown on this print (Invoice only).
+ * $sheet_layout: the sheet layout (signatures at the foot of the paper) even with no settings saved.
  */
-function invoice_pad_ui($conn, $company_id, $kind, $allowed, array $plain_box, array $stamps_shown = [], array $sheet = ['w' => 210, 'h' => 297])
+function invoice_pad_ui($conn, $company_id, $kind, $allowed, array $plain_box, array $stamps_shown = [], array $sheet = ['w' => 210, 'h' => 297], $sheet_layout = false)
 {
     $kind = invoice_pad_kind($kind);
     $pad = $allowed ? invoice_pad_settings($conn, $company_id, $kind) : ['file' => '', 'url' => '', 'objects' => [], 'boxes' => [], 'stamps' => []];
     $image = $allowed && $pad['url'] !== '';
-    $on = $image || ($allowed && ($pad['objects'] || $pad['stamps'] || $pad['boxes']));
+    $on = $image || ($allowed && ($sheet_layout || $pad['objects'] || $pad['stamps'] || $pad['boxes']));
     // Seal / PAID that have been moved sit on the sheet at their own place, not in their row.
     $layer_stamps = [];
     if ($on) {
@@ -55,6 +56,23 @@ function invoice_pad_ui_part_attr(array $ui, $key, $resizable = false)
     // A moved banner slot shrinks to its picture, so the handle sits at the picture's corner.
     return ' data-move="' . htmlspecialchars($key) . '" data-resize="' . $resize . '"'
         . ($place ? ' data-moved="1" data-w="' . $place['w'] . '" style="position:relative;left:' . $place['x'] . 'mm;top:' . $place['y'] . 'mm;z-index:3' . ($resizable ? ';flex:0 0 auto;align-items:flex-start' : '') . '"' : '');
+}
+
+// The print's heading (Sales Invoice, Quotation, Purchase…): Move Objects shows × on it to remove
+// it (↺ brings it back). With it go the parts marked data-heading-part (number, reference,
+// barcode); the date stays.
+function invoice_pad_ui_heading_attr(array $ui)
+{
+    $off = $ui['on'] && !empty($ui['pad']['stamps']['heading_off']);
+    return ' data-heading="1"' . ($off ? ' class="inv-heading-off"' : '');
+}
+
+// A part Move Objects can remove with × (↺ brings it back): the line under the header ('hline').
+// Saved as {key}_off.
+function invoice_pad_ui_remove_attr(array $ui, $key)
+{
+    $off = $ui['on'] && !empty($ui['pad']['stamps'][$key . '_off']);
+    return ' data-remove="' . htmlspecialchars($key) . '"' . ($off ? ' data-off="1"' : '');
 }
 
 // The header banner's image once moved: its own width (mm), no longer held to its slot.
@@ -108,6 +126,10 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
 .inv-box{position:absolute;font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#111827;word-wrap:break-word}
 .inv-box-text{min-height:1.5em;padding:1px 3px;outline:none}
 .inv-box-text p{margin:0}
+.inv-heading-off{display:none !important}
+[data-remove][data-off]{display:none !important}
+/* With the heading go its number, reference and barcode (data-heading-part); the date stays. */
+.inv-heading-off ~ [data-heading-part]{display:none !important}
 @media print{
     .page{padding:<?= $ui['box']['top']; ?>mm <?= $ui['box']['side']; ?>mm <?= $ui['box']['bottom']; ?>mm !important;width:<?= $ui['sheet']['w']; ?>mm !important;min-height:<?= $ui['sheet']['h']; ?>mm !important;overflow:visible;display:flex !important}
     /* Fixed: the pad and its objects are behind every printed page. */
@@ -158,6 +180,14 @@ button.inv-btn:disabled{opacity:.5;cursor:default}
 .inv-fmt{min-width:30px;padding:6px 8px}
 .inv-size{border:1px solid #cbd5e1;border-radius:4px;background:#fff;color:#1f2937;font:13px Arial,Helvetica,sans-serif;padding:5px 6px;height:31px}
 .inv-resize{right:-9px;bottom:-9px;cursor:nwse-resize}
+[data-heading],[data-remove]{position:relative}
+.page.arranging [data-remove][data-off]{display:block !important;opacity:.35}
+.page.arranging .inv-heading-off{display:block !important;opacity:.35;text-decoration:line-through}
+.page.arranging .inv-heading-off ~ [data-heading-part]{display:revert !important;opacity:.35;text-decoration:line-through}
+.inv-heading-tool{display:none;position:absolute;top:-9px;right:-12px;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#dc2626;color:#fff;font:bold 12px/1 Arial,sans-serif;cursor:pointer;z-index:5;text-decoration:none}
+.inv-heading-tool.restore{background:#16a34a}
+.page.arranging .inv-heading-tool{display:flex}
+@media print{.inv-heading-tool{display:none !important}}
 /* Buttons (Print, Settings) and the settings panel never print. */
 @media print{.inv-set,.toolbar,.inv-btn{display:none !important}}
 </style>
@@ -205,6 +235,13 @@ function invoice_pad_ui_panel(array $ui)
             <option value="6">Heading</option>
         </select>
     </div>
+    <?php if($ui['kind'] === 'invoice'){ ?>
+    <div class="inv-group">
+        <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-weight:bold;color:#1f2937" title="Print the invoice in the Traditional layout (Bill No, Buyer, Quantity / Description table, Transportation … Total Due)">
+            <input type="checkbox" id="inv-bill-style"<?= !empty($ui['pad']['stamps']['bill_style']) ? ' checked' : ''; ?>> Traditional Style
+        </label>
+    </div>
+    <?php } ?>
     <span class="inv-status" id="inv-status"></span>
     <button type="button" class="inv-btn" id="inv-reset" style="align-self:center;margin-left:auto;color:#dc2626;border-color:#fca5a5" title="Back to how it was at first">&#8634; Reset</button>
     <button type="button" class="inv-btn inv-btn-primary" id="inv-save" style="align-self:center">&#128190; Save Settings</button>
@@ -449,6 +486,7 @@ function invoice_pad_ui_script(array $ui)
     var partDrag = null, pageBody = document.querySelector('.page-body');
     if (pageBody) {
         pageBody.addEventListener('pointerdown', function (e) {
+            if (e.target.closest('.inv-heading-tool')) return;
             var el = e.target.closest('[data-moved]');
             if (!el || !page.classList.contains('arranging')) return;
             var o = stamps[el.getAttribute('data-move')];
@@ -551,6 +589,55 @@ function invoice_pad_ui_script(array $ui)
         layer = document.getElementById('inv-pad-objs');
         renderObjects();
     }
+    // Heading (Sales Invoice, Quotation, Purchase…): × removes it, ↺ brings it back; saved at once.
+    document.querySelectorAll('[data-heading]').forEach(function (heading) {
+        var tool = document.createElement('span');
+        var paint = function () {
+            var off = heading.classList.contains('inv-heading-off');
+            tool.className = 'inv-heading-tool' + (off ? ' restore' : '');
+            tool.innerHTML = off ? '&#8634;' : '&times;';
+            tool.title = off ? 'Bring the heading, number and barcode back' : 'Remove the heading, number and barcode (the date stays)';
+        };
+        paint();
+        heading.appendChild(tool);
+        tool.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            var off = !heading.classList.contains('inv-heading-off');
+            heading.classList.toggle('inv-heading-off', off);
+            if (off) stamps.heading_off = 1; else delete stamps.heading_off;
+            paint();
+            saveObjects();
+        });
+    });
+    // Traditional Style (Sales Invoice): saved at once, then the page reloads in the chosen layout.
+    var billStyle = document.getElementById('inv-bill-style');
+    if (billStyle) {
+        billStyle.addEventListener('change', function () {
+            if (billStyle.checked) stamps.bill_style = 1; else delete stamps.bill_style;
+            send(objectsData(), 'Saving…', function () { reload(false); });
+        });
+    }
+    // Removable parts (line under the header): × removes, ↺ brings back; saved at once.
+    document.querySelectorAll('[data-remove]').forEach(function (part) {
+        var key = part.getAttribute('data-remove') + '_off', tool = document.createElement('span');
+        var paint = function () {
+            var off = part.hasAttribute('data-off');
+            tool.className = 'inv-heading-tool' + (off ? ' restore' : '');
+            tool.innerHTML = off ? '&#8634;' : '&times;';
+            tool.title = off ? 'Bring the line back' : 'Remove the line';
+        };
+        paint();
+        part.appendChild(tool);
+        tool.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+        tool.addEventListener('click', function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            if (part.hasAttribute('data-off')) { part.removeAttribute('data-off'); delete stamps[key]; } else { part.setAttribute('data-off', '1'); stamps[key] = 1; }
+            paint();
+            saveObjects();
+        });
+    });
     window.addEventListener('beforeprint', function () { setArranging(false); });
     if (location.hash.indexOf('#invoice-settings') === 0) {
         var arrange = location.hash === '#invoice-settings-arrange';

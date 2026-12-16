@@ -23,6 +23,7 @@ $variant_photos_enabled = eshop_variant_images_enabled($conn, (int)$user_id);
 $show_warranty = product_warranty_enabled();
 if ($show_warranty) product_warranty_schema($conn);
 require_once '../includes/product_serial_helper.php';
+require_once '../includes/product_purchase_details_helper.php';
 $show_serial = product_serial_schema($conn);
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
@@ -233,6 +234,8 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     if($stock_saved && !$opening_stock_editable && $is_stock_product) product_sync_current_stock($conn, $user_id, $id);
     // Warranty belongs to the Product Serial option; off means no warranty.
     if($stock_saved) product_warranty_save($conn, $user_id, $id, $serial_on ? ($_POST['warranty_months'] ?? 0) : 0);
+    // Purchase Details (RMB, USD, BDT, Weight, SH Cost): saved while its switch is on, removed when off.
+    if($stock_saved) product_purchase_details_save($conn, $user_id, $id, $_POST);
     if($stock_saved && $show_serial){
         try{
             product_serial_set_enabled($conn, $user_id, $id, $serial_on);
@@ -419,6 +422,8 @@ require_once '../includes/sidebar.php';
                     <div class="form-group">
                         <label>Purchase Price</label>
                         <input type="number" step="0.01" min="0" name="purchase_price" class="form-control" value="<?= $product['purchase_price']; ?>" <?= !$product_fifo_editable ? 'readonly' : '' ?>>
+                        <?php $purchase_details = product_purchase_details_get($conn, $user_id, $id); ?>
+                        <?= product_purchase_details_switch_html($purchase_details !== null); ?>
                     </div>
                 </div>
 
@@ -441,6 +446,9 @@ require_once '../includes/sidebar.php';
                 <?php } ?>
 
             </div>
+
+            <?php // Purchase Details: shown while its switch (under Purchase Price) is on. ?>
+            <?= product_purchase_details_fields_html($purchase_details !== null, $purchase_details ?? []); ?>
 
             <?php if($show_serial){
                 $serial_existing = [];
@@ -621,4 +629,6 @@ category.addEventListener('change',syncCategoryFields);syncCategoryFields();
 <?php // Product Photo: drag & drop a photo onto the box, or choose it as before. ?>
 <script src="<?= htmlspecialchars(app_path('assets/js/file_drop.js') . '?v=' . @filemtime(__DIR__ . '/../assets/js/file_drop.js')); ?>"></script>
 <script>if (window.FileDrop) FileDrop.attach(document.getElementById('product_photo'), { text: 'Drag & drop the product photo here, or choose a file', wrongType: 'Use a JPG, PNG or WEBP photo.' });</script>
+<?php // Purchase Details switch: on if it was left on last time (see the helper). ?>
+<?= product_form_switch_memory_script($user_id, 'edit'); ?>
 <?php require_once '../includes/footer.php'; ?>

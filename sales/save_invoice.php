@@ -548,6 +548,10 @@ try{
         if($exchange_return){
             throw new Exception("Cheque Payment cannot be used for an exchange.");
         }
+        // A cheque is followed up with its customer: not for Instant Customer.
+        if($customer_id <= 0){
+            throw new Exception("Instant Customer cannot pay by Cheque. Enter the customer (name and phone) or choose another wallet.");
+        }
         $cheque_error = cheque_details_error(cheque_request_details());
         if($cheque_error !== ''){
             throw new Exception($cheque_error);
@@ -1288,7 +1292,7 @@ $_SESSION['success'] =
 if($is_ajax){
     unset($_SESSION['success']);
     $recent_invoice = null;
-    $recent_stmt = mysqli_prepare($conn, "SELECT id, invoice_no, invoice_date, customer_name, total_amount, paid_amount, due_amount, payment_status, accounting_status FROM invoices WHERE id=? AND user_id=? LIMIT 1");
+    $recent_stmt = mysqli_prepare($conn, "SELECT id, invoice_no, invoice_date, customer_id, customer_name, (SELECT cu.phone FROM customers cu WHERE cu.id=invoices.customer_id AND cu.user_id=invoices.user_id LIMIT 1) AS customer_phone, total_amount, paid_amount, due_amount, payment_status, accounting_status FROM invoices WHERE id=? AND user_id=? LIMIT 1");
     if ($recent_stmt) {
         mysqli_stmt_bind_param($recent_stmt, 'ii', $invoice_id, $user_id);
         mysqli_stmt_execute($recent_stmt);
@@ -1302,6 +1306,8 @@ if($is_ajax){
                 'invoice_no' => (string)$recent_row['invoice_no'],
                 'invoice_date' => app_date($recent_row['invoice_date']),
                 'customer_name' => (string)$recent_row['customer_name'],
+                // Saved customers show their mobile number under the name (not Instant Customer).
+                'customer_phone' => (int)($recent_row['customer_id'] ?? 0) > 0 ? trim((string)($recent_row['customer_phone'] ?? '')) : '',
                 'total_amount' => number_format((float)$recent_row['total_amount'], 2),
                 'paid_amount' => number_format((float)$recent_row['paid_amount'], 2),
                 'due_amount' => number_format((float)$recent_row['due_amount'], 2),

@@ -30,6 +30,9 @@ function complete_user_login($conn, $user, $account, $owner_id, $role)
         && $user['access_permissions'] !== null;
 
     $_SESSION['user_id'] = (int)$owner_id;
+    // Company groups: an admin can open the child companies of the company logged in to
+    // (company_group_helper.php). A company switch sets this again to the mother company.
+    $_SESSION['company_group_origin'] = $role === 'admin' ? (int)$owner_id : 0;
     // A dismissed bill notice stays dismissed only for this login. A new login
     // deliberately receives a fresh reminder when a bill is due.
     $_SESSION['bill_reminder_notice_pending'] = true;

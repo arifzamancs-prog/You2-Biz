@@ -11,6 +11,7 @@ require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/service_warranty_helper.php';
 require_once '../includes/invoice_pad_ui.php';
 require_once '../includes/sales_document_helper.php';
+require_once '../includes/cheque_helper.php';
 
 $user_id = (int)$_SESSION['user_id'];
 ensure_invoice_posting_columns($conn);
@@ -33,7 +34,8 @@ if($reload_parent === 'invoice_list'){
 $sql = "SELECT
             i.*,
             c.phone,
-            c.address
+            c.address,
+            c.customer_code
         FROM invoices i
         LEFT JOIN customers c
             ON c.id = i.customer_id
@@ -563,7 +565,9 @@ $invoice_pad_ui = invoice_pad_ui(
         : ['top' => $use_general_top_margin ? round($general_top_margin * 25.4, 1) : 22, 'side' => 18, 'bottom' => 22],
     array_filter(['seal' => $show_general_company_seal ? $company_seal_url : '', 'paid' => $show_general_paid_seal ? $paid_seal_url : '']),
     // Custom Size: the sheet is the custom paper.
-    $custom_printing ? ['w' => (float)$custom_size['width'] * 25.4, 'h' => (float)$custom_size['height'] * 25.4] : ['w' => 210, 'h' => 297]
+    $custom_printing ? ['w' => (float)$custom_size['width'] * 25.4, 'h' => (float)$custom_size['height'] * 25.4] : ['w' => 210, 'h' => 297],
+    // Default layout: signatures, thank-you and Powered by at the foot of the paper.
+    true
 );
 if($invoice_pad_ui['image']){
     // The pad already carries the company header.
@@ -574,8 +578,13 @@ if($invoice_pad_ui['image']){
 $invoice_part_style = fn($key) => invoice_pad_ui_part_attr($invoice_pad_ui, $key);
 $grid_company_seal = $show_general_company_seal && !invoice_pad_ui_stamp_on_sheet($invoice_pad_ui, 'seal');
 $grid_paid_seal = $show_general_paid_seal && !invoice_pad_ui_stamp_on_sheet($invoice_pad_ui, 'paid');
+// Invoice Settings → Traditional Style: the invoice body in the Bill layout (A4 / Custom Size only).
+$bill_style = !empty($invoice_pad_ui['pad']['stamps']['bill_style']);
 
 if(is_pos_printing($conn)){
+    // Thermal receipt: a logo made for a dark background prints in solid black (a branch brand's
+    // own logo stays as it is).
+    $pos_logo_url = !empty($print_brand['logo_url']) ? $company_logo_url : current_print_company_logo_url($conn, 'pos');
 ?>
 <!DOCTYPE html>
 <html>
@@ -768,7 +777,7 @@ window.addEventListener('load', preparePosPrintPage);
 <main class="receipt">
     <?php if($show_pos_company_logo){ ?>
     <div class="text-center" style="margin-bottom:6px">
-        <img src="<?= htmlspecialchars($company_logo_url); ?>" alt="Company Logo" style="max-width:60%;max-height:70px;object-fit:contain">
+        <img src="<?= htmlspecialchars($pos_logo_url); ?>" alt="Company Logo" style="max-width:60%;max-height:70px;object-fit:contain">
     </div>
     <?php } ?>
     <?php if($show_company_profile){ ?>
@@ -1078,7 +1087,7 @@ body{
 }
 
 .panel{
-    border:1px solid #d7dde5;
+    border:1px solid #111827;
     border-radius:6px;
     padding:14px;
 }
@@ -1154,7 +1163,8 @@ th{
 }
 
 td{
-    border-bottom:1px solid #e5e7eb;
+    /* Clear black lines on paper. */
+    border-bottom:1px solid #111827;
     padding:9px 8px;
     vertical-align:top;
 }
@@ -1177,8 +1187,46 @@ td{
     width:42%;
 }
 
+/* Cheque payment: its details in the empty space left of the payment summary. */
+.summary.has-cheque{
+    justify-content:space-between;
+    align-items:flex-start;
+    gap:24px;
+}
+
+.cheque-box{
+    width:46%;
+    border:1px solid #111827;
+    border-left:4px solid #0ea5e9;
+    padding:8px 12px;
+}
+
+.cheque-box-title{
+    font-weight:bold;
+    color:#0369a1;
+    margin-bottom:4px;
+}
+
+.summary .cheque-box table{
+    width:100%;
+}
+
+.summary .cheque-box td{
+    border:0;
+    padding:2px 0;
+}
+
+.summary .cheque-box td:first-child{
+    color:#6b7280;
+    width:40%;
+}
+
+.summary .cheque-box td:last-child{
+    font-weight:bold;
+}
+
 .summary td{
-    border:1px solid #d7dde5;
+    border:1px solid #111827;
 }
 
 .summary .grand td{
@@ -1221,7 +1269,8 @@ td{
     display:grid;
     grid-template-columns:1fr 1fr;
     gap:64px;
-    margin-top:40px;
+    /* Room above the lines to sign by hand. */
+    margin-top:90px;
 }
 
 .signature-line{
@@ -1229,6 +1278,13 @@ td{
     padding-top:8px;
     text-align:center;
 }
+
+/* Default place of the foot block (Move Objects shifts the parts from here): signatures about
+   15 mm and the thank-you note 8 mm above the foot of the sheet. */
+.signatures{margin-bottom:calc(28px + 6.1mm)}
+.signatures .signature-line:first-child{margin:.8mm -.9mm 0 .9mm}
+.signatures .signature-line:last-child{margin:0 .5mm 0 -.5mm}
+.print-end > [data-move="thanks"]{margin:0 -.7mm 8.2mm .7mm}
 
 /* Signatures, thank-you note and powered-by always stay on the same page. */
 .print-end{
@@ -1288,6 +1344,7 @@ window.addEventListener('load', function () {
 <?= invoice_pad_ui_layer($invoice_pad_ui); ?>
 <div class="page-body">
 
+    <?php if(!$bill_style || $show_company_profile || $invoice_header_url !== ''){ ?>
     <section class="topbar">
         <?php if($show_company_profile){ ?>
         <div class="company"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'company'); ?>>
@@ -1327,23 +1384,27 @@ window.addEventListener('load', function () {
         <?= print_invoice_header_fit_script('.invoice-header-image', '.topbar', '.invoice-title'); ?>
         <?php } ?>
 
+        <?php if(!$bill_style){ ?>
         <div class="invoice-title"<?= $invoice_part_style('title'); ?>>
-            <h2>Sales Invoice</h2>
+            <h2<?= invoice_pad_ui_heading_attr($invoice_pad_ui); ?>>Sales Invoice</h2>
             <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($invoice['invoice_date'] ?? '')); ?></strong></div>
-            <strong><?= htmlspecialchars($invoice['invoice_no']); ?></strong>
+            <strong data-heading-part><?= htmlspecialchars($invoice['invoice_no']); ?></strong>
             <?php if(($invoice_challan_no = sales_document_invoice_challan_no($conn, $user_id, $invoice_id)) !== ''){ ?>
-            <div><span class="muted">Ref :</span> <strong><?= htmlspecialchars($invoice_challan_no); ?></strong></div>
+            <div data-heading-part><span class="muted">Ref :</span> <strong><?= htmlspecialchars($invoice_challan_no); ?></strong></div>
             <?php } ?>
             <?php if($show_invoice_barcode){ ?>
-            <div class="invoice-barcode-wrap">
+            <div class="invoice-barcode-wrap" data-heading-part>
                 <?= printing_invoice_barcode_html($invoice['invoice_no'], 1, 40); ?>
             </div>
             <?php } ?>
         </div>
+        <?php } ?>
 
     </section>
+    <?php } ?>
+    <?php if($bill_style){ include __DIR__ . '/print_invoice_bill_style.php'; }else{ ?>
     <?php // The line under the header: its own part, so Move Objects can move / resize it. ?>
-    <div class="header-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'hline'); ?>></div>
+    <div class="header-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'hline'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'hline'); ?>></div>
 
     <section class="info-grid">
 
@@ -1430,7 +1491,19 @@ window.addEventListener('load', function () {
     </table>
     <?php } ?>
 
-    <section class="summary">
+    <?php $invoice_cheque = function_exists('cheque_print_details') ? cheque_print_details($conn, $user_id, 'invoice', $invoice_id) : null; ?>
+    <section class="summary<?= $invoice_cheque ? ' has-cheque' : ''; ?>">
+        <?php if($invoice_cheque){ ?>
+        <div class="cheque-box">
+            <div class="cheque-box-title">Cheque Payment</div>
+            <table>
+                <tr><td>Cheque No.</td><td><?= htmlspecialchars($invoice_cheque['cheque_no']); ?></td></tr>
+                <tr><td>Cheque Date</td><td><?= htmlspecialchars($invoice_cheque['cheque_date']); ?></td></tr>
+                <?php if($invoice_cheque['bank_name'] !== ''){ ?><tr><td>Bank</td><td><?= htmlspecialchars($invoice_cheque['bank_name']); ?></td></tr><?php } ?>
+                <?php if($invoice_cheque['amount'] !== null){ ?><tr><td>Amount</td><td>BDT <?= number_format($invoice_cheque['amount'], 2); ?></td></tr><?php } ?>
+            </table>
+        </div>
+        <?php } ?>
         <table>
             <tr<?= $is_eshop_invoice ? ' class="grand"' : ''; ?>>
                 <td><?= $is_eshop_invoice ? 'Total' : 'Net Amount'; ?></td>
@@ -1514,6 +1587,7 @@ window.addEventListener('load', function () {
 <?= printing_powered_by_html(); ?>
     </div>
     </div>
+    <?php } ?>
 </div>
 </main>
 <?= invoice_pad_ui_script($invoice_pad_ui); ?>

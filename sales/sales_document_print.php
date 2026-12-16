@@ -78,11 +78,11 @@ body{margin:0;background:#eef1f5;color:#1f2933;font-family:Arial,Helvetica,sans-
 .title h2{margin:0 0 8px;font-size:24px;color:#111827;text-transform:uppercase;letter-spacing:.5px}
 .vat{display:inline-block;margin-top:6px;padding:2px 8px;border:1px solid #1f2933;border-radius:4px;font-size:12px}
 .boxes{display:flex;gap:12px;margin:14px 0 10px}
-.box{flex:1;border:1px solid #d7dde5;border-radius:6px;padding:9px 12px;line-height:1.5}
+.box{flex:1;border:1px solid #111827;border-radius:6px;padding:9px 12px;line-height:1.5}
 .box .label{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:#6b7280;font-weight:bold}
 table{width:100%;border-collapse:collapse;margin-top:6px}
 th{background:#111827;color:#fff;font-size:11px;text-transform:uppercase;letter-spacing:.3px;padding:8px 6px;text-align:left}
-td{border-bottom:1px solid #e5e7eb;padding:8px 6px;vertical-align:top}
+td{border-bottom:1px solid #111827;padding:8px 6px;vertical-align:top}
 .num{text-align:right;white-space:nowrap}
 .ctr{text-align:center;white-space:nowrap}
 .challan-total{margin:10px 0 0;text-align:right;font-size:14px;color:#1f2933}
@@ -131,15 +131,15 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
         <?= function_exists('print_invoice_header_fit_script') && !$pos ? print_invoice_header_fit_script('.header-image', '.head', '.title') : ''; ?>
         <?php } ?>
         <div class="title"<?= invoice_pad_ui_part_attr($pad_ui, 'title'); ?>>
-            <h2><?= htmlspecialchars($title); ?></h2>
-            <div class="muted"><?= $is_quotation ? 'Quotation No' : 'Challan No'; ?></div>
-            <strong><?= htmlspecialchars($doc['doc_no']); ?></strong>
+            <h2<?= invoice_pad_ui_heading_attr($pad_ui); ?>><?= htmlspecialchars($title); ?></h2>
+            <div class="muted" data-heading-part><?= $is_quotation ? 'Quotation No' : 'Challan No'; ?></div>
+            <strong data-heading-part><?= htmlspecialchars($doc['doc_no']); ?></strong>
             <div class="muted">Date: <?= htmlspecialchars(app_date($doc['doc_date'])); ?></div>
             <?php if ($is_quotation && $doc['valid_until']) { ?><div class="muted">Valid till: <?= htmlspecialchars(app_date($doc['valid_until'])); ?></div><?php } ?>
         </div>
     </section>
     <?php // The line under the header: its own part, so Move Objects can move / resize it. ?>
-    <div class="header-line"<?= invoice_pad_ui_part_attr($pad_ui, 'hline'); ?>></div>
+    <div class="header-line"<?= invoice_pad_ui_part_attr($pad_ui, 'hline'); ?><?= invoice_pad_ui_remove_attr($pad_ui, 'hline'); ?>></div>
 
     <section class="boxes">
         <div class="box"<?= invoice_pad_ui_part_attr($pad_ui, 'billto'); ?>>

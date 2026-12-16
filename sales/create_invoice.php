@@ -150,11 +150,11 @@ if (in_array(project_package_company_type($conn, $user_id), ['Stock Product', 'F
 $recent_branch_scope .= partner_shop_exclude_sql($conn, (int)$user_id, 'customer_id', 'customer');
 $recent_agent_user_id = (int)($_SESSION['login_user_id'] ?? 0);
 if (is_agent_user()) {
-    $recent_sql = "SELECT * FROM invoices WHERE user_id=? {$recent_branch_scope} AND created_by_user_id=? ORDER BY id DESC LIMIT 5";
+    $recent_sql = "SELECT *, (SELECT cu.phone FROM customers cu WHERE cu.id=invoices.customer_id AND cu.user_id=invoices.user_id LIMIT 1) AS recent_customer_phone FROM invoices WHERE user_id=? {$recent_branch_scope} AND created_by_user_id=? ORDER BY id DESC LIMIT 5";
     $recent_stmt = mysqli_prepare($conn, $recent_sql);
     mysqli_stmt_bind_param($recent_stmt, 'ii', $user_id, $recent_agent_user_id);
 } else {
-    $recent_sql = "SELECT * FROM invoices WHERE user_id=? {$recent_branch_scope} ORDER BY id DESC LIMIT 5";
+    $recent_sql = "SELECT *, (SELECT cu.phone FROM customers cu WHERE cu.id=invoices.customer_id AND cu.user_id=invoices.user_id LIMIT 1) AS recent_customer_phone FROM invoices WHERE user_id=? {$recent_branch_scope} ORDER BY id DESC LIMIT 5";
     $recent_stmt = mysqli_prepare($conn, $recent_sql);
     mysqli_stmt_bind_param($recent_stmt, 'i', $user_id);
 }
@@ -1114,7 +1114,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                 <tr data-invoice-id="<?= (int)$recent['id']; ?>">
                     <td><?= htmlspecialchars($recent['invoice_no']); ?></td>
                     <td><?= htmlspecialchars(app_date($recent['invoice_date'])); ?></td>
-                    <td><?= htmlspecialchars($recent['customer_name']); ?></td>
+                    <td><?= htmlspecialchars($recent['customer_name']); ?><?php if ((int)($recent['customer_id'] ?? 0) > 0 && trim((string)($recent['recent_customer_phone'] ?? '')) !== '') { ?><div class="small text-muted"><i class="fas fa-phone-alt mr-1"></i><?= htmlspecialchars(trim((string)$recent['recent_customer_phone'])); ?></div><?php } ?></td>
                     <td><?= number_format((float)$recent['total_amount'], 2); ?></td>
                     <td><?= number_format((float)$recent['paid_amount'], 2); ?></td>
                     <?php if ($recent_show_due) { ?><td><?= number_format((float)$recent['due_amount'], 2); ?></td><?php } ?>
@@ -1378,7 +1378,8 @@ if($(this).val()=="instant"){
         const row = $("<tr>").attr("data-invoice-id", invoice.id);
         $("<td>").text(invoice.invoice_no).appendTo(row);
         $("<td>").text(invoice.invoice_date).appendTo(row);
-        $("<td>").text(invoice.customer_name).appendTo(row);
+        const customerCell = $("<td>").text(invoice.customer_name).appendTo(row);
+        if (invoice.customer_phone) $("<div>").addClass("small text-muted").append($("<i>").addClass("fas fa-phone-alt mr-1")).append(document.createTextNode(invoice.customer_phone)).appendTo(customerCell);
         $("<td>").text(invoice.total_amount).appendTo(row);
         $("<td>").text(invoice.paid_amount).appendTo(row);
         if (' . ($recent_show_due ? 'true' : 'false') . ') $("<td>").text(invoice.due_amount).appendTo(row);

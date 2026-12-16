@@ -146,6 +146,20 @@ function invoice_pad_clean_stamps($list)
         $num = fn($k, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$k] ?? null) ? (float)$item[$k] : $default)), 1);
         $clean[$key] = ['x' => $num('x', in_array($key, ['seal', 'paid'], true) ? -100 : -200, 400, 40), 'y' => $num('y', in_array($key, ['seal', 'paid'], true) ? -100 : -300, 600, 200), 'w' => $num('w', 5, 400, 30)];
     }
+    // heading_off: the print's heading (Sales Invoice, Quotation, Purchase…) is removed; its date,
+    // number and barcode stay.
+    if (!empty($list['heading_off'])) {
+        $clean['heading_off'] = 1;
+    }
+    // hline_off: the line under the header is removed.
+    if (!empty($list['hline_off'])) {
+        $clean['hline_off'] = 1;
+    }
+    // bill_style: Sales Invoice printed in the Bill layout (Bill No / Buyer / Quantity-Description
+    // grid / Transportation…Total Due / Received By), see sales/print_invoice_bill_style.php.
+    if (!empty($list['bill_style'])) {
+        $clean['bill_style'] = 1;
+    }
     return $clean;
 }
 
@@ -178,4 +192,25 @@ function invoice_pad_boxes_save($conn, $company_id, $list, $kind = 'invoice')
 function invoice_pad_can_edit()
 {
     return is_admin_user() || (is_manager_user() && manager_has_permission('admin'));
+}
+
+// Traditional Style's Bill No: each invoice's serial number in the company (by creation order):
+// [invoice id => number]. With $invoice_id, only that invoice's number (int).
+function invoice_bill_no_map($conn, $company_id, $invoice_id = 0)
+{
+    $company_id = (int)$company_id;
+    if ((int)$invoice_id > 0) {
+        $stmt = mysqli_prepare($conn, 'SELECT COUNT(*) FROM invoices WHERE user_id=? AND id<=?');
+        $invoice_id = (int)$invoice_id;
+        mysqli_stmt_bind_param($stmt, 'ii', $company_id, $invoice_id);
+        mysqli_stmt_execute($stmt);
+        return (int)(mysqli_fetch_row(mysqli_stmt_get_result($stmt))[0] ?? 0);
+    }
+    $map = [];
+    $number = 0;
+    $result = mysqli_query($conn, "SELECT id FROM invoices WHERE user_id={$company_id} ORDER BY id");
+    while ($result && ($row = mysqli_fetch_row($result))) {
+        $map[(int)$row[0]] = ++$number;
+    }
+    return $map;
 }

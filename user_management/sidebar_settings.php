@@ -14,6 +14,41 @@ ensure_sidebar_settings_table($conn);
 $message = '';
 $message_type = 'success';
 
+// A menu dragged in the sidebar itself: the whole arrangement is saved here, as with this page's Save.
+if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sidebar_drag'){
+    header('Content-Type: application/json');
+    if(!is_admin_user() || is_super_admin_user() || empty($_SESSION['sidebar_drag_csrf']) || !hash_equals($_SESSION['sidebar_drag_csrf'], (string)($_POST['csrf'] ?? ''))){
+        echo json_encode(['ok' => false, 'error' => 'Please reload the page and try again.']);
+        exit;
+    }
+    $items = [];
+    foreach((array)($_POST['items'] ?? []) as $id => $item){
+        if(!is_array($item)) continue;
+        $items[] = [
+            'id' => (string)$id,
+            'parent' => (string)($item['parent'] ?? ''),
+            'sort' => (int)($item['sort'] ?? 0),
+            'visible' => (string)$id === 'sidebar_settings' ? 1 : (int)($item['visible'] ?? 1),
+            'section' => (string)($item['section'] ?? 'OPERATIONS'),
+        ];
+    }
+    // Menus not drawn right now (a feature switched off for the moment) keep their saved place.
+    $company_type = sidebar_settings_company_type($conn, $user_id);
+    $saved_stmt = mysqli_prepare($conn, 'SELECT layout_json FROM sidebar_settings WHERE user_id=? AND company_type=? LIMIT 1');
+    mysqli_stmt_bind_param($saved_stmt, 'is', $user_id, $company_type);
+    mysqli_stmt_execute($saved_stmt);
+    $saved_row = mysqli_fetch_assoc(mysqli_stmt_get_result($saved_stmt));
+    $sent_ids = array_column($items, 'id');
+    foreach(json_decode($saved_row['layout_json'] ?? '[]', true) ?: [] as $saved_item){
+        $saved_id = (string)($saved_item['id'] ?? '');
+        if($saved_id === '' || strpos($saved_id, '__') === 0 || !isset($saved_item['parent']) || in_array($saved_id, $sent_ids, true)) continue;
+        $items[] = $saved_item;
+    }
+    $ok = $items && sidebar_save_layout($conn, $user_id, $items);
+    echo json_encode(['ok' => (bool)$ok, 'error' => $ok ? '' : 'Could not save the menu order.']);
+    exit;
+}
+
 if($_SERVER['REQUEST_METHOD'] === 'POST'){
     if(($_POST['action'] ?? '') === 'reset'){
         $company_type = sidebar_settings_company_type($conn, $user_id);

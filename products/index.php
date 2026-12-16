@@ -9,6 +9,7 @@ require_once '../includes/product_image_helper.php';
 require_once '../includes/project_package_helper.php';
 require_once '../includes/barcode_helper.php';
 require_once '../includes/product_share_helper.php';
+require_once '../includes/product_purchase_details_helper.php';
 
 // Use the company's saved type so the Restaurant & Cafe catalogue is shown
 // even if an older staff session has not yet refreshed its session value.
@@ -139,6 +140,8 @@ mysqli_stmt_execute($stmt);
 
 $result = mysqli_stmt_get_result($stmt);
 $product_rows = mysqli_fetch_all($result, MYSQLI_ASSOC);
+// Purchase Details (RMB, USD, Weight, SH Cost) shown small under the purchase price.
+$product_purchase_details = product_purchase_details_map($conn, $user_id, array_column($product_rows, 'id'));
 // Each product's own barcode (the one its labels carry); missing ones are created here.
 $product_barcodes = product_barcodes_for_items(
     $conn,
@@ -352,6 +355,7 @@ require_once '../includes/sidebar.php';
 
                 <td class="purchase-price-column">
                     BDT <?= number_format($row['purchase_price'],2); ?>
+                    <?= product_purchase_details_list_html($product_purchase_details[(int)$row['id']] ?? null); ?>
                 </td>
 
                 <td class="sale-price-column">

@@ -307,7 +307,8 @@ if (trim($thanks) !== '') $pdf->Cell(0, 6, $thanks, 0, 1, 'C');
 $pdf->SetFont('Arial', '', 8);
 $pdf->Cell(0, 5, 'Powered by You2technologies.com', 0, 1, 'C');
 
-// "D" = attachment: the browser saves the file instead of opening it.
+// "D" = attachment: the browser saves the file instead of opening it. The customer's WhatsApp
+// link (share_invoice.php) opens it instead ("I"), so a phone shows it at once.
 $filename = preg_replace('/[^A-Za-z0-9_-]+/', '_', (string)$invoice['invoice_no']) . '.pdf';
-$pdf->Output('D', $filename);
+$pdf->Output(defined('INVOICE_PDF_INLINE') ? 'I' : 'D', $filename);
 exit;

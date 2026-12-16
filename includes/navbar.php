@@ -397,7 +397,16 @@ if (
 
             <div class="dropdown-menu dropdown-menu-lg dropdown-menu-right">
 
-                
+                <?php
+                // Company group: the same switch list as the company name in the sidebar
+                // (handy on phones, where the sidebar is hidden).
+                require_once __DIR__ . '/company_group_helper.php';
+                $navbar_company_group = (isset($conn) && $conn instanceof mysqli) ? company_group_switch_targets($conn) : null;
+                if ($navbar_company_group) { ?>
+                    <div class="dropdown-header text-left">Switch company</div>
+                    <div class="px-2"><?= company_group_menu_items($conn, $navbar_company_group, 'company-switch-nav-item'); ?></div>
+                <?php } ?>
+
                 <div class="dropdown-divider"></div>
 
                 <a href="<?= htmlspecialchars(app_path('profile/index.php')); ?>"
