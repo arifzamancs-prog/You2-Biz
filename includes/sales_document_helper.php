@@ -9,6 +9,7 @@
  */
 
 require_once __DIR__ . '/project_package_helper.php';
+require_once __DIR__ . '/invoice_charge_helper.php';
 
 function sales_document_types()
 {
@@ -69,6 +70,11 @@ function ensure_sales_document_tables($conn)
         line_total DECIMAL(15,2) NOT NULL DEFAULT 0,
         KEY idx_sales_document_items (document_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+    // Quotation line: its "Each Product" invoice charges {"base": price before them, "inputs": {charge id: value}}.
+    $item_charges_column = mysqli_query($conn, "SHOW COLUMNS FROM sales_document_items LIKE 'item_charges'");
+    if ($item_charges_column && mysqli_num_rows($item_charges_column) === 0) {
+        mysqli_query($conn, "ALTER TABLE sales_document_items ADD COLUMN item_charges TEXT NULL AFTER line_total");
+    }
     // Quotation: the invoice charges (Admin → Invoice Charges) as on the invoice: Transport, VAT, Discount…
     mysqli_query($conn, "CREATE TABLE IF NOT EXISTS sales_document_charges (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -147,6 +153,9 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
     $lines = [];
     $subtotal = 0.0;
     $discount_total = 0.0;
+    // "Each Product" invoice charges (Admin → Invoice Settings), worked out as on the invoice:
+    // each changes the unit price (a percent is of the price before them).
+    $product_charges = $type === 'quotation' && function_exists('invoice_product_charge_types') ? invoice_product_charge_types($conn, $user_id) : [];
     foreach (($data['items'] ?? []) as $item) {
         $product_id = (int)($item['product_id'] ?? 0);
         $qty = round((float)($item['quantity'] ?? 0), 3);
@@ -154,11 +163,27 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
         $product = mysqli_fetch_assoc(mysqli_query($conn, "SELECT product_name, sku FROM products WHERE id={$product_id} AND user_id={$user_id} LIMIT 1"));
         if (!$product) continue;
         $price = $type === 'quotation' ? max(0, round((float)($item['unit_price'] ?? 0), 2)) : 0.0;
+        $item_charges = null;
+        if ($product_charges) {
+            $base = $price;
+            $inputs = [];
+            foreach ($product_charges as $charge_id => $charge) {
+                $input = round((float)(($item['charges'] ?? [])[$charge_id] ?? 0), 2);
+                if (!is_finite($input) || $input <= 0) continue;
+                if ($charge['charge_value_type'] === 'percent' && $input > 100) throw new RuntimeException($charge['charge_name'] . ' percentage cannot be more than 100.');
+                $per_unit = $charge['charge_value_type'] === 'percent' ? round($base * $input / 100, 2) : $input;
+                $price += $charge['charge_type'] === 'less' ? -$per_unit : $per_unit;
+                $inputs[(string)$charge_id] = $input;
+            }
+            $price = round($price, 2);
+            if ($price < 0) throw new RuntimeException('Product charges cannot make a price negative.');
+            if ($inputs) $item_charges = json_encode(['base' => $base, 'inputs' => $inputs]);
+        }
         $discount = $type === 'quotation' ? min($price, max(0, round((float)($item['discount'] ?? 0), 2))) : 0.0;
         $line_total = round(($price - $discount) * $qty, 2);
         $subtotal += round($price * $qty, 2);
         $discount_total += round($discount * $qty, 2);
-        $lines[] = [$product_id, (string)$product['product_name'], (string)($product['sku'] ?? ''), mb_substr(trim((string)($item['variant_name'] ?? '')), 0, 190), $qty, $price, $discount, $line_total];
+        $lines[] = [$product_id, (string)$product['product_name'], (string)($product['sku'] ?? ''), mb_substr(trim((string)($item['variant_name'] ?? '')), 0, 190), $qty, $price, $discount, $line_total, $item_charges];
     }
     if (!$lines) throw new RuntimeException('Add at least one product with a quantity.');
     $grand_total = round($subtotal - $discount_total, 2);
@@ -198,7 +223,8 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
     $vehicle = $type === 'challan' ? mb_substr(trim((string)($data['vehicle'] ?? '')), 0, 190) : '';
     $po_name = $type === 'challan' ? mb_substr(trim((string)($data['po_name'] ?? '')), 0, 100) : '';
     $po_no = $type === 'challan' ? mb_substr(trim((string)($data['po_no'] ?? '')), 0, 100) : '';
-    $pr_no = $type === 'challan' ? mb_substr(trim((string)($data['pr_no'] ?? '')), 0, 100) : '';
+    // PR No: on both (a quotation has it too); PO Name / PO No only on the challan.
+    $pr_no = mb_substr(trim((string)($data['pr_no'] ?? '')), 0, 100);
     $notes = trim((string)($data['notes'] ?? ''));
     $invoice_id = (int)($data['invoice_id'] ?? 0);
     $actor_id = (int)($_SESSION['login_user_id'] ?? $user_id);
@@ -230,9 +256,9 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
             }
             $id = (int)mysqli_insert_id($conn);
         }
-        $stmt = mysqli_prepare($conn, 'INSERT INTO sales_document_items (document_id, product_id, product_name, product_code, variant_name, quantity, unit_price, discount, line_total) VALUES (?,?,?,?,?,?,?,?,?)');
-        foreach ($lines as [$product_id, $product_name, $code, $variant, $qty, $price, $discount, $line_total]) {
-            mysqli_stmt_bind_param($stmt, 'iisssdddd', $id, $product_id, $product_name, $code, $variant, $qty, $price, $discount, $line_total);
+        $stmt = mysqli_prepare($conn, 'INSERT INTO sales_document_items (document_id, product_id, product_name, product_code, variant_name, quantity, unit_price, discount, line_total, item_charges) VALUES (?,?,?,?,?,?,?,?,?,?)');
+        foreach ($lines as [$product_id, $product_name, $code, $variant, $qty, $price, $discount, $line_total, $item_charges]) {
+            mysqli_stmt_bind_param($stmt, 'iisssdddds', $id, $product_id, $product_name, $code, $variant, $qty, $price, $discount, $line_total, $item_charges);
             mysqli_stmt_execute($stmt);
         }
         mysqli_query($conn, 'DELETE FROM sales_document_charges WHERE document_id=' . $id);
@@ -298,7 +324,8 @@ function sales_document_from_invoice($conn, $user_id, $invoice_id)
 function sales_document_link_challan_invoice($conn, $user_id, $challan_id, $invoice_id)
 {
     if ((int)$challan_id <= 0 || (int)$invoice_id <= 0) return;
-    $stmt = mysqli_prepare($conn, "UPDATE sales_documents SET invoice_id=? WHERE id=? AND user_id=? AND doc_type='challan' AND invoice_id=0");
+    // A challan or a quotation (its first invoice) is linked; its no is the invoice's Ref.
+    $stmt = mysqli_prepare($conn, "UPDATE sales_documents SET invoice_id=? WHERE id=? AND user_id=? AND doc_type IN ('challan','quotation') AND invoice_id=0");
     $invoice_id = (int)$invoice_id; $challan_id = (int)$challan_id; $user_id = (int)$user_id;
     mysqli_stmt_bind_param($stmt, 'iii', $invoice_id, $challan_id, $user_id);
     mysqli_stmt_execute($stmt);
@@ -307,10 +334,33 @@ function sales_document_link_challan_invoice($conn, $user_id, $challan_id, $invo
 // The challan an invoice was made from (its no is the invoice's Ref), or ''.
 function sales_document_invoice_challan_no($conn, $user_id, $invoice_id)
 {
+    return (string)(sales_document_invoice_challan($conn, $user_id, $invoice_id)['doc_no'] ?? '');
+}
+
+// The challan (or quotation) an invoice was made from: its row (doc_no, po_name, po_no, pr_no,
+// vehicle = SCM Name…), or null.
+function sales_document_invoice_challan($conn, $user_id, $invoice_id)
+{
+    static $cache = [];
+    $key = (int)$user_id . ':' . (int)$invoice_id;
+    if (array_key_exists($key, $cache)) return $cache[$key];
     $table = mysqli_query($conn, "SHOW TABLES LIKE 'sales_documents'");
-    if (!$table || mysqli_num_rows($table) === 0) return '';
-    $row = mysqli_fetch_row(mysqli_query($conn, "SELECT doc_no FROM sales_documents WHERE user_id=" . (int)$user_id . " AND doc_type='challan' AND invoice_id=" . (int)$invoice_id . " ORDER BY id LIMIT 1"));
-    return (string)($row[0] ?? '');
+    if (!$table || mysqli_num_rows($table) === 0 || (int)$invoice_id <= 0) return $cache[$key] = null;
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT * FROM sales_documents WHERE user_id=" . (int)$user_id . " AND doc_type IN ('challan','quotation') AND invoice_id=" . (int)$invoice_id . " ORDER BY doc_type='challan' DESC, id LIMIT 1"));
+    return $cache[$key] = $row ?: null;
+}
+
+// The challan's own details an invoice has no box for, as [label => value] (only the filled ones):
+// PO Name, PO No, PR No, SCM Name (the delivery address is not carried to the invoice).
+function sales_document_challan_extra_lines($challan)
+{
+    if (!$challan) return [];
+    $lines = [];
+    foreach (['po_name' => 'PO Name', 'po_no' => 'PO No', 'pr_no' => 'PR No', 'vehicle' => 'SCM Name'] as $column => $label) {
+        $value = trim((string)($challan[$column] ?? ''));
+        if ($value !== '') $lines[$label] = $value;
+    }
+    return $lines;
 }
 
 function sales_document_invoice_prefill_script(array $doc)
@@ -322,16 +372,32 @@ function sales_document_invoice_prefill_script(array $doc)
         'id' => (int)$doc['id'],
         'customer' => ['id' => (int)$doc['customer_id'], 'name' => (string)$doc['customer_name'], 'phone' => (string)$doc['customer_phone'], 'address' => (string)($doc['customer_address'] ?? '')],
         // A challan has no prices: the products keep their own sale price.
-        'lines' => array_map(fn($i) => ['product_id' => (int)$i['product_id'], 'variant' => (string)$i['variant_name'], 'qty' => (float)$i['quantity'], 'price' => $is_challan ? null : (float)$i['unit_price'], 'discount' => $is_challan ? 0 : (float)$i['discount']], $doc['items'] ?? []),
+        'lines' => array_map(function ($i) use ($is_challan) {
+            // A quotation line with product charges: its price before them and their values.
+            $charged = json_decode((string)($i['item_charges'] ?? ''), true);
+            $charged = is_array($charged) ? $charged : null;
+            return ['product_id' => (int)$i['product_id'], 'variant' => (string)$i['variant_name'], 'qty' => (float)$i['quantity'],
+                'price' => $is_challan ? null : (float)($charged['base'] ?? $i['unit_price']), 'discount' => $is_challan ? 0 : (float)$i['discount'],
+                'charges' => $is_challan || !$charged ? new stdClass() : (object)($charged['inputs'] ?? [])];
+        }, $doc['items'] ?? []),
         'charges' => array_map(fn($c) => ['id' => (int)$c['charge_id'], 'value' => (float)$c['input_value']], $doc['charges'] ?? []),
-        'notes' => $is_challan ? trim((string)$doc['notes']) : trim('Quotation ' . $doc['doc_no'] . (trim((string)$doc['notes']) !== '' ? ' - ' . trim((string)$doc['notes']) : '')),
+        // Its own notes; the quotation / challan no is the invoice's Ref.
+        'notes' => trim((string)$doc['notes']),
+        // Details with no box on the invoice (challan: PO Name, PO No, PR No, SCM Name; quotation:
+        // PR No): shown here, and on the invoice print through the document it is linked to.
+        'extra' => sales_document_challan_extra_lines($doc),
     ];
+    // After the page's own $(document).ready setup (jQuery 3 runs it later than "load" can fire):
+    // otherwise the Customer Type change handler is not there yet and the existing customer's box
+    // stays hidden.
     return '<script>
-$(window).on("load", function(){
+$(window).on("load", function(){ $(function(){ setTimeout(function(){
     var q = ' . json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
     var table = $("#productTable tbody");
     if(!table.length) return;
-    $("<div class=\"alert alert-info py-2 mb-2\">").text("Filled from " + q.kind + " " + q.no + ". Check and save the invoice." + (q.kind === "challan" ? " Ref: " + q.no + "." : "")).insertBefore($("#productTable").closest(".table-responsive").length ? $("#productTable").closest(".table-responsive") : $("#productTable"));
+    $("<div class=\"alert alert-info py-2 mb-2\">").text("Filled from " + q.kind + " " + q.no + ". Check and save the invoice. Ref: " + q.no + ".").insertBefore($("#productTable").closest(".table-responsive").length ? $("#productTable").closest(".table-responsive") : $("#productTable"));
+    var extra = Object.keys(q.extra || {}).map(function(label){ return label + ": " + q.extra[label]; });
+    if(extra.length) $("<div class=\"small mt-1\">").text(extra.join("  ·  ") + "  (printed on the invoice)").appendTo($("#productTable").closest(".table-responsive").length ? $("#productTable").closest(".table-responsive").prev(".alert") : $("#productTable").prev(".alert"));
 
     // Customer: the registered one, or the instant customer\'s name, phone and address.
     if(q.customer.id > 0){
@@ -345,14 +411,20 @@ $(window).on("load", function(){
     }
     $("textarea[name=notes]").val(q.notes);
     // Challan: saved with the invoice, which is then linked to it (Ref on the print).
-    if(q.kind === "challan") $("<input type=\"hidden\" name=\"from_challan_id\">").val(q.id).appendTo(table.closest("form"));
+    $("<input type=\"hidden\" name=\"from_challan_id\">").val(q.id).appendTo(table.closest("form"));
 
     // The quotation\'s per-unit discount goes into the first "less" product charge (a percent is
     // worked out from the price); without one, the price itself is lowered by it.
     function setDiscount(row, line){
         if(line.price === null) return;
-        var price = line.price, box = row.find(".item-charge[data-charge-type=less]").first();
-        row.find(".item-charge").each(function(){ $(this).val("0.00"); });
+        var price = line.price;
+        // The quotation\'s own product charge values (same charges as the invoice).
+        row.find(".item-charge").each(function(){
+            var match = (this.name || "").match(/item_charge\[(\d+)\]/);
+            var value = match && line.charges && line.charges[match[1]] !== undefined ? parseFloat(line.charges[match[1]]) || 0 : 0;
+            $(this).val(value.toFixed(2));
+        });
+        var box = row.find(".item-charge[data-charge-type=less]").filter(function(){ return !(parseFloat(this.value) > 0); }).first();
         if(line.discount > 0 && box.length){
             box.val((box.data("value-type") === "percent" ? (price > 0 ? line.discount / price * 100 : 0) : line.discount).toFixed(2));
         }else if(line.discount > 0){
@@ -390,6 +462,6 @@ $(window).on("load", function(){
         $(".price").first().trigger("input");
     }
     setTimeout(function(){ fill(0); }, 300);
-});
+}, 0); }); });
 </script>';
 }

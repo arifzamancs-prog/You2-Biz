@@ -749,7 +749,7 @@ try{
     $invoice_id =
         mysqli_insert_id($conn);
 
-    // Made from a Delivery Challan: the challan is linked to this invoice (its no is the Ref).
+    // Made from a Delivery Challan or a Quotation: it is linked to this invoice (its no is the Ref).
     if((int)($_POST['from_challan_id'] ?? 0) > 0){
         require_once __DIR__ . '/../includes/sales_document_helper.php';
         sales_document_link_challan_invoice($conn, (int)$user_id, (int)$_POST['from_challan_id'], (int)$invoice_id);

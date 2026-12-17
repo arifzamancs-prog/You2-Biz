@@ -141,7 +141,9 @@ function invoice_pad_clean_stamps($list)
     // company: the company header (logo, name, address), scaled like title.
     // sign1-3: the signature lines; thanks: the thank-you note with Powered by; powered: Powered by
     // alone (Quotation / Challan).
-    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2'] as $key) {
+    // scm: the SCM Name box of an invoice made from a challan; summary: the price block (Net Amount,
+    // Paid, Due… / Grand Total); items: the products table (SL, Product, Qty…).
+    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items'] as $key) {
         $item = $list[$key] ?? null;
         if (!is_array($item)) continue;
         $num = fn($k, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$k] ?? null) ? (float)$item[$k] : $default)), 1);
@@ -152,9 +154,11 @@ function invoice_pad_clean_stamps($list)
     if (!empty($list['heading_off'])) {
         $clean['heading_off'] = 1;
     }
-    // hline_off: the line under the header is removed.
-    if (!empty($list['hline_off'])) {
-        $clean['hline_off'] = 1;
+    // hline_off / scm_off: the line under the header, the SCM Name box, removed with ×.
+    foreach (['hline', 'scm'] as $key) {
+        if (!empty($list[$key . '_off'])) {
+            $clean[$key . '_off'] = 1;
+        }
     }
     // bill_style: Sales Invoice printed in the Bill layout (Bill No / Buyer / Quantity-Description
     // grid / Transportation…Total Due / Received By), see sales/print_invoice_bill_style.php.

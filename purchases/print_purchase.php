@@ -77,11 +77,15 @@ foreach($items as &$item){
     $item['unit_cost'] = (float)$item['quantity'] > 0
         ? (float)$item['total_cost'] / (float)$item['quantity']
         : 0;
-    $item['variant_summary'] = implode(' || ', array_map(
-        static function($name, $qty){ return $name . ': ' . number_format($qty, 0); },
-        array_keys($item['variant_quantities']),
-        $item['variant_quantities']
-    ));
+    // Under the product: "Code: 101, V1[2], V2[4]" when it has variants (as on Quotation / Challan).
+    $variant_parts = [];
+    foreach($item['variant_quantities'] as $variant_name => $variant_qty){
+        $variant_parts[] = $variant_name . '[' . rtrim(rtrim(number_format((float)$variant_qty, 3, '.', ','), '0'), '.') . ']';
+    }
+    if($variant_parts && trim((string)($item['sku'] ?? '')) !== ''){
+        array_unshift($variant_parts, 'Code: ' . trim((string)$item['sku']));
+    }
+    $item['variant_summary'] = implode(', ', $variant_parts);
 }
 unset($item);
 
@@ -986,7 +990,8 @@ td{
 
     </section>
 
-    <table class="items purchase-items">
+    <?php // The products table (SL, Product, Qty…): its own part, so Move Objects can move / resize it. ?>
+    <table class="items purchase-items"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'items'); ?>>
         <colgroup><col style="width:6%"><col style="width:38%"><col style="width:16%"><col style="width:20%"><col style="width:20%"></colgroup>
         <thead>
         <tr>
@@ -1016,7 +1021,8 @@ td{
         </tbody>
     </table>
 
-    <section class="summary">
+    <?php // The price block: its own part, so Move Objects can move / resize it. ?>
+    <section class="summary"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'summary'); ?>>
         <table>
             <tr>
                 <td>Total Purchase</td>

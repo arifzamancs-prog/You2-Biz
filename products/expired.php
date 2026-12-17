@@ -9,10 +9,24 @@ $user_id = (int)$_SESSION['user_id'];
 
 ensure_product_management_columns($conn);
 
-if(!is_product_expiry_enabled($conn)){
+// Product Settings: Expired Product on / off (admin), and the expired products while it is on.
+if(!product_settings_available($conn)){
     header('Location: index.php');
     exit;
 }
+if(empty($_SESSION['product_settings_csrf'])) $_SESSION['product_settings_csrf'] = bin2hex(random_bytes(32));
+$settings_message = $_SESSION['product_settings_message'] ?? '';
+unset($_SESSION['product_settings_message']);
+if($_SERVER['REQUEST_METHOD'] === 'POST' && is_admin_user()){
+    if(hash_equals($_SESSION['product_settings_csrf'], (string)($_POST['csrf'] ?? '')) && save_product_expiry_option($conn, normalize_product_expiry_option($_POST['product_expiry_option'] ?? 'inactive'))){
+        $_SESSION['product_settings_message'] = 'Product settings saved.';
+    }else{
+        $_SESSION['product_settings_message'] = 'Product settings could not be saved.';
+    }
+    header('Location: expired.php');
+    exit;
+}
+$expiry_on = is_product_expiry_enabled($conn);
 
 $sql = "SELECT
             p.*,
@@ -38,6 +52,33 @@ require_once '../includes/sidebar.php';
 
 ?>
 
+<?php if($settings_message !== ''){ ?>
+<div class="alert alert-<?= strpos($settings_message, 'not') === false ? 'success' : 'danger'; ?>"><?= htmlspecialchars($settings_message); ?></div>
+<?php } ?>
+
+<div class="card">
+    <div class="card-header">
+        <h3 class="card-title"><i class="fas fa-cog mr-2"></i>Product Settings</h3>
+    </div>
+    <div class="card-body">
+        <form method="post" class="d-flex flex-wrap align-items-center" style="gap:14px">
+            <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['product_settings_csrf']); ?>">
+            <strong>Expired Product</strong>
+            <div class="custom-control custom-radio custom-control-inline mr-0">
+                <input type="radio" class="custom-control-input" id="expiry_active" name="product_expiry_option" value="active" <?= $expiry_on ? 'checked' : ''; ?> <?= is_admin_user() ? '' : 'disabled'; ?>>
+                <label class="custom-control-label" for="expiry_active">Active</label>
+            </div>
+            <div class="custom-control custom-radio custom-control-inline">
+                <input type="radio" class="custom-control-input" id="expiry_inactive" name="product_expiry_option" value="inactive" <?= $expiry_on ? '' : 'checked'; ?> <?= is_admin_user() ? '' : 'disabled'; ?>>
+                <label class="custom-control-label" for="expiry_inactive">Inactive</label>
+            </div>
+            <?php if(is_admin_user()){ ?><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save mr-1"></i>Save</button><?php } ?>
+        </form>
+        <small class="text-muted d-block mt-2">Active: Add / Edit Product has "Expiry on", and the expired products are listed below. Inactive (default): "Expiry on" is hidden.</small>
+    </div>
+</div>
+
+<?php if($expiry_on){ ?>
 <div class="card">
 
     <div class="card-header">
@@ -98,6 +139,7 @@ require_once '../includes/sidebar.php';
     </div>
 
 </div>
+<?php } ?>
 
 <?php
 require_once '../includes/footer.php';

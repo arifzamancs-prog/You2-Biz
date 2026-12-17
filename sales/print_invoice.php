@@ -213,7 +213,8 @@ $profile = mysqli_fetch_assoc($profile_result);
 
 $sql = "SELECT
             ii.*,
-            p.product_name
+            p.product_name,
+            p.sku
         FROM invoice_items ii
         LEFT JOIN products p
             ON p.id = ii.product_id
@@ -255,6 +256,45 @@ foreach($items as $pos_index => $pos_item){
     if($items[$pos_index]['pos_discount'] > 0.004){
         $pos_show_discount = true;
     }
+}
+
+// Printed lines: a product written more than once at the same price is one line (Qty and Total
+// added up), its variants shown under it as "Code: 101, V1[2], V2[4]". Returned / given lines,
+// and lines with a serial number or warranty, stay as they are.
+$print_items = [];
+foreach($items as $item){
+    $unit_price = round((float)$item['unit_price'], 2);
+    $own_line = (int)$item['product_id'] <= 0 || (float)$item['quantity'] <= 0 || $unit_price == 0.0
+        || trim((string)($item['serial_no'] ?? '')) !== '' || (int)($item['warranty_months'] ?? 0) > 0;
+    $key = $own_line ? 'line' . count($print_items) : (int)$item['product_id'] . '|' . $unit_price . '|' . round((float)($item['pos_price'] ?? $unit_price), 2);
+    if(!isset($print_items[$key])){
+        $print_items[$key] = $item + ['print_variants' => []];
+        if(!$own_line){
+            $print_items[$key]['quantity'] = 0;
+            $print_items[$key]['total_price'] = 0;
+            $print_items[$key]['pos_discount'] = 0;
+            $print_items[$key]['variant_name'] = '';
+        }
+    }
+    if($own_line) continue;
+    $print_items[$key]['quantity'] += (float)$item['quantity'];
+    $print_items[$key]['total_price'] += (float)$item['total_price'];
+    $print_items[$key]['pos_discount'] += (float)($item['pos_discount'] ?? 0);
+    $variant = trim((string)($item['variant_name'] ?? ''));
+    if($variant !== '') $print_items[$key]['print_variants'][$variant] = ($print_items[$key]['print_variants'][$variant] ?? 0) + (float)$item['quantity'];
+}
+$print_items = array_values($print_items);
+
+// "Code: 101, V1[2], V2[4]" under a joined product with variants ('' otherwise).
+function invoice_print_variant_line($item)
+{
+    if(empty($item['print_variants'])) return '';
+    $parts = [];
+    if(trim((string)($item['sku'] ?? '')) !== '') $parts[] = 'Code: ' . trim((string)$item['sku']);
+    foreach($item['print_variants'] as $name => $qty){
+        $parts[] = $name . '[' . rtrim(rtrim(number_format((float)$qty, 3, '.', ','), '0'), '.') . ']';
+    }
+    return implode(', ', $parts);
 }
 
 $returnable_summary = [];
@@ -836,9 +876,9 @@ window.addEventListener('load', preparePosPrintPage);
         </tr>
         </thead>
         <tbody>
-        <?php foreach($items as $item){ ?>
+        <?php foreach($print_items as $item){ ?>
             <tr>
-                <td class="item"><?= invoice_print_item_name_html($item); ?><?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?></td>
+                <td class="item"><?= invoice_print_item_name_html($item); ?><?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><br><small><?= htmlspecialchars($iv_line); ?></small><?php } ?><?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?></td>
                 <td class="num"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
                 <td class="num"><?= pos_price_text($item['pos_price'] ?? $item['unit_price']); ?></td>
                 <?php if($pos_show_discount){ ?><td class="num"><?= ($item['pos_discount'] ?? 0) > 0.004 ? number_format($item['pos_discount'],2) : ''; ?></td><?php } ?>
@@ -1047,6 +1087,21 @@ body{
     display:flex;
     align-items:center;
     justify-content:flex-end;
+}
+
+/* Made from a challan with an SCM Name: its box fills the space right of Bill To, the status
+   stays at its right, level with the middle. */
+.invoice-meta.has-scm{
+    align-items:stretch;
+    gap:14px;
+}
+
+.invoice-meta.has-scm .scm-panel{
+    flex:1 1 auto;
+}
+
+.invoice-meta.has-scm .status{
+    align-self:center;
 }
 
 .invoice-title h2{
@@ -1415,6 +1470,20 @@ window.addEventListener('load', function () {
                 <span class="label">Customer</span>
                 <span class="value"><?= htmlspecialchars($invoice['customer_name']); ?></span>
             </div>
+            <?php
+            // Made from a challan: PO Name, PO No, PR No under the customer; SCM Name and Delivery
+            // Address after the address (only the filled ones).
+            $bill_challan_lines = sales_document_challan_extra_lines(sales_document_invoice_challan($conn, $user_id, $invoice_id));
+            // SCM Name: its own box right of Bill To (as on the challan print).
+            $bill_challan_scm = $bill_challan_lines['SCM Name'] ?? '';
+            unset($bill_challan_lines['SCM Name']);
+            $bill_challan_after = array_diff_key($bill_challan_lines, array_flip(['PO Name', 'PO No', 'PR No']));
+            foreach(array_diff_key($bill_challan_lines, $bill_challan_after) as $challan_label => $challan_value){ ?>
+            <div class="line">
+                <span class="label"><?= htmlspecialchars($challan_label); ?></span>
+                <span class="value"><?= htmlspecialchars($challan_value); ?></span>
+            </div>
+            <?php } ?>
 
             <div class="line">
                 <span class="label">Phone</span>
@@ -1425,10 +1494,22 @@ window.addEventListener('load', function () {
                 <span class="label">Address</span>
                 <span class="value"><?= htmlspecialchars((string)($invoice['address'] ?? '')); ?></span>
             </div>
+            <?php foreach($bill_challan_after as $challan_label => $challan_value){ ?>
+            <div class="line">
+                <span class="label"><?= htmlspecialchars($challan_label); ?></span>
+                <span class="value"><?= htmlspecialchars($challan_value); ?></span>
+            </div>
+            <?php } ?>
         </div>
 
         <?php // Paid / Due status: right of Bill To, level with the middle of its box. ?>
-        <div class="invoice-meta">
+        <div class="invoice-meta<?= $bill_challan_scm !== '' ? ' has-scm' : ''; ?>">
+            <?php if($bill_challan_scm !== ''){ ?>
+            <div class="panel scm-panel"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'scm'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'scm'); ?>>
+                <div class="panel-title">SCM Name</div>
+                <div><strong><?= htmlspecialchars($bill_challan_scm); ?></strong></div>
+            </div>
+            <?php } ?>
             <?php if(!$is_eshop_invoice){ ?>
             <span class="status <?= $status_class[$invoice['payment_status']] ?? 'status-due'; ?>"<?= $invoice_part_style('status'); ?>>
                 <?= $status_label[$invoice['payment_status']] ?? 'Due'; ?>
@@ -1438,7 +1519,8 @@ window.addEventListener('load', function () {
 
     </section>
 
-    <table class="items">
+    <?php // The products table (SL, Product, Qty…): its own part, so Move Objects can move / resize it. ?>
+    <table class="items"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'items'); ?>>
         <thead>
         <tr>
             <th style="width:7%;">SL</th>
@@ -1455,11 +1537,12 @@ window.addEventListener('load', function () {
         </tr>
         <?php } ?>
 
-        <?php foreach($items as $index => $item){ ?>
+        <?php foreach($print_items as $index => $item){ ?>
         <tr>
             <td><?= $index + 1; ?></td>
             <td>
                 <?= invoice_print_item_name_html($item); ?>
+                <?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><div class="muted" style="font-size:85%"><?= htmlspecialchars($iv_line); ?></div><?php } ?>
                 <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
             </td>
             <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
@@ -1492,7 +1575,8 @@ window.addEventListener('load', function () {
     <?php } ?>
 
     <?php $invoice_cheque = function_exists('cheque_print_details') ? cheque_print_details($conn, $user_id, 'invoice', $invoice_id) : null; ?>
-    <section class="summary<?= $invoice_cheque ? ' has-cheque' : ''; ?>">
+    <?php // The price block: its own part, so Move Objects can move / resize it. ?>
+    <section class="summary<?= $invoice_cheque ? ' has-cheque' : ''; ?>"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'summary'); ?>>
         <?php if($invoice_cheque){ ?>
         <div class="cheque-box">
             <div class="cheque-box-title">Cheque Payment</div>

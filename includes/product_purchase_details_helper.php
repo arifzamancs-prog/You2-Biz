@@ -6,9 +6,23 @@
  * Switch off = the product's details are removed.
  */
 
+// Only Inventory & Sales (Stock Product) companies have Purchase Details (not Fashion Retail,
+// Restaurant…). Elsewhere the switch, fields and list lines are not shown and nothing is saved.
+function product_purchase_details_enabled()
+{
+    return normalize_company_type($_SESSION['company_type'] ?? '') === 'Stock Product';
+}
+
 function product_purchase_details_fields()
 {
-    return ['rmb' => 'RMB', 'usd' => 'USD', 'bdt' => 'BDT', 'sh_cost' => 'SH Cost', 'weight' => 'Weight'];
+    // Left to right as on the form: Origin, Model (text), then SH Cost, Weight, RMB, USD, BDT.
+    return ['origin' => 'Origin', 'model' => 'Model', 'sh_cost' => 'SH Cost', 'weight' => 'Weight', 'rmb' => 'RMB', 'usd' => 'USD', 'bdt' => 'BDT'];
+}
+
+// The written (not number) fields.
+function product_purchase_details_text_fields()
+{
+    return ['origin', 'model'];
 }
 
 function product_purchase_details_schema($conn)
@@ -25,13 +39,18 @@ function product_purchase_details_schema($conn)
         updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         KEY user_id (user_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // Origin and Model (text), added later.
+    foreach (['origin' => 'VARCHAR(120) NULL AFTER user_id', 'model' => 'VARCHAR(120) NULL AFTER origin'] as $column => $definition) {
+        $exists = mysqli_query($conn, "SHOW COLUMNS FROM product_purchase_details LIKE '{$column}'");
+        if ($exists && mysqli_num_rows($exists) === 0) mysqli_query($conn, "ALTER TABLE product_purchase_details ADD COLUMN {$column} {$definition}");
+    }
 }
 
 // The product's details ['rmb' => …], or null when the switch is off for it.
 function product_purchase_details_get($conn, $user_id, $product_id)
 {
     product_purchase_details_schema($conn);
-    $stmt = mysqli_prepare($conn, 'SELECT rmb, usd, bdt, weight, sh_cost FROM product_purchase_details WHERE product_id=? AND user_id=? LIMIT 1');
+    $stmt = mysqli_prepare($conn, 'SELECT origin, model, rmb, usd, bdt, weight, sh_cost FROM product_purchase_details WHERE product_id=? AND user_id=? LIMIT 1');
     $product_id = (int)$product_id;
     $user_id = (int)$user_id;
     mysqli_stmt_bind_param($stmt, 'ii', $product_id, $user_id);
@@ -46,7 +65,7 @@ function product_purchase_details_save($conn, $user_id, $product_id, array $post
     product_purchase_details_schema($conn);
     $product_id = (int)$product_id;
     $user_id = (int)$user_id;
-    if ($product_id <= 0) return;
+    if ($product_id <= 0 || !product_purchase_details_enabled()) return;
     if (empty($post['purchase_details_on'])) {
         $stmt = mysqli_prepare($conn, 'DELETE FROM product_purchase_details WHERE product_id=? AND user_id=?');
         mysqli_stmt_bind_param($stmt, 'ii', $product_id, $user_id);
@@ -57,17 +76,22 @@ function product_purchase_details_save($conn, $user_id, $product_id, array $post
     $values = [];
     foreach (array_keys(product_purchase_details_fields()) as $key) {
         $raw = trim((string)($input[$key] ?? ''));
+        if (in_array($key, product_purchase_details_text_fields(), true)) {
+            $values[$key] = $raw !== '' ? mb_substr($raw, 0, 120) : null;
+            continue;
+        }
         $values[$key] = $raw !== '' && is_numeric($raw) ? max(0, round((float)$raw, $key === 'weight' ? 3 : 2)) : null;
     }
-    $stmt = mysqli_prepare($conn, 'INSERT INTO product_purchase_details (product_id, user_id, rmb, usd, bdt, weight, sh_cost) VALUES (?,?,?,?,?,?,?)
-        ON DUPLICATE KEY UPDATE user_id=VALUES(user_id), rmb=VALUES(rmb), usd=VALUES(usd), bdt=VALUES(bdt), weight=VALUES(weight), sh_cost=VALUES(sh_cost)');
-    mysqli_stmt_bind_param($stmt, 'iiddddd', $product_id, $user_id, $values['rmb'], $values['usd'], $values['bdt'], $values['weight'], $values['sh_cost']);
+    $stmt = mysqli_prepare($conn, 'INSERT INTO product_purchase_details (product_id, user_id, origin, model, rmb, usd, bdt, weight, sh_cost) VALUES (?,?,?,?,?,?,?,?,?)
+        ON DUPLICATE KEY UPDATE user_id=VALUES(user_id), origin=VALUES(origin), model=VALUES(model), rmb=VALUES(rmb), usd=VALUES(usd), bdt=VALUES(bdt), weight=VALUES(weight), sh_cost=VALUES(sh_cost)');
+    mysqli_stmt_bind_param($stmt, 'iissddddd', $product_id, $user_id, $values['origin'], $values['model'], $values['rmb'], $values['usd'], $values['bdt'], $values['weight'], $values['sh_cost']);
     mysqli_stmt_execute($stmt);
 }
 
 // The switch, shown under the Purchase Price box.
 function product_purchase_details_switch_html($on)
 {
+    if (!product_purchase_details_enabled()) return '';
     return '<div class="custom-control custom-switch mt-1">'
         . '<input type="checkbox" class="custom-control-input" id="purchase_details_on" name="purchase_details_on" value="1"' . ($on ? ' checked' : '') . '>'
         . '<label class="custom-control-label font-weight-bold" for="purchase_details_on">Purchase Details</label>'
@@ -77,16 +101,18 @@ function product_purchase_details_switch_html($on)
 // The fields row (shown while the switch is on) and its script. $values: saved / posted values.
 function product_purchase_details_fields_html($on, $values)
 {
+    if (!product_purchase_details_enabled()) return '';
     $values = is_array($values) ? $values : [];
     $html = '<div class="row' . ($on ? '' : ' d-none') . '" id="purchase-details-wrap">';
     foreach (product_purchase_details_fields() as $key => $label) {
         $value = $values[$key] ?? '';
-        if ($value !== '' && $value !== null && is_numeric($value)) {
+        $is_text = in_array($key, product_purchase_details_text_fields(), true);
+        if (!$is_text && $value !== '' && $value !== null && is_numeric($value)) {
             $value = rtrim(rtrim(number_format((float)$value, $key === 'weight' ? 3 : 2, '.', ''), '0'), '.');
         }
         $html .= '<div class="col-6 col-md"><div class="form-group">'
             . '<label for="purchase_details_' . $key . '">' . htmlspecialchars($label) . '</label>'
-            . '<input type="number" step="any" min="0" class="form-control" id="purchase_details_' . $key . '" name="purchase_details[' . $key . ']" value="' . htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8') . '">'
+            . ($is_text ? '<input type="text" maxlength="120" class="form-control"' : '<input type="number" step="any" min="0" class="form-control"') . ' id="purchase_details_' . $key . '" name="purchase_details[' . $key . ']" value="' . htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8') . '">'
             . '</div></div>';
     }
     $html .= '</div>';
@@ -100,24 +126,29 @@ function product_purchase_details_fields_html($on, $values)
 function product_purchase_details_map($conn, $user_id, array $product_ids)
 {
     $ids = array_values(array_filter(array_map('intval', $product_ids)));
-    if (!$ids) return [];
+    if (!$ids || !product_purchase_details_enabled()) return [];
     product_purchase_details_schema($conn);
     $map = [];
-    $result = mysqli_query($conn, 'SELECT product_id, rmb, usd, bdt, weight, sh_cost FROM product_purchase_details WHERE user_id=' . (int)$user_id . ' AND product_id IN (' . implode(',', $ids) . ')');
+    $result = mysqli_query($conn, 'SELECT product_id, origin, model, rmb, usd, bdt, weight, sh_cost FROM product_purchase_details WHERE user_id=' . (int)$user_id . ' AND product_id IN (' . implode(',', $ids) . ')');
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $map[(int)$row['product_id']] = $row;
     }
     return $map;
 }
 
-// Small lines under the purchase price on the Products list: "RMB: 12.5", "USD: …", "SH Cost: …",
-// "Weight: …" — only the ones written (BDT is the price shown above them).
+// Small lines under the purchase price on the Products list, in the form's order: "Origin: …",
+// "Model: …", "SH Cost: …", "Weight: …", "RMB: 12.5", "USD: …" — only the ones written (BDT is the
+// price shown above them).
 function product_purchase_details_list_html($row)
 {
     if (!$row) return '';
     $lines = [];
-    foreach (['rmb' => 'RMB', 'usd' => 'USD', 'sh_cost' => 'SH Cost', 'weight' => 'Weight'] as $key => $label) {
+    foreach (['origin' => 'Origin', 'model' => 'Model', 'sh_cost' => 'SH Cost', 'weight' => 'Weight', 'rmb' => 'RMB', 'usd' => 'USD'] as $key => $label) {
         if (!isset($row[$key]) || $row[$key] === null || $row[$key] === '') continue;
+        if (in_array($key, product_purchase_details_text_fields(), true)) {
+            $lines[] = '<div>' . htmlspecialchars($label) . ': ' . htmlspecialchars((string)$row[$key]) . '</div>';
+            continue;
+        }
         $value = rtrim(rtrim(number_format((float)$row[$key], $key === 'weight' ? 3 : 2, '.', ','), '0'), '.');
         $lines[] = '<div>' . htmlspecialchars($label) . ': ' . htmlspecialchars($value) . '</div>';
     }
