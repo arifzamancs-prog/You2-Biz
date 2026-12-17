@@ -18,6 +18,24 @@ $is_quotation = $doc['doc_type'] === 'quotation';
 // The Dis column only when some line has a discount.
 $show_dis = $is_quotation && array_filter($doc['items'], fn($item) => (float)$item['discount'] > 0) !== [];
 $title = $is_quotation ? 'Quotation' : 'Delivery Challan';
+// One line per product: a product written more than once is added up (Qty, Total), and its
+// variants show under it as "Code: 101, V1[2], V2[4]". On a quotation only lines with the same
+// price and discount are joined, so Price and Total stay right.
+$print_items = [];
+foreach ($doc['items'] as $item) {
+    $key = (int)$item['product_id'] . ($is_quotation ? '|' . round((float)$item['unit_price'], 2) . '|' . round((float)$item['discount'], 2) : '');
+    if ((int)$item['product_id'] <= 0) $key = 'line' . count($print_items);
+    if (!isset($print_items[$key])) {
+        $print_items[$key] = $item + ['variants' => []];
+        $print_items[$key]['quantity'] = 0;
+        $print_items[$key]['line_total'] = 0;
+    }
+    $print_items[$key]['quantity'] += (float)$item['quantity'];
+    $print_items[$key]['line_total'] += (float)$item['line_total'];
+    $variant = trim((string)$item['variant_name']);
+    if ($variant !== '') $print_items[$key]['variants'][$variant] = ($print_items[$key]['variants'][$variant] ?? 0) + (float)$item['quantity'];
+}
+$print_items = array_values($print_items);
 $branch_id = (int)$doc['branch_id'];
 $GLOBALS['printing_branch_context'] = $branch_id;
 
@@ -145,13 +163,20 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
         <div class="box"<?= invoice_pad_ui_part_attr($pad_ui, 'billto'); ?>>
             <div class="label"><?= $is_quotation ? 'Quotation For' : 'Deliver To'; ?></div>
             <strong><?= htmlspecialchars($doc['customer_name']); ?></strong>
+            <?php if ($is_quotation && trim((string)($doc['pr_no'] ?? '')) !== '') { // Quotation: PR No right under the company name. ?>
+            <div>PR No: <?= htmlspecialchars(trim((string)$doc['pr_no'])); ?></div>
+            <?php } ?>
+            <?php if (!$is_quotation) {
+                // Challan, under the company name: PO Name, PO No, PR No (only the filled ones); then
+                // "Name:" with no value (written by hand), only when one of them is there.
+                $challan_refs = array_filter(['PO Name' => trim((string)($doc['po_name'] ?? '')), 'PO No' => trim((string)($doc['po_no'] ?? '')), 'PR No' => trim((string)($doc['pr_no'] ?? ''))], fn($value) => $value !== '');
+                foreach ($challan_refs as $ref_label => $ref_value) { ?>
+            <div><?= htmlspecialchars($ref_label); ?>: <?= htmlspecialchars($ref_value); ?></div>
+            <?php } if ($challan_refs) { ?>
+            <div>Name:</div>
+            <?php } } ?>
             <?php if ($doc['customer_phone'] !== '') { ?><div>Phone: <?= htmlspecialchars($doc['customer_phone']); ?></div><?php } ?>
             <?php if (trim((string)($is_quotation ? $doc['customer_address'] : $delivery)) !== '') { ?><div>Address: <?= nl2br(htmlspecialchars(trim((string)($is_quotation ? $doc['customer_address'] : $delivery)))); ?></div><?php } ?>
-            <?php if (!$is_quotation) { // Always shown (written by hand when empty). ?>
-            <div>PO Name: <?= htmlspecialchars(trim((string)($doc['po_name'] ?? ''))); ?></div>
-            <div>PO No: <?= htmlspecialchars(trim((string)($doc['po_no'] ?? ''))); ?></div>
-            <div>PR No: <?= htmlspecialchars(trim((string)($doc['pr_no'] ?? ''))); ?></div>
-            <?php } ?>
         </div>
         <?php if (!$is_quotation && ($doc['vehicle'] !== '' || $invoice_no !== '')) { ?>
         <div class="box"<?= invoice_pad_ui_part_attr($pad_ui, 'box2'); ?>>
@@ -161,7 +186,8 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
         <?php } ?>
     </section>
 
-    <table>
+    <?php // The products table (SL, Product, Qty…): its own part, so Move Objects can move / resize it. ?>
+    <table<?= invoice_pad_ui_part_attr($pad_ui, 'items'); ?>>
         <thead>
             <tr>
                 <th class="ctr" style="width:7%">SL</th>
@@ -175,12 +201,16 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
             </tr>
         </thead>
         <tbody>
-        <?php foreach ($doc['items'] as $i => $item) { ?>
+        <?php foreach ($print_items as $i => $item) { ?>
             <tr>
                 <td class="ctr"><?= $i + 1; ?></td>
                 <td>
-                    <?= htmlspecialchars($item['product_name']); ?><?= $item['variant_name'] !== '' ? ' (' . htmlspecialchars($item['variant_name']) . ')' : ''; ?>
-                    <?php if ($item['product_code'] !== '') { ?><div class="small">Code: <?= htmlspecialchars($item['product_code']); ?></div><?php } ?>
+                    <?= htmlspecialchars($item['product_name']); ?>
+                    <?php
+                    $item_details = [];
+                    if ($item['product_code'] !== '') $item_details[] = 'Code: ' . $item['product_code'];
+                    foreach ($item['variants'] as $variant_name => $variant_qty) $item_details[] = $variant_name . '[' . $qty($variant_qty) . ']';
+                    if ($item_details) { ?><div class="small"><?= htmlspecialchars(implode(', ', $item_details)); ?></div><?php } ?>
                 </td>
                 <td class="<?= $is_quotation ? 'num' : 'ctr'; ?>"><?= $qty($item['quantity']); ?></td>
                 <?php if ($is_quotation) { ?>
@@ -194,7 +224,8 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
     </table>
 
     <?php if ($is_quotation) { ?>
-    <table class="totals">
+    <?php // The price block: its own part, so Move Objects can move / resize it. ?>
+    <table class="totals"<?= invoice_pad_ui_part_attr($pad_ui, 'summary'); ?>>
         <tr><td>Subtotal</td><td class="num"><?= number_format((float)$doc['subtotal'], 2); ?></td></tr>
         <?php if ((float)$doc['discount_total'] > 0) { ?><tr><td>Product Discount</td><td class="num">- <?= number_format((float)$doc['discount_total'], 2); ?></td></tr><?php } ?>
         <?php foreach (($doc['charges'] ?? []) as $charge) { ?>
@@ -203,7 +234,7 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
         <tr class="grand"><td>Grand Total</td><td class="num">BDT <?= number_format((float)$doc['grand_total'], 2); ?></td></tr>
     </table>
     <?php } else { ?>
-    <p class="challan-total">Total items: <strong><?= count($doc['items']); ?></strong> &middot; Total quantity: <strong><?= $qty(array_sum(array_column($doc['items'], 'quantity'))); ?></strong></p>
+    <p class="challan-total">Total items: <strong><?= count($print_items); ?></strong> &middot; Total quantity: <strong><?= $qty(array_sum(array_column($doc['items'], 'quantity'))); ?></strong></p>
     <?php } ?>
 
     <?php if (trim((string)$doc['notes']) !== '') { ?><div class="notes"><?= htmlspecialchars(trim((string)$doc['notes'])); ?></div><?php } ?>

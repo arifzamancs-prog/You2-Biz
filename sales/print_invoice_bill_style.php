@@ -94,8 +94,18 @@ $bill_lines = [
     <table class="bill-buyer"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'billto'); ?>>
         <tr><td>Buyer Code</td><td class="colon">:</td><td><?= htmlspecialchars((string)($invoice['customer_code'] ?? '')); ?></td></tr>
         <tr><td>Buyer Name</td><td class="colon">:</td><td><?= htmlspecialchars((string)($invoice['customer_name'] ?? '')); ?></td></tr>
+        <?php
+        // Made from a challan: PO Name, PO No, PR No under the name; SCM Name last.
+        $bill_challan_lines = function_exists('sales_document_challan_extra_lines') ? sales_document_challan_extra_lines(sales_document_invoice_challan($conn, $user_id, $invoice_id)) : [];
+        $bill_challan_after = array_diff_key($bill_challan_lines, array_flip(['PO Name', 'PO No', 'PR No']));
+        foreach(array_diff_key($bill_challan_lines, $bill_challan_after) as $challan_label => $challan_value){ ?>
+        <tr><td><?= htmlspecialchars($challan_label); ?></td><td class="colon">:</td><td><?= htmlspecialchars($challan_value); ?></td></tr>
+        <?php } ?>
         <tr><td>Address</td><td class="colon">:</td><td><?= htmlspecialchars((string)($invoice['address'] ?? '')); ?></td></tr>
         <tr><td>Phone</td><td class="colon">:</td><td><?= htmlspecialchars((string)($invoice['phone'] ?? '')); ?></td></tr>
+        <?php foreach($bill_challan_after as $challan_label => $challan_value){ ?>
+        <tr><td><?= htmlspecialchars($challan_label); ?></td><td class="colon">:</td><td><?= htmlspecialchars($challan_value); ?></td></tr>
+        <?php } ?>
     </table>
     <table class="bill-no"<?= $invoice_part_style('title'); ?>>
         <tr><td>Bill No</td><td class="colon">:</td><td><?= $bill_no; ?></td></tr>

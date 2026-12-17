@@ -486,10 +486,12 @@ $sidebar_product_items = [
     ],
 ];
 
-if(isset($conn) && $conn instanceof mysqli && !restaurant_catalog_enabled($conn, (int)($_SESSION['user_id'] ?? 0)) && is_product_expiry_enabled($conn)){
+// Product Settings: turns Expired Product on / off (off by default; then Expiry on is hidden on the
+// product forms) and, while on, lists the expired products. Not for Fashion Retail (no expiry).
+if(isset($conn) && $conn instanceof mysqli && !restaurant_catalog_enabled($conn, (int)($_SESSION['user_id'] ?? 0)) && product_settings_available($conn)){
     $sidebar_product_items[] = [
         'href' => app_path('products/expired.php'),
-        'label' => 'Expired Product',
+        'label' => 'Product Settings',
     ];
 }
 

@@ -87,6 +87,17 @@ function current_product_expiry_option($conn)
     return normalize_product_expiry_option($row['product_expiry_option'] ?? 'inactive');
 }
 
+// Product Settings (Products menu) is there for every company with products except Fashion Retail,
+// whose products have no expiry.
+function product_settings_available($conn)
+{
+    if(is_super_admin_user()) return true;
+    $user_id = (int)($_SESSION['user_id'] ?? 0);
+    if($user_id <= 0) return false;
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT company_type FROM users WHERE id={$user_id} LIMIT 1"));
+    return normalize_company_type($row['company_type'] ?? 'Housing') !== 'Fashion house';
+}
+
 function is_product_expiry_enabled($conn)
 {
     return current_product_expiry_option($conn) === 'active';

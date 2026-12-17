@@ -14,6 +14,7 @@ require_once '../includes/invoice_reference_helper.php';
 require_once '../includes/branch_context_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/service_warranty_helper.php';
+require_once '../includes/sales_document_helper.php';
 invoice_warranty_prepare($conn);
 
 $user_id = $_SESSION['user_id'];
@@ -333,6 +334,14 @@ require_once '../includes/sidebar.php';
             </div>
 
             <hr>
+
+            <?php // Made from a challan: its no (Ref) and details, which stay on the invoice print after this edit. ?>
+            <?php $edit_challan = sales_document_invoice_challan($conn, $user_id, $invoice_id); if($edit_challan){ $edit_challan_lines = sales_document_challan_extra_lines($edit_challan); ?>
+            <div class="alert alert-info py-2 mb-2">
+                From <?= ($edit_challan['doc_type'] ?? '') === 'quotation' ? 'quotation' : 'challan'; ?> <strong><?= htmlspecialchars((string)$edit_challan['doc_no']); ?></strong> (Ref)<?php if($edit_challan_lines){ ?>
+                <div class="small mt-1"><?= htmlspecialchars(implode('  ·  ', array_map(fn($label, $value) => $label . ': ' . $value, array_keys($edit_challan_lines), $edit_challan_lines))); ?>  (printed on the invoice)</div><?php } ?>
+            </div>
+            <?php } ?>
 
             <div class="table-responsive">
             <table id="edit-invoice-items"
