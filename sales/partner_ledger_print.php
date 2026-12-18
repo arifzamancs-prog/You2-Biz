@@ -273,8 +273,8 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
                 <tr>
                     <td class="nowrap" data-label="Date"><?= htmlspecialchars(app_date($row['date'])); ?><?php if (!empty($row['sort']) && strlen((string)$row['sort']) > 10) { ?><div class="muted" style="font-size:11px"><?= htmlspecialchars(date('h:i A', strtotime($row['sort']))); ?></div><?php } ?><div class="type-in-date"><?= htmlspecialchars($type_text($row['type'])); ?></div></td>
                     <td data-label="Type"><?= htmlspecialchars($type_text($row['type'])); ?></td>
-                    <td class="ref" data-label="Ref No"><?= $row['ref'] !== '' ? str_replace('-', '-<wbr>', htmlspecialchars($row['ref'])) : '-'; ?></td>
-                    <td data-label="Details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
+                    <td class="ref" data-label="Ref No"><?= $row['ref'] !== '' ? str_replace('-', '-<wbr>', htmlspecialchars($row['ref'])) : '-'; ?><?= partner_ledger_note_html($row); ?></td>
+                    <td data-label="Details"><?= partner_ledger_details_html($row); ?></td>
                     <td class="num" data-label="<?= htmlspecialchars($label['we_owe']); ?>"><?= partner_owe_amount_html($row['we_owe'], $row); ?></td>
                     <td class="num" data-label="<?= htmlspecialchars($label['they_owe']); ?>"><?= partner_owe_amount_html($row['they_owe'], $row); ?></td>
                     <td data-label="Balance" class="num <?= ($partner_copy ? $row['net'] > 0.004 : $row['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($row['net'])); ?></td>

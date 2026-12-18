@@ -27,6 +27,19 @@ $expense_scope = branch_scope_sql($conn);
 $invoice_scope = branch_scope_sql($conn);
 $invoice_scope_i = branch_scope_sql($conn, 'i');
 $purchase_scope = branch_scope_sql($conn);
+// Multi Branch: vendor purchases are stocked in Main Warehouse but paid from the Head Office
+// wallet, so the Head Office dashboard counts them with its own purchases (Today's / This
+// Month Purchases, Vendor Due, Top Vendors, the purchase chart).
+$dash_selected_branch = selected_branch_id($conn, false);
+if ($dash_selected_branch > 0) {
+    $dash_branch_row = mysqli_fetch_assoc(mysqli_query($conn, 'SELECT is_head_office FROM branches WHERE id=' . (int)$dash_selected_branch . ' AND user_id=' . (int)$user_id . ' LIMIT 1'));
+    $dash_warehouse_row = !empty($dash_branch_row['is_head_office'])
+        ? mysqli_fetch_assoc(mysqli_query($conn, "SELECT id FROM branches WHERE user_id=" . (int)$user_id . " AND is_head_office=0 AND branch_name='Main Warehouse' LIMIT 1"))
+        : null;
+    if (!empty($dash_warehouse_row['id'])) {
+        $purchase_scope = ' AND branch_id IN (' . (int)$dash_selected_branch . ',' . (int)$dash_warehouse_row['id'] . ')';
+    }
+}
 $transaction_scope = branch_scope_sql($conn, 't');
 $dashboard_uses_sales_invoices = sales_module_enabled();
 $dashboard_invoice_list_url = $dashboard_uses_sales_invoices ? 'sales/invoice_list.php' : 'create_invoice/invoice_list.php';

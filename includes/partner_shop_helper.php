@@ -332,15 +332,20 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     $items_text = function ($sql) use ($conn) {
         $list = [];
         $lines = [];
+        $items = [];
         $result = mysqli_query($conn, $sql);
         while ($result && ($item = mysqli_fetch_assoc($result))) {
-            $list[] = $item['product_name'] . ($item['variant_name'] !== '' && $item['variant_name'] !== null ? ' (' . $item['variant_name'] . ')' : '');
-            $lines[] = number_format((float)$item['price'], 2) . ' x ' . rtrim(rtrim(number_format((float)$item['quantity'], 2, '.', ''), '0'), '.');
+            $name = $item['product_name'] . ($item['variant_name'] !== '' && $item['variant_name'] !== null ? ' (' . $item['variant_name'] . ')' : '');
+            $line = number_format((float)$item['price'], 2) . ' x ' . rtrim(rtrim(number_format((float)$item['quantity'], 2, '.', ''), '0'), '.');
+            $list[] = $name;
+            $lines[] = $line;
+            $items[] = ['name' => $name, 'line' => $line];
         }
-        return ['details' => implode(', ', $list), 'item_lines' => $lines];
+        // items: one entry per product, shown one under another in Details (partner_ledger_details_html).
+        return ['details' => implode(', ', $list), 'item_lines' => $lines, 'items' => $items];
     };
 
-    $result = mysqli_query($conn, "SELECT id, purchase_no, purchase_date, total_amount, paid_amount, created_at FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id}");
+    $result = mysqli_query($conn, "SELECT id, purchase_no, purchase_date, total_amount, paid_amount, created_at, notes FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         // A purchase whose stock has started to be sold cannot be deleted.
         $purchase_editable = !function_exists('fifo_inventory_purchase_is_editable') || fifo_inventory_purchase_is_editable($conn, (int)$row['id']);
@@ -348,6 +353,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             'date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Brought',
             'ref' => $row['purchase_no'], 'ref_url' => app_path('purchases/print_purchase.php') . '?id=' . (int)$row['id'],
             'we_owe' => (float)$row['total_amount'], 'they_owe' => 0.0,
+            'note' => partner_shop_user_note('purchase', (string)$row['notes'], $partner),
         ] + $items_text("SELECT p.product_name, pi.variant_name, pi.quantity, pi.unit_cost AS price FROM purchase_items pi INNER JOIN products p ON p.id=pi.product_id WHERE pi.purchase_id=" . (int)$row['id'] . " ORDER BY pi.id") + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'purchase', (int)$row['id'])) !== ''
             ? $no_delete($settle_lock)
             : ($purchase_editable
@@ -361,14 +367,38 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         }
     }
 
-    $result = mysqli_query($conn, "SELECT sp.id, sp.purchase_id, sp.amount, sp.payment_date, sp.created_at, sp.note, p.purchase_no, w.wallet_name FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id} AND COALESCE(sp.note, '') NOT LIKE 'Partner settlement PSET-%'");
-    while ($result && ($row = mysqli_fetch_assoc($result))) {
-        $details = trim(($row['wallet_name'] ? 'From ' . $row['wallet_name'] : '') . (trim((string)$row['note']) !== '' ? ' — ' . trim((string)$row['note']) : ''), ' —');
-        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => (string)$row['purchase_no'], 'ref_url' => app_path('suppliers/print_payment_voucher.php') . '?id=' . (int)$row['id'], 'details' => $details, 'we_owe' => -(float)$row['amount'], 'they_owe' => 0.0]
-            + $delete(app_path('suppliers/delete_payment.php') . '?id=' . (int)$row['id'] . '&purchase_id=' . (int)$row['purchase_id'] . '&partner=' . $partner_id);
+    // One row per payment: a Pay Partner amount is spread over the due purchases (oldest first),
+    // one line each, but it was paid as one sum, so the ledger shows that sum once (the lines are
+    // saved with one payment no: SPAY-…, SPAY-…-2…). Its voucher and Del take every line.
+    $result = mysqli_query($conn, "SELECT sp.id, sp.purchase_id, sp.amount, sp.payment_date, sp.created_at, sp.note, sp.wallet_id, p.purchase_no, w.wallet_name,
+            (SELECT t.txn_no FROM transactions t WHERE t.user_id=sp.user_id AND t.transaction_type='supplier_payment' AND t.reference_id=sp.id ORDER BY t.id LIMIT 1) AS txn_no
+        FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id
+        WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id} AND COALESCE(sp.note, '') NOT LIKE 'Partner settlement PSET-%' ORDER BY sp.id");
+    $pay_lines = $result ? mysqli_fetch_all($result, MYSQLI_ASSOC) : [];
+    $pay_numbers = array_flip(array_filter(array_map(fn($line) => (string)$line['txn_no'], $pay_lines)));
+    $pay_groups = [];
+    foreach ($pay_lines as $line) {
+        $txn = (string)$line['txn_no'];
+        // SPAY-ABC-2 belongs to SPAY-ABC when that payment no is there too.
+        $key = ($txn !== '' && preg_match('/^(.+)-\d{1,3}$/', $txn, $match) && isset($pay_numbers[$match[1]])) ? $match[1] : ($txn !== '' ? $txn : '#' . $line['id']);
+        $pay_groups[$key][] = $line;
+    }
+    foreach ($pay_groups as $key => $lines) {
+        $first = $lines[0];
+        $ids = array_map(fn($line) => (int)$line['id'], $lines);
+        $purchase_nos = array_values(array_unique(array_filter(array_map(fn($line) => (string)$line['purchase_no'], $lines))));
+        $details = ($first['wallet_name'] ? 'From ' . $first['wallet_name'] : 'Paid')
+            . (count($lines) > 1 && $purchase_nos ? ' · for ' . implode(', ', $purchase_nos) : '');
+        $lines_query = count($ids) > 1 ? '&lines=' . implode(',', $ids) : '';
+        $rows[] = ['date' => $first['payment_date'], 'sort' => $first['created_at'], 'type' => 'Paid',
+            'ref' => $key[0] !== '#' && count($lines) > 1 ? $key : (string)$first['purchase_no'],
+            'ref_url' => app_path('suppliers/print_payment_voucher.php') . '?id=' . $ids[0] . $lines_query,
+            'details' => $details, 'note' => trim((string)$first['note']),
+            'we_owe' => -round(array_sum(array_map(fn($line) => (float)$line['amount'], $lines)), 2), 'they_owe' => 0.0]
+            + $delete(app_path('suppliers/delete_payment.php') . '?id=' . $ids[0] . '&purchase_id=' . (int)$first['purchase_id'] . $lines_query . '&partner=' . $partner_id);
     }
 
-    $result = mysqli_query($conn, "SELECT id, invoice_no, invoice_date, total_amount, created_at FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND accounting_status='posted'");
+    $result = mysqli_query($conn, "SELECT id, invoice_no, invoice_date, total_amount, created_at, notes FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND accounting_status='posted'");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         // The invoice delete rules apply (for example, not once a later payment covers it).
         $invoice_editable = !function_exists('can_modify_customer_invoice') || can_modify_customer_invoice($conn, $user_id, (int)$row['id'], $customer_id);
@@ -376,6 +406,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             'date' => $row['invoice_date'], 'sort' => $row['created_at'], 'type' => 'Given',
             'ref' => $row['invoice_no'], 'ref_url' => app_path('sales/print_invoice.php') . '?id=' . (int)$row['id'],
             'we_owe' => 0.0, 'they_owe' => (float)$row['total_amount'],
+            'note' => partner_shop_user_note('invoice', (string)$row['notes'], $partner),
         ] + $items_text("SELECT p.product_name, ii.variant_name, ii.quantity, ii.unit_price AS price FROM invoice_items ii INNER JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=" . (int)$row['id'] . " ORDER BY ii.id") + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'invoice', (int)$row['id'])) !== ''
             ? $no_delete($settle_lock)
             : ($invoice_editable
@@ -413,7 +444,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         } else {
             $details = trim((string)$row['note']);
         }
-        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $ref, 'ref_url' => $receipt_no !== ''
+        $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'note' => partner_shop_user_note('receive', (string)$row['note'], $partner), 'ref' => $ref, 'ref_url' => $receipt_no !== ''
             ? app_path('sales/print_money_receipt.php') . '?no=' . rawurlencode($receipt_no) . '&style=voucher'
             : ((int)($row['invoice_id'] ?? 0) > 0 ? app_path('sales/print_invoice.php') . '?id=' . (int)$row['invoice_id'] : ''), 'details' => $details, 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']]
             + ($receipt_no !== ''
@@ -965,9 +996,64 @@ $(function () {
 function partner_owe_amount_html($value, array $row)
 {
     $html = partner_owe_change_html($value);
+    // Products listed in Details (each with its price x quantity): the amount stays alone.
+    if (!empty($row['items'])) return $html;
     if ($html === '' || empty($row['item_lines'])) return $html;
     foreach ($row['item_lines'] as $line) {
         $html .= '<div style="font-size:11px;color:#000;white-space:nowrap">(' . htmlspecialchars($line) . ')</div>';
+    }
+    return $html;
+}
+
+/*
+ * The note the user typed (Pay / Receive / Bring / Give), without the text the app adds itself:
+ * purchase "Partner Shop: brought for sale — note", invoice "Given to partner Name" (no note),
+ * receipt "Due Collection - INV-… - note". '' when none.
+ */
+function partner_shop_user_note($kind, $text, array $partner = [])
+{
+    $text = trim((string)$text);
+    if ($text === '') return '';
+    if ($kind === 'purchase') {
+        if (strpos($text, 'Partner Shop: brought for sale') === 0) {
+            $parts = explode(' — ', $text, 2);
+            return trim($parts[1] ?? '');
+        }
+        return $text;
+    }
+    if ($kind === 'invoice') {
+        return $text === 'Given to partner ' . ($partner['name'] ?? '') ? '' : $text;
+    }
+    if ($kind === 'receive') {
+        return preg_match('/^(?:Previous )?Due Collection - \S+ - (.+)$/s', $text, $match) ? trim($match[1]) : '';
+    }
+    return $text;
+}
+
+// "Note: …" in small type under the Ref No of a ledger row ('' when the row has no note).
+function partner_ledger_note_html(array $row)
+{
+    $note = trim((string)($row['note'] ?? ''));
+    return $note === '' ? '' : '<div style="font-size:11px;color:#6b7280;line-height:1.3;margin-top:2px;word-break:normal;white-space:normal">Note: ' . htmlspecialchars($note) . '</div>';
+}
+
+/*
+ * Details of a ledger row (Partner Ledger page, its print and the shared link): the products one
+ * under another, each with its price x quantity at the right, a dashed line between them and a
+ * number when there are several, so every product of a long invoice / purchase stands apart.
+ */
+function partner_ledger_details_html(array $row)
+{
+    $items = $row['items'] ?? [];
+    if (!$items) return htmlspecialchars(($row['details'] ?? '') !== '' ? $row['details'] : '-');
+    $many = count($items) > 1;
+    $html = '';
+    foreach (array_values($items) as $index => $item) {
+        $html .= '<div style="display:flex;gap:6px;align-items:baseline;padding:2px 0' . ($index > 0 ? ';border-top:1px dashed #94a3b8' : '') . '">'
+            . ($many ? '<span style="flex:0 0 auto;min-width:17px;height:17px;line-height:17px;border-radius:50%;background:#dbeafe;color:#1e3a8a;font-size:10px;font-weight:bold;text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact">' . ($index + 1) . '</span>' : '')
+            . '<span style="flex:1 1 auto;min-width:0">' . htmlspecialchars($item['name']) . '</span>'
+            . '<span style="flex:0 0 auto;white-space:nowrap;font-size:11px;font-weight:600;color:#111827">' . htmlspecialchars(str_replace(' x ', ' × ', $item['line'])) . '</span>'
+            . '</div>';
     }
     return $html;
 }

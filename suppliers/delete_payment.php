@@ -23,11 +23,20 @@ if($payment_id <= 0){
     exit;
 }
 
+// One payment made of several lines (Partner Ledger: a Pay Partner amount spread over several
+// purchases): ?lines=1,2,3 deletes every line of it together, each kept in the Recycle Bin.
+$payment_ids = [$payment_id];
+foreach(explode(',', (string)($_GET['lines'] ?? '')) as $line_id){
+    if((int)$line_id > 0 && !in_array((int)$line_id, $payment_ids, true)) $payment_ids[] = (int)$line_id;
+}
+
 // A Partner Shop settlement is undone on its Partner Ledger, both sides together.
 require_once '../includes/partner_shop_flag_helper.php';
-if(($settle_lock = partner_settlement_lock_message($conn, $user_id, 'supplier_payment', $payment_id)) !== ''){
-    header('Location:supplier_payment.php?error=' . urlencode($settle_lock));
-    exit;
+foreach($payment_ids as $check_id){
+    if(($settle_lock = partner_settlement_lock_message($conn, $user_id, 'supplier_payment', $check_id)) !== ''){
+        header('Location:supplier_payment.php?error=' . urlencode($settle_lock));
+        exit;
+    }
 }
 
 ensure_expense_support_tables($conn, $user_id);
@@ -35,120 +44,126 @@ ensure_recycle_bin_table($conn); // before the transaction (CREATE TABLE would c
 mysqli_begin_transaction($conn);
 
 try{
-    // Recycle Bin: everything this delete changes is kept so the admin can restore it.
-    $recycle = recycle_bin_begin($conn, (int)$user_id, 'supplier_payment', (int)$payment_id);
-    $payment_stmt = mysqli_prepare(
-        $conn,
-        "SELECT *
-         FROM supplier_payments
-         WHERE id=?
-         AND user_id=?
-         LIMIT 1
-         FOR UPDATE"
-    );
-    mysqli_stmt_bind_param($payment_stmt, 'ii', $payment_id, $user_id);
-    mysqli_stmt_execute($payment_stmt);
-    $payment = mysqli_fetch_assoc(mysqli_stmt_get_result($payment_stmt));
-
-    if(!$payment){
-        throw new Exception(supplier_display_text('Supplier payment not found.'));
-    }
-
-    $purchase_stmt = mysqli_prepare(
-        $conn,
-        "SELECT *
-         FROM purchases
-         WHERE id=?
-         AND user_id=?
-         LIMIT 1
-         FOR UPDATE"
-    );
-    $linked_purchase_id = (int)$payment['purchase_id'];
-    mysqli_stmt_bind_param($purchase_stmt, 'ii', $linked_purchase_id, $user_id);
-    mysqli_stmt_execute($purchase_stmt);
-    $purchase = mysqli_fetch_assoc(mysqli_stmt_get_result($purchase_stmt));
-
-    $wallet_exists = false;
-
-    if((int)$payment['wallet_id'] > 0){
-        $wallet_stmt = mysqli_prepare(
+    foreach($payment_ids as $payment_id){
+        // Recycle Bin: everything this delete changes is kept so the admin can restore it.
+        $recycle = recycle_bin_begin($conn, (int)$user_id, 'supplier_payment', (int)$payment_id);
+        $payment_stmt = mysqli_prepare(
             $conn,
-            "SELECT id
-             FROM wallets
+            "SELECT *
+             FROM supplier_payments
              WHERE id=?
              AND user_id=?
-             LIMIT 1"
+             LIMIT 1
+             FOR UPDATE"
         );
-        $wallet_id = (int)$payment['wallet_id'];
-        mysqli_stmt_bind_param($wallet_stmt, 'ii', $wallet_id, $user_id);
-        mysqli_stmt_execute($wallet_stmt);
-        $wallet_exists = mysqli_num_rows(mysqli_stmt_get_result($wallet_stmt)) > 0;
-    }
-
-    if($wallet_exists){
-        credit_wallet($conn, (int)$payment['wallet_id'], $user_id, (float)$payment['amount']);
-    }
-
-    if($purchase){
-        $updated_paid = max(0, (float)$purchase['paid_amount'] - (float)$payment['amount']);
-        $updated_due = max(0, (float)$purchase['total_amount'] - $updated_paid);
-        $updated_status = 'due';
-
-        if($updated_due <= 0){
-            $updated_status = 'paid';
-        }elseif($updated_paid > 0){
-            $updated_status = 'partial';
+        mysqli_stmt_bind_param($payment_stmt, 'ii', $payment_id, $user_id);
+        mysqli_stmt_execute($payment_stmt);
+        $payment = mysqli_fetch_assoc(mysqli_stmt_get_result($payment_stmt));
+    
+        if(!$payment){
+            throw new Exception(supplier_display_text('Supplier payment not found.'));
         }
-
-        $update_purchase_stmt = mysqli_prepare(
+        if(isset($first_supplier_id) && (int)$payment['supplier_id'] !== $first_supplier_id){
+            throw new Exception('These payment lines are not of one vendor.');
+        }
+        $first_supplier_id = (int)$payment['supplier_id'];
+    
+        $purchase_stmt = mysqli_prepare(
             $conn,
-            "UPDATE purchases
-             SET paid_amount=?,
-                 due_amount=?,
-                 payment_status=?
+            "SELECT *
+             FROM purchases
+             WHERE id=?
+             AND user_id=?
+             LIMIT 1
+             FOR UPDATE"
+        );
+        $linked_purchase_id = (int)$payment['purchase_id'];
+        mysqli_stmt_bind_param($purchase_stmt, 'ii', $linked_purchase_id, $user_id);
+        mysqli_stmt_execute($purchase_stmt);
+        $purchase = mysqli_fetch_assoc(mysqli_stmt_get_result($purchase_stmt));
+    
+        $wallet_exists = false;
+    
+        if((int)$payment['wallet_id'] > 0){
+            $wallet_stmt = mysqli_prepare(
+                $conn,
+                "SELECT id
+                 FROM wallets
+                 WHERE id=?
+                 AND user_id=?
+                 LIMIT 1"
+            );
+            $wallet_id = (int)$payment['wallet_id'];
+            mysqli_stmt_bind_param($wallet_stmt, 'ii', $wallet_id, $user_id);
+            mysqli_stmt_execute($wallet_stmt);
+            $wallet_exists = mysqli_num_rows(mysqli_stmt_get_result($wallet_stmt)) > 0;
+        }
+    
+        if($wallet_exists){
+            credit_wallet($conn, (int)$payment['wallet_id'], $user_id, (float)$payment['amount']);
+        }
+    
+        if($purchase){
+            $updated_paid = max(0, (float)$purchase['paid_amount'] - (float)$payment['amount']);
+            $updated_due = max(0, (float)$purchase['total_amount'] - $updated_paid);
+            $updated_status = 'due';
+    
+            if($updated_due <= 0){
+                $updated_status = 'paid';
+            }elseif($updated_paid > 0){
+                $updated_status = 'partial';
+            }
+    
+            $update_purchase_stmt = mysqli_prepare(
+                $conn,
+                "UPDATE purchases
+                 SET paid_amount=?,
+                     due_amount=?,
+                     payment_status=?
+                 WHERE id=?
+                 AND user_id=?"
+            );
+            mysqli_stmt_bind_param($update_purchase_stmt, 'ddsii', $updated_paid, $updated_due, $updated_status, $linked_purchase_id, $user_id);
+    
+            if(!mysqli_stmt_execute($update_purchase_stmt)){
+                throw new Exception(mysqli_stmt_error($update_purchase_stmt));
+            }
+        }
+    
+        $delete_txn_stmt = mysqli_prepare(
+            $conn,
+            "DELETE FROM transactions
+             WHERE user_id=?
+             AND transaction_type='supplier_payment'
+             AND reference_id=?"
+        );
+        mysqli_stmt_bind_param($delete_txn_stmt, 'ii', $user_id, $payment_id);
+        mysqli_stmt_execute($delete_txn_stmt);
+    
+        $delete_expense_stmt = mysqli_prepare(
+            $conn,
+            "DELETE FROM expenses
+             WHERE user_id=?
+             AND source_type='supplier_payment'
+             AND source_id=?"
+        );
+        mysqli_stmt_bind_param($delete_expense_stmt, 'ii', $user_id, $payment_id);
+        mysqli_stmt_execute($delete_expense_stmt);
+    
+        $delete_payment_stmt = mysqli_prepare(
+            $conn,
+            "DELETE FROM supplier_payments
              WHERE id=?
              AND user_id=?"
         );
-        mysqli_stmt_bind_param($update_purchase_stmt, 'ddsii', $updated_paid, $updated_due, $updated_status, $linked_purchase_id, $user_id);
-
-        if(!mysqli_stmt_execute($update_purchase_stmt)){
-            throw new Exception(mysqli_stmt_error($update_purchase_stmt));
+        mysqli_stmt_bind_param($delete_payment_stmt, 'ii', $payment_id, $user_id);
+    
+        if(!mysqli_stmt_execute($delete_payment_stmt)){
+            throw new Exception(mysqli_stmt_error($delete_payment_stmt));
         }
+    
+        recycle_bin_finish($conn, $recycle);
     }
-
-    $delete_txn_stmt = mysqli_prepare(
-        $conn,
-        "DELETE FROM transactions
-         WHERE user_id=?
-         AND transaction_type='supplier_payment'
-         AND reference_id=?"
-    );
-    mysqli_stmt_bind_param($delete_txn_stmt, 'ii', $user_id, $payment_id);
-    mysqli_stmt_execute($delete_txn_stmt);
-
-    $delete_expense_stmt = mysqli_prepare(
-        $conn,
-        "DELETE FROM expenses
-         WHERE user_id=?
-         AND source_type='supplier_payment'
-         AND source_id=?"
-    );
-    mysqli_stmt_bind_param($delete_expense_stmt, 'ii', $user_id, $payment_id);
-    mysqli_stmt_execute($delete_expense_stmt);
-
-    $delete_payment_stmt = mysqli_prepare(
-        $conn,
-        "DELETE FROM supplier_payments
-         WHERE id=?
-         AND user_id=?"
-    );
-    mysqli_stmt_bind_param($delete_payment_stmt, 'ii', $payment_id, $user_id);
-
-    if(!mysqli_stmt_execute($delete_payment_stmt)){
-        throw new Exception(mysqli_stmt_error($delete_payment_stmt));
-    }
-
-    recycle_bin_finish($conn, $recycle);
     mysqli_commit($conn);
     header('Location:supplier_payment.php?success=deleted');
     exit;

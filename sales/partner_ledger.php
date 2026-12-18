@@ -780,8 +780,8 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                     <tr>
                         <td class="ledger-date" data-order="<?= htmlspecialchars($row['date'] . ' ' . $row['sort'] . ' #' . sprintf('%06d', $row_index)); ?>"><?= htmlspecialchars(app_date($row['date'])); ?><?php $row_time = strtotime((string)$row['sort']); if ($row_time !== false && strlen((string)$row['sort']) > 10) { ?><small class="d-block text-muted"><?= date('h:i A', $row_time); ?></small><?php } ?></td>
                         <td><span class="badge badge-<?= $type_badges[$row['type']] ?? 'secondary'; ?>"><?= htmlspecialchars($row['type']); ?></span></td>
-                        <td class="ledger-ref"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>" target="_blank" title="Print"><i class="fas fa-print mr-1 small"></i><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?></td>
-                        <td class="ledger-details"><?= htmlspecialchars($row['details'] !== '' ? $row['details'] : '-'); ?></td>
+                        <td class="ledger-ref"><?php if ($row['ref_url'] !== '') { ?><a href="<?= htmlspecialchars($row['ref_url']); ?>" target="_blank" title="Print"><i class="fas fa-print mr-1 small"></i><?= htmlspecialchars($row['ref']); ?></a><?php } else { ?><?= htmlspecialchars($row['ref'] !== '' ? $row['ref'] : '-'); ?><?php } ?><?= partner_ledger_note_html($row); ?></td>
+                        <td class="ledger-details"><?= partner_ledger_details_html($row); ?></td>
                         <?php // ▲ red: the due grew; ▼ green: it went down. data-order keeps sorting by the amount. ?>
                         <td class="amount" data-order="<?= number_format((float)$row['we_owe'], 2, '.', ''); ?>"><?= partner_owe_amount_html($row['we_owe'], $row); ?></td>
                         <td class="amount" data-order="<?= number_format((float)$row['they_owe'], 2, '.', ''); ?>"><?= partner_owe_amount_html($row['they_owe'], $row); ?></td>

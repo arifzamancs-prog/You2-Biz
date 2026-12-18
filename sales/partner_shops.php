@@ -202,6 +202,62 @@ require_once '../includes/sidebar.php';
     </div>
 </div>
 
+<?php
+// Bring & Give history of every Partner Shop listed above: what was brought from each and given to
+// each, newest first (the same entries as on each partner's Ledger).
+$history = [];
+foreach ($partners as $history_partner) {
+    foreach (partner_shop_ledger_rows($conn, $user_id, $history_partner) as $history_row) {
+        if (!in_array($history_row['type'], ['Brought', 'Given'], true)) continue;
+        $history[] = $history_row + ['partner_id' => (int)$history_partner['id'], 'partner_name' => (string)$history_partner['name']];
+    }
+}
+usort($history, fn($x, $y) => strcmp((string)($y['sort'] ?? $y['date']), (string)($x['sort'] ?? $x['date'])));
+?>
+<div class="card">
+    <div class="card-header py-2">
+        <h3 class="card-title"><i class="fas fa-exchange-alt mr-2"></i>Bring &amp; Give History</h3>
+        <div class="card-tools d-flex align-items-center" style="gap:6px">
+            <select id="history-partner" class="form-control form-control-sm" style="width:auto">
+                <option value="">All partners</option>
+                <?php foreach ($partners as $history_partner) { ?><option value="<?= htmlspecialchars($history_partner['name']); ?>"><?= htmlspecialchars($history_partner['name']); ?></option><?php } ?>
+            </select>
+            <select id="history-type" class="form-control form-control-sm" style="width:auto">
+                <option value="">Bring &amp; Give</option>
+                <option value="Brought">Brought only</option>
+                <option value="Given">Given only</option>
+            </select>
+        </div>
+    </div>
+    <div class="card-body">
+        <table id="partner-history" class="table table-bordered table-striped">
+            <thead>
+                <tr>
+                    <th style="width:110px">Date</th>
+                    <th style="width:15%">Partner</th>
+                    <th style="width:80px">Type</th>
+                    <th style="width:20%;min-width:190px">Ref No</th>
+                    <th style="width:28%">Products</th>
+                    <th class="partner-amount" style="width:110px">Amount</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach ($history as $history_row) { $history_amount = $history_row['type'] === 'Brought' ? (float)$history_row['we_owe'] : (float)$history_row['they_owe']; ?>
+                    <tr>
+                        <td class="text-nowrap" data-order="<?= htmlspecialchars((string)($history_row['sort'] ?? $history_row['date'])); ?>"><?= htmlspecialchars(app_date($history_row['date'])); ?><?php if (!empty($history_row['sort']) && strlen((string)$history_row['sort']) > 10) { ?><div class="small text-muted"><?= htmlspecialchars(date('h:i A', strtotime($history_row['sort']))); ?></div><?php } ?></td>
+                        <td><a href="partner_ledger.php?id=<?= (int)$history_row['partner_id']; ?>"><?= htmlspecialchars($history_row['partner_name']); ?></a></td>
+                        <td data-search="<?= htmlspecialchars($history_row['type']); ?>"><span class="badge badge-<?= $history_row['type'] === 'Brought' ? 'warning' : 'primary'; ?>"><?= htmlspecialchars($history_row['type']); ?></span></td>
+                        <td><?php if (!empty($history_row['ref_url'])) { ?><a href="<?= htmlspecialchars($history_row['ref_url']); ?>" target="_blank"><?= htmlspecialchars($history_row['ref']); ?></a><?php } else { echo htmlspecialchars($history_row['ref'] ?: '-'); } ?><?= partner_ledger_note_html($history_row); ?></td>
+                        <td><?= partner_ledger_details_html($history_row); ?></td>
+                        <td class="partner-amount" data-order="<?= number_format($history_amount, 2, '.', ''); ?>"><?= number_format($history_amount, 2); ?></td>
+                    </tr>
+                <?php } ?>
+            </tbody>
+        </table>
+        <small class="text-muted">Brought: products you brought from a partner (you owe it). Given: products you gave to a partner (it owes you).</small>
+    </div>
+</div>
+
 <?php if ($can_add) { ?>
 <div class="modal fade" id="partner-edit-modal" tabindex="-1" role="dialog" aria-hidden="true">
     <div class="modal-dialog" role="document">
@@ -229,6 +285,10 @@ $page_script = '<script>$(function(){ if ($.fn.DataTable) $("#partner-list").Dat
     // Add Partner: a failed save opens its popup again with the message; the popup starts at Shop Name.
     . ($message !== '' ? ' $("#partner-add-modal").modal("show");' : '')
     . ' $("#partner-add-modal").on("shown.bs.modal", function(){ $(this).find("[name=name]").trigger("focus"); });'
+    // Bring & Give History: newest first; Partner and Type choose the rows.
+    . ' if ($.fn.DataTable) { var historyTable = $("#partner-history").DataTable({order: [[0, "desc"]], autoWidth: false, pageLength: 25, language: {emptyTable: "Nothing brought or given yet."}});'
+    . ' $("#history-partner").on("change", function(){ var v = this.value; historyTable.column(1).search(v ? "^" + $.fn.dataTable.util.escapeRegex(v) + "$" : "", true, false).draw(); });'
+    . ' $("#history-type").on("change", function(){ var v = this.value; historyTable.column(2).search(v ? "^" + v + "$" : "", true, false).draw(); }); }'
     . ' });</script>';
 require_once '../includes/footer.php';
 ?>
