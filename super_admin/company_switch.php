@@ -84,7 +84,7 @@ require_once '../includes/sidebar.php';
     <div class="col-lg-6">
         <div class="card">
             <div class="card-header">
-                <h3 class="card-title"><i class="fas fa-user-shield mr-2"></i>My Company Switch</h3>
+                <h3 class="card-title"><i class="fas fa-user-shield mr-2"></i>Super Admin's Child Settings</h3>
                 <div class="card-tools"><span class="badge badge-info"><?= count($sa_list); ?> compan<?= count($sa_list) === 1 ? 'y' : 'ies'; ?></span></div>
             </div>
             <div class="card-body">
@@ -133,7 +133,7 @@ require_once '../includes/sidebar.php';
     <div class="col-lg-6">
         <div class="card">
             <div class="card-header">
-                <h3 class="card-title"><i class="fas fa-sitemap mr-2"></i>Mother &amp; Child Companies</h3>
+                <h3 class="card-title"><i class="fas fa-sitemap mr-2"></i>Company's Child Settings</h3>
                 <div class="card-tools"><span class="badge badge-info"><?= count($group_map['children']); ?> mother compan<?= count($group_map['children']) === 1 ? 'y' : 'ies'; ?></span></div>
             </div>
             <div class="card-body">

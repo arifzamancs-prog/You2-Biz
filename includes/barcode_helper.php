@@ -305,7 +305,7 @@ function barcode_test_panel_html($conn, $user_id)
     require_once __DIR__ . '/product_category_helper.php';
     $user_id = (int)$user_id;
     $products = [];
-    $result = mysqli_query($conn, "SELECT id, product_name, sku, status FROM products WHERE user_id={$user_id}");
+    $result = mysqli_query($conn, "SELECT id, product_name, sku, status FROM products WHERE user_id={$user_id} AND COALESCE(status,'active')<>'hidden'");
     while($result && $row = mysqli_fetch_assoc($result)){
         $products[] = $row;
     }

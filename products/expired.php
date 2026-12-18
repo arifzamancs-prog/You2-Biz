@@ -4,6 +4,7 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/product_expiry_helper.php';
 require_once '../includes/fifo_inventory_helper.php';
+require_once '../includes/product_purchase_details_helper.php';
 
 $user_id = (int)$_SESSION['user_id'];
 
@@ -18,7 +19,8 @@ if(empty($_SESSION['product_settings_csrf'])) $_SESSION['product_settings_csrf']
 $settings_message = $_SESSION['product_settings_message'] ?? '';
 unset($_SESSION['product_settings_message']);
 if($_SERVER['REQUEST_METHOD'] === 'POST' && is_admin_user()){
-    if(hash_equals($_SESSION['product_settings_csrf'], (string)($_POST['csrf'] ?? '')) && save_product_expiry_option($conn, normalize_product_expiry_option($_POST['product_expiry_option'] ?? 'inactive'))){
+    if(hash_equals($_SESSION['product_settings_csrf'], (string)($_POST['csrf'] ?? '')) && save_product_expiry_option($conn, normalize_product_expiry_option($_POST['product_expiry_option'] ?? 'inactive'))
+        && product_form_options_save($conn, $user_id, ['purchase_details' => ($_POST['purchase_details_option'] ?? '') === 'active', 'serial' => ($_POST['serial_option'] ?? '') === 'active'])){
         $_SESSION['product_settings_message'] = 'Product settings saved.';
     }else{
         $_SESSION['product_settings_message'] = 'Product settings could not be saved.';
@@ -27,6 +29,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST' && is_admin_user()){
     exit;
 }
 $expiry_on = is_product_expiry_enabled($conn);
+$form_options = product_form_options($conn, $user_id);
 
 $sql = "SELECT
             p.*,
@@ -61,20 +64,34 @@ require_once '../includes/sidebar.php';
         <h3 class="card-title"><i class="fas fa-cog mr-2"></i>Product Settings</h3>
     </div>
     <div class="card-body">
-        <form method="post" class="d-flex flex-wrap align-items-center" style="gap:14px">
+        <?php // One option per line: its name, its two choices, and a short note under it. ?>
+        <form method="post">
             <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['product_settings_csrf']); ?>">
-            <strong>Expired Product</strong>
-            <div class="custom-control custom-radio custom-control-inline mr-0">
-                <input type="radio" class="custom-control-input" id="expiry_active" name="product_expiry_option" value="active" <?= $expiry_on ? 'checked' : ''; ?> <?= is_admin_user() ? '' : 'disabled'; ?>>
-                <label class="custom-control-label" for="expiry_active">Active</label>
+            <?php
+            $settings_rows = [
+                ['key' => 'expiry', 'name' => 'product_expiry_option', 'label' => 'Expired Product', 'on' => $expiry_on, 'yes' => 'Show', 'no' => 'Hide',
+                    'note' => 'Show: Add / Edit Product has "Expiry on", and the expired products are listed below. Hide (default): "Expiry on" is hidden.'],
+                ['key' => 'purchase_details', 'name' => 'purchase_details_option', 'label' => 'Purchase Details', 'on' => !empty($form_options['purchase_details']), 'yes' => 'Show', 'no' => 'Hide',
+                    'note' => 'Show: the Purchase Details switch on Add / Edit Product. Hide (default): left out (a product that already has details still shows it on Edit).'],
+                ['key' => 'serial', 'name' => 'serial_option', 'label' => 'Product Serial / Warranty', 'on' => !empty($form_options['serial']), 'yes' => 'Show', 'no' => 'Hide',
+                    'note' => 'Show: the Product Serial / Warranty switch on Add / Edit Product. Hide (default): left out (a product that already uses serials still shows it on Edit).'],
+            ];
+            foreach ($settings_rows as $setting) { ?>
+            <div class="d-flex flex-wrap align-items-center py-2 border-bottom" style="gap:14px">
+                <strong style="min-width:220px"><?= htmlspecialchars($setting['label']); ?></strong>
+                <div class="custom-control custom-radio custom-control-inline mr-0">
+                    <input type="radio" class="custom-control-input" id="<?= $setting['key'] === 'expiry' ? 'expiry_active' : $setting['key'] . '_show'; ?>" name="<?= $setting['name']; ?>" value="active" <?= $setting['on'] ? 'checked' : ''; ?> <?= is_admin_user() ? '' : 'disabled'; ?>>
+                    <label class="custom-control-label" for="<?= $setting['key'] === 'expiry' ? 'expiry_active' : $setting['key'] . '_show'; ?>"><?= $setting['yes']; ?></label>
+                </div>
+                <div class="custom-control custom-radio custom-control-inline">
+                    <input type="radio" class="custom-control-input" id="<?= $setting['key'] === 'expiry' ? 'expiry_inactive' : $setting['key'] . '_hide'; ?>" name="<?= $setting['name']; ?>" value="inactive" <?= $setting['on'] ? '' : 'checked'; ?> <?= is_admin_user() ? '' : 'disabled'; ?>>
+                    <label class="custom-control-label" for="<?= $setting['key'] === 'expiry' ? 'expiry_inactive' : $setting['key'] . '_hide'; ?>"><?= $setting['no']; ?></label>
+                </div>
+                <small class="text-muted w-100" style="margin-top:-8px"><?= htmlspecialchars($setting['note']); ?></small>
             </div>
-            <div class="custom-control custom-radio custom-control-inline">
-                <input type="radio" class="custom-control-input" id="expiry_inactive" name="product_expiry_option" value="inactive" <?= $expiry_on ? '' : 'checked'; ?> <?= is_admin_user() ? '' : 'disabled'; ?>>
-                <label class="custom-control-label" for="expiry_inactive">Inactive</label>
-            </div>
-            <?php if(is_admin_user()){ ?><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save mr-1"></i>Save</button><?php } ?>
+            <?php } ?>
+            <?php if(is_admin_user()){ ?><button type="submit" class="btn btn-primary btn-sm mt-3"><i class="fas fa-save mr-1"></i>Save</button><?php } ?>
         </form>
-        <small class="text-muted d-block mt-2">Active: Add / Edit Product has "Expiry on", and the expired products are listed below. Inactive (default): "Expiry on" is hidden.</small>
     </div>
 </div>
 

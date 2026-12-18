@@ -14,7 +14,7 @@ require_once __DIR__ . '/../includes/fifo_inventory_helper.php';
 $stmt = mysqli_prepare($conn, "SELECT p.*, " . product_live_stock_sql('p') . " AS current_stock, COALESCE(c.category_name,'Unassigned') category_name,
     COALESCE(c.category_type,'non_stock') category_type
     FROM products p LEFT JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id
-    WHERE p.user_id=?" . restaurant_catalog_scope_sql($conn, 'p') . " ORDER BY p.id DESC");
+    WHERE p.user_id=? AND COALESCE(p.status,'active')<>'hidden'" . restaurant_catalog_scope_sql($conn, 'p') . " ORDER BY p.id DESC");
 mysqli_stmt_bind_param($stmt, 'i', $user_id);
 mysqli_stmt_execute($stmt);
 $products = mysqli_stmt_get_result($stmt);

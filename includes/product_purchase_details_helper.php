@@ -65,7 +65,8 @@ function product_purchase_details_save($conn, $user_id, $product_id, array $post
     product_purchase_details_schema($conn);
     $product_id = (int)$product_id;
     $user_id = (int)$user_id;
-    if ($product_id <= 0 || !product_purchase_details_enabled()) return;
+    // purchase_details_form: the form had the switch (a form without it leaves the details as they are).
+    if ($product_id <= 0 || !product_purchase_details_enabled() || empty($post['purchase_details_form'])) return;
     if (empty($post['purchase_details_on'])) {
         $stmt = mysqli_prepare($conn, 'DELETE FROM product_purchase_details WHERE product_id=? AND user_id=?');
         mysqli_stmt_bind_param($stmt, 'ii', $product_id, $user_id);
@@ -92,7 +93,7 @@ function product_purchase_details_save($conn, $user_id, $product_id, array $post
 function product_purchase_details_switch_html($on)
 {
     if (!product_purchase_details_enabled()) return '';
-    return '<div class="custom-control custom-switch mt-1">'
+    return '<input type="hidden" name="purchase_details_form" value="1"><div class="custom-control custom-switch mt-1">'
         . '<input type="checkbox" class="custom-control-input" id="purchase_details_on" name="purchase_details_on" value="1"' . ($on ? ' checked' : '') . '>'
         . '<label class="custom-control-label font-weight-bold" for="purchase_details_on">Purchase Details</label>'
         . '</div>';
@@ -172,4 +173,40 @@ function product_form_switch_memory_script($company_id, $mode)
         . '["purchase_details_on","serial_enabled"].forEach(function(id){var sw=document.getElementById(id);if(!sw)return;'
         . $apply
         . 'sw.addEventListener("change",function(){saved[id]=sw.checked;try{localStorage.setItem(key,JSON.stringify(saved));}catch(e){}});});})();</script>';
+}
+
+/*
+ * Product Settings (products/expired.php): show the Purchase Details and Product Serial /
+ * Warranty switches on Add / Edit Product. Hidden by default. Edit still shows a switch for a
+ * product that already uses it, so turning the option off never clears its data.
+ * Stored for the company in users.product_form_options (JSON: {"purchase_details":1,"serial":1}).
+ */
+function product_form_options($conn, $company_id)
+{
+    static $cache = [];
+    $company_id = (int)$company_id;
+    if (isset($cache[$company_id])) return $cache[$company_id];
+    if (schema_once('product_form_options_column')) {
+        $column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'product_form_options'");
+        if ($column && mysqli_num_rows($column) === 0) mysqli_query($conn, 'ALTER TABLE users ADD COLUMN product_form_options TEXT NULL');
+    }
+    $row = $company_id > 0 ? mysqli_fetch_row(mysqli_query($conn, "SELECT product_form_options FROM users WHERE id={$company_id} LIMIT 1")) : null;
+    $saved = json_decode((string)($row[0] ?? ''), true);
+    $saved = is_array($saved) ? $saved : [];
+    return $cache[$company_id] = ['purchase_details' => !empty($saved['purchase_details']), 'serial' => !empty($saved['serial'])];
+}
+
+function product_form_option_enabled($conn, $company_id, $key)
+{
+    return !empty(product_form_options($conn, $company_id)[$key]);
+}
+
+function product_form_options_save($conn, $company_id, array $options)
+{
+    product_form_options($conn, $company_id);
+    $json = json_encode(['purchase_details' => !empty($options['purchase_details']) ? 1 : 0, 'serial' => !empty($options['serial']) ? 1 : 0]);
+    $company_id = (int)$company_id;
+    $stmt = mysqli_prepare($conn, 'UPDATE users SET product_form_options=? WHERE id=?');
+    mysqli_stmt_bind_param($stmt, 'si', $json, $company_id);
+    return mysqli_stmt_execute($stmt);
 }

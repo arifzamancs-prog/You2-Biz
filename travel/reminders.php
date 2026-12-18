@@ -1,6 +1,11 @@
 <?php
 require_once __DIR__ . '/_init.php';
 require_once __DIR__ . '/../includes/sms_helper.php';
+// Company SMS is off: no SMS reminders (the page is not in the menu either).
+if (!company_sms_enabled()) {
+    header('Location: bookings.php');
+    exit;
+}
 
 // Reminder log: what was sent to whom, so the same reminder is not repeated by mistake.
 mysqli_query($conn, "CREATE TABLE IF NOT EXISTS travel_reminder_log (

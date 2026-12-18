@@ -16,15 +16,9 @@ function ensure_pricing_plan_visibility_column($conn)
     }
 }
 
+// Help > Pricing Plan is always shown to every company (the Super Admin's per-company Show / Hide
+// was removed; the old show_pricing_plan column is no longer read).
 function company_pricing_plan_visible($conn, $company_id)
 {
-    ensure_pricing_plan_visibility_column($conn);
-    $stmt = mysqli_prepare($conn, "SELECT show_pricing_plan FROM users WHERE id=? AND role='admin' LIMIT 1");
-    if (!$stmt) {
-        return true;
-    }
-    mysqli_stmt_bind_param($stmt, 'i', $company_id);
-    mysqli_stmt_execute($stmt);
-    $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
-    return $row ? ((int)$row['show_pricing_plan'] === 1) : true;
+    return true;
 }

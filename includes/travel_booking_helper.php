@@ -991,6 +991,7 @@ function travel_status_log($conn, $user_id, $booking_id, $status, $date, $note, 
 // Returns [sent(bool), message].
 function travel_send_client_sms($conn, $user_id, $phone, $message)
 {
+    if (function_exists('company_sms_enabled') && !company_sms_enabled()) return [false, 'SMS is turned off.'];
     require_once __DIR__ . '/sms_helper.php';
     $phone = trim((string)$phone);
     if ($phone === '') return [false, 'Client has no phone number.'];

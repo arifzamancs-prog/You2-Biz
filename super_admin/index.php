@@ -771,19 +771,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         super_admin_flash_and_redirect('Company type update failed.', 'danger');
-    }elseif($form_action === 'update_pricing_plan_visibility'){
-        $visible = (int)($_POST['pricing_plan_visible'] ?? 1) === 1 ? 1 : 0;
-        if($company_id <= 0){
-            super_admin_flash_and_redirect('Invalid company selected.', 'danger');
-        }
-        $stmt = mysqli_prepare($conn, "UPDATE users SET show_pricing_plan=? WHERE id=? AND role='admin' LIMIT 1");
-        if($stmt){
-            mysqli_stmt_bind_param($stmt, 'ii', $visible, $company_id);
-            if(mysqli_stmt_execute($stmt)){
-                super_admin_flash_and_redirect('Pricing Plan visibility updated.', 'success');
-            }
-        }
-        super_admin_flash_and_redirect('Pricing Plan visibility update failed.', 'danger');
     }elseif($form_action === 'update_single_user_license'){
         $license_status = strtolower(trim((string)($_POST['license_status'] ?? 'inactive'))) === 'active'
             ? 'active'
@@ -1401,6 +1388,8 @@ $summary_sql = "SELECT
                     SUM(COALESCE(NULLIF(LOWER(subscription_status),''),'trial')='trial' AND (subscription_expires_at IS NULL OR DATE(subscription_expires_at)>=CURDATE())) AS trial_companies,
                     SUM(LOWER(COALESCE(subscription_status,''))='expired' OR (COALESCE(NULLIF(LOWER(subscription_status),''),'trial')='trial' AND DATE(subscription_expires_at)<CURDATE())) AS expired_companies,
                     COALESCE(SUM(" . online_presence_sql('users') . "), 0) AS online_companies,
+                    -- Bill Reminder switched on.
+                    COALESCE(SUM(COALESCE(bill_reminder_enabled, 0)=1), 0) AS bill_companies,
                     -- Login or any activity (users.last_seen_at / last_login) today (since midnight).
                     COALESCE(SUM(((users.last_seen_at IS NOT NULL AND users.last_seen_at >= CURDATE()) OR (users.last_login IS NOT NULL AND users.last_login >= CURDATE()))), 0) AS recent_companies,
                     -- Login or any activity in the last 30 days.
@@ -1433,7 +1422,7 @@ if($waiting_pricing_requests_result){
 // Company list: search, card / drop-down filters and paging are worked out on a light
 // list of every company; the heavy part (counts, usage, the settings forms) is built only
 // for the companies on the page shown, so the page stays fast as companies grow.
-$sa_card_filters = ['all', 'active', 'blocked', 'trial', 'expired', 'online', 'recent', 'idle', 'idle3'];
+$sa_card_filters = ['all', 'active', 'blocked', 'trial', 'expired', 'online', 'recent', 'idle', 'idle3', 'bill'];
 $sa_list = [
     'card' => in_array((string)($_GET['card'] ?? ''), $sa_card_filters, true) ? (string)$_GET['card'] : 'all',
     'type' => trim((string)($_GET['type'] ?? '')),
@@ -1475,6 +1464,8 @@ while($sa_light && ($sa_item = mysqli_fetch_assoc($sa_light))){
     $sa_card = $sa_list['card'];
     if(in_array($sa_card, ['online', 'recent', 'idle', 'idle3'], true)){
         if(empty($sa_item['is_' . $sa_card])) continue;
+    }elseif($sa_card === 'bill'){
+        if(empty($sa_item['bill_reminder_enabled'])) continue;
     }elseif($sa_card !== 'all' && sa_subscription_state($sa_item) !== $sa_card){
         continue;
     }
@@ -1533,6 +1524,7 @@ $sql = "SELECT
             u.date_format,
             u.table_system_enabled,
             u.show_pricing_plan,
+            u.avatar,
             u.created_at,
             u.last_login,
             u.last_seen_at,
@@ -1575,6 +1567,7 @@ $sql = "SELECT
             u.date_format,
             u.table_system_enabled,
             u.show_pricing_plan,
+            u.avatar,
             u.created_at,
             u.last_login,
             u.last_seen_at
@@ -1678,6 +1671,7 @@ $sa_cards = [
     ['key' => 'sa_recent', 'filter' => 'recent', 'color' => 'teal', 'icon' => 'fas fa-history', 'label' => 'Login today', 'value' => (int)($summary['recent_companies'] ?? 0), 'title' => 'Companies that logged in or used the software today.'],
     ['key' => 'sa_idle3', 'filter' => 'idle3', 'color' => 'primary', 'icon' => 'fas fa-calendar-check', 'label' => 'Login last 7 days', 'value' => (int)($summary['idle3_companies'] ?? 0), 'title' => 'Companies that logged in or used the software in the last 7 days.'],
     ['key' => 'sa_idle', 'filter' => 'idle', 'color' => 'secondary', 'icon' => 'fas fa-calendar-alt', 'label' => 'Login last 30 days', 'value' => (int)($summary['idle_companies'] ?? 0), 'title' => 'Companies that logged in or used the software in the last 30 days.'],
+    ['key' => 'sa_bill', 'filter' => 'bill', 'color' => 'indigo', 'icon' => 'fas fa-file-invoice-dollar', 'label' => 'Bill Active', 'value' => (int)($summary['bill_companies'] ?? 0), 'title' => 'Companies with Bill Reminder on.'],
 ];
 function sa_card_html($card)
 {
@@ -1721,6 +1715,23 @@ body.dash-editing .dash-card-tray-wrap { display: block; }
         <a href="#" id="dashLayoutReset" class="btn btn-link btn-sm text-muted" title="Cards can be dragged between the rows; this restores the original layout">
             <i class="fas fa-undo-alt mr-1"></i>Reset Layout
         </a>
+        <?php // Single User Licence and Create Company, under Reset Layout / Edit. ?>
+        <div class="sa-top-actions">
+            <?php if($single_user_license_status === 'active'){ ?>
+                <small class="font-weight-bold text-danger text-center">Single User Licence Activated</small>
+            <?php } ?>
+            <button type="button" class="btn btn-success btn-sm" data-toggle="modal" data-target="#singleUserLicenseModal">
+                <i class="fas fa-user-shield"></i> Single User Licence
+            </button>
+            <button
+                type="button"
+                class="btn btn-primary btn-sm"
+                data-toggle="modal"
+                data-target="#createCompanyModal"
+                <?= $single_user_license_status === 'active' ? 'disabled title="Single user licence active thakle new company create kora jabe na."' : ''; ?>>
+                <i class="fas fa-plus"></i> Create Company
+            </button>
+        </div>
     </div>
 </div>
 <!-- Edit mode only: cards taken off the page. Drag one back into a row, or press its +. -->
@@ -1756,7 +1767,9 @@ body.dash-editing .dash-card-tray-wrap { display: block; }
 </script>
 <style>
 /* Card line: the cards give up a little width so Reset Layout / Edit sit at its right end. */
-.dash-layout-tools{order:99;flex:0 0 100%;max-width:100%;display:flex;align-items:center;justify-content:flex-end;white-space:nowrap;padding:0 7.5px 1rem}
+.dash-layout-tools{order:99;flex:0 0 100%;max-width:100%;display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;justify-content:flex-end;white-space:nowrap;padding:0 7.5px 1rem}
+.sa-top-actions{flex:0 0 100%;display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.sa-top-actions .btn{width:100%}
 @media (min-width:992px){
     .dash-card-row[data-row=bottom] > .dash-card,
     .dash-card-row[data-row=bottom] > .dash-card-placeholder{flex:0 0 calc((100% - 200px) / 5);max-width:calc((100% - 200px) / 5)}
@@ -1890,7 +1903,8 @@ document.addEventListener('DOMContentLoaded', function () {
 .sa-company-table .form-group { margin-bottom: .6rem; }
 .sa-company { display: flex; align-items: flex-start; gap: .65rem; }
 .sa-company-cell { min-width: 210px; }
-.sa-avatar { flex: 0 0 38px; width: 38px; height: 38px; border-radius: 50%; background: #e7f1ff; color: #0d6efd; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 1rem; }
+.sa-avatar { flex: 0 0 38px; width: 38px; height: 38px; border-radius: 50%; background: #e7f1ff; color: #0d6efd; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 1rem; overflow: hidden; }
+.sa-avatar img { width: 100%; height: 100%; object-fit: cover; background: #fff; border: 1px solid #e5e7eb; border-radius: 50%; }
 .sa-company-name { font-weight: 700; font-size: 1rem; line-height: 1.25; margin-bottom: .3rem; }
 .sa-meta { font-size: .78rem; color: #6c757d; line-height: 1.6; white-space: nowrap; }
 .sa-meta i { width: 14px; text-align: center; margin-right: .3rem; opacity: .75; }
@@ -1901,6 +1915,8 @@ document.addEventListener('DOMContentLoaded', function () {
 .sa-panel-title { font-size: .72rem; font-weight: 700; color: #495057; text-transform: uppercase; letter-spacing: .04em; margin-bottom: .5rem; }
 .sa-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
 .sa-actions .btn { margin: 0 !important; }
+.sa-actions-pair { display: inline-flex; flex-wrap: nowrap; gap: .35rem; }
+.sa-actions-pair .btn { white-space: nowrap; padding-left: .45rem; padding-right: .45rem; }
 .sa-status .badge { font-size: .78rem; padding: .35em .65em; }
 .sa-status-label { display: block; font-size: .7rem; color: #6c757d; text-transform: uppercase; letter-spacing: .03em; margin: .55rem 0 .2rem; }
 .sa-usage { min-width: 150px; }
@@ -1931,22 +1947,6 @@ document.addEventListener('DOMContentLoaded', function () {
         <h3 class="card-title">
             <i class="fas fa-building mr-1"></i> Companies
         </h3>
-        <div class="card-tools">
-            <?php if($single_user_license_status === 'active'){ ?>
-                <span class="font-weight-bold text-danger mr-2">Single User Licence Activated</span>
-            <?php } ?>
-            <button type="button" class="btn btn-success btn-sm mr-1" data-toggle="modal" data-target="#singleUserLicenseModal">
-                <i class="fas fa-user-shield"></i> Single User Licence
-            </button>
-            <button
-                type="button"
-                class="btn btn-primary btn-sm"
-                data-toggle="modal"
-                data-target="#createCompanyModal"
-                <?= $single_user_license_status === 'active' ? 'disabled title="Single user licence active thakle new company create kora jabe na."' : ''; ?>>
-                <i class="fas fa-plus"></i> Create Company
-            </button>
-        </div>
     </div>
 
     <div class="card-body">
@@ -2017,7 +2017,6 @@ document.addEventListener('DOMContentLoaded', function () {
                         ['Managers', (int)$row['manager_count'], (int)$row['max_managers'], $is_unlimited_plan],
                         ['Products', (int)$row['product_count'], (int)$row['max_products'], $is_unlimited_plan],
                         ['Invoices', (int)$row['invoice_count'], (int)$row['max_invoices_monthly'], $is_unlimited_plan],
-                        ['SMS', (int)$row['sms_quota_used'], (int)$row['sms_quota_total'], false],
                     ];
                 ?>
                     <?php $sa_row_shop = eshop_company_settings($conn, (int)$row['id']); ?>
@@ -2025,7 +2024,9 @@ document.addEventListener('DOMContentLoaded', function () {
                         data-type="<?= htmlspecialchars(normalize_company_type($row['company_type'] ?? 'Housing')); ?>" data-mb="<?= !empty($row['multi_branch_enabled']) ? '1' : '0'; ?>" data-br="<?= !empty($row['bill_reminder_enabled']) ? '1' : '0'; ?>" data-eshop="<?= !empty($sa_row_shop['enabled']) ? '1' : '0'; ?>">
                         <td class="sa-company-cell">
                             <div class="sa-company">
-                                <div class="sa-avatar"><?= htmlspecialchars($company_initial !== '' ? $company_initial : '?'); ?></div>
+                                <?php // The company's profile photo (logo); its first letter when it has none. ?>
+                                <?php $sa_avatar_file = basename(trim((string)($row['avatar'] ?? ''))); ?>
+                                <div class="sa-avatar"><?php if ($sa_avatar_file !== '' && is_file(dirname(__DIR__) . '/uploads/avatars/' . $sa_avatar_file)) { ?><img src="<?= htmlspecialchars(app_path('uploads/avatars/' . rawurlencode($sa_avatar_file))); ?>" alt=""><?php } else { ?><?= htmlspecialchars($company_initial !== '' ? $company_initial : '?'); ?><?php } ?></div>
                                 <div>
                                     <div class="sa-company-name">
                                         <?= htmlspecialchars($row['name']); ?>
@@ -2201,6 +2202,8 @@ document.addEventListener('DOMContentLoaded', function () {
                                         class="btn btn-outline-warning btn-sm">
                                         <i class="fas fa-paper-plane mr-1"></i> Verify Link
                                     </button>
+                                    <?php // Force Verify and Lead Download side by side on one line. ?>
+                                    <span class="sa-actions-pair">
                                     <button
                                         type="submit"
                                         name="form_action"
@@ -2212,6 +2215,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                     <a href="<?= htmlspecialchars(app_path('super_admin/index.php?download_leads=' . (int)$row['id'])); ?>" class="btn btn-outline-secondary btn-sm">
                                         <i class="fas fa-file-excel mr-1"></i> Lead Download
                                     </a>
+                                    </span>
                                 </div>
                             </form>
                             <form method="post" class="sa-panel">
@@ -2366,24 +2370,8 @@ document.addEventListener('DOMContentLoaded', function () {
                             <form method="post" class="sa-control">
                                 <input type="hidden" name="company_id" value="<?= (int)$row['id']; ?>">
 
+                                <?php // Help sidebar Pricing Plan: always shown (no per-company switch any more). ?>
                                 <div class="sa-section">
-                                    <div class="sa-section-title">Help Sidebar</div>
-                                    <div class="form-group">
-                                        <label>Pricing Plan</label>
-                                        <div class="input-group input-group-sm">
-                                            <select name="pricing_plan_visible" class="form-control">
-                                                <option value="1" <?= (int)($row['show_pricing_plan'] ?? 1) === 1 ? 'selected' : ''; ?>>Show</option>
-                                                <option value="0" <?= (int)($row['show_pricing_plan'] ?? 1) === 0 ? 'selected' : ''; ?>>Hide</option>
-                                            </select>
-                                            <div class="input-group-append">
-                                                <button type="submit" name="form_action" value="update_pricing_plan_visibility" class="btn btn-outline-info" title="Update pricing plan visibility"><i class="fas fa-check"></i></button>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="sa-section">
-                                    <div class="sa-section-title">Plan</div>
                                     <div class="form-row">
                                         <div class="form-group col-md-12">
                                             <label>Subscription</label>
@@ -2422,7 +2410,6 @@ document.addEventListener('DOMContentLoaded', function () {
                                 </div>
 
                                 <div class="sa-section">
-                                    <div class="sa-section-title">Limits</div>
                                     <div class="form-row">
                                         <div class="form-group col-4">
                                             <label>Managers</label>
@@ -2457,24 +2444,10 @@ document.addEventListener('DOMContentLoaded', function () {
                                                 data-unlimited-value="<?= (int)$unlimited_limit_value; ?>"
                                                 value="<?= strtolower($row['subscription_status'] ?? '') === 'active' ? 'Unlimited' : (int)$row['max_invoices_monthly']; ?>">
                                         </div>
-                                        <div class="form-group col-12">
-                                            <label>SMS Quota</label>
-                                            <input
-                                                type="number"
-                                                name="sms_quota_total"
-                                                class="form-control form-control-sm"
-                                                min="<?= (int)$row['sms_quota_used']; ?>"
-                                                value="<?= (int)$row['sms_quota_total']; ?>">
-                                            <small class="text-muted">
-                                                Used: <?= (int)$row['sms_quota_used']; ?>,
-                                                Remaining: <?= max(0, (int)$row['sms_quota_total'] - (int)$row['sms_quota_used']); ?>
-                                            </small>
-                                        </div>
                                     </div>
                                 </div>
 
                                 <div class="sa-section">
-                                    <div class="sa-section-title">Regional</div>
                                     <div class="form-row">
                                         <div class="form-group col-4">
                                             <label>Currency</label>
@@ -2532,10 +2505,9 @@ document.addEventListener('DOMContentLoaded', function () {
                                         name="admin_access_company"
                                         value="<?= (int)$row['id']; ?>"
                                         formaction="<?= htmlspecialchars(app_path('super_admin/admin_access.php')); ?>"
-                                        formtarget="_blank"
                                         formnovalidate
                                         class="btn btn-outline-dark btn-sm"
-                                        title="Open this company as its admin in a new tab (no password)">
+                                        title="Open this company as its admin in this tab (no password). Return to Super Admin from the top bar.">
                                         <i class="fas fa-user-shield mr-1"></i> Admin Access
                                     </button>
                                 </div>
@@ -2599,7 +2571,7 @@ document.addEventListener('DOMContentLoaded', function () {
         $sa_from = $sa_list['total'] ? ($sa_list['pg'] - 1) * $sa_list['per'] + 1 : 0;
         $sa_to = min($sa_list['total'], $sa_list['pg'] * $sa_list['per']);
         ?>
-        <div class="d-flex flex-wrap justify-content-between align-items-center mt-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mt-2" id="sa-list-footer">
             <div class="text-muted small mb-2">Showing <?= $sa_from ?> to <?= $sa_to ?> of <?= $sa_list['total'] ?> companies</div>
             <?php if ($sa_list['pages'] > 1) { ?>
             <ul class="pagination pagination-sm mb-2">

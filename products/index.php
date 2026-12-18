@@ -10,6 +10,10 @@ require_once '../includes/project_package_helper.php';
 require_once '../includes/barcode_helper.php';
 require_once '../includes/product_share_helper.php';
 require_once '../includes/product_purchase_details_helper.php';
+require_once '../includes/product_hide_helper.php';
+product_hide_schema($conn);
+// Hidden products (Edit → Hide from list) only on ?hidden=1, to bring one back.
+$show_hidden_products = !empty($_GET['hidden']);
 
 // Use the company's saved type so the Restaurant & Cafe catalogue is shown
 // even if an older staff session has not yet refreshed its session value.
@@ -129,8 +133,9 @@ $sql = "SELECT
         LEFT JOIN product_categories c
             ON c.id = p.category_id
         WHERE p.user_id=?
-        {$filter_sql}
+        {$filter_sql}" . ($show_hidden_products ? " AND p.status='hidden'" : product_not_hidden_sql('p')) . "
         ORDER BY p.product_name ASC, p.id ASC";
+$hidden_product_count = (int)(mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM products WHERE user_id=" . (int)$user_id . " AND status='hidden'"))[0] ?? 0);
 
 $stmt = mysqli_prepare($conn,$sql);
 
@@ -186,6 +191,11 @@ require_once '../includes/sidebar.php';
 
             </a>
 
+            <?php if ($show_hidden_products) { ?>
+            <a href="index.php" class="btn btn-outline-secondary btn-sm ml-1"><i class="fas fa-arrow-left mr-1"></i>Back to products</a>
+            <?php } elseif ($hidden_product_count > 0) { ?>
+            <a href="index.php?hidden=1" class="btn btn-outline-secondary btn-sm ml-1" title="Products hidden from every list (Edit → Status Active brings one back)"><i class="fas fa-eye-slash mr-1"></i>Hidden products (<?= $hidden_product_count; ?>)</a>
+            <?php } ?>
             <?php if ($can_share_list && $product_share_link !== '') { ?>
             <button type="button" class="btn btn-success btn-sm ml-1" id="product-share-open" title="Product list link for customers: opens without login"><i class="fas fa-share-alt mr-1"></i>Share List</button>
             <?php } ?>
@@ -446,8 +456,8 @@ require_once '../includes/sidebar.php';
 
                     <?php } else { ?>
 
-                        <span class="badge badge-danger">
-                            Inactive
+                        <span class="badge <?= $row['status'] === 'hidden' ? 'badge-dark' : 'badge-danger'; ?>">
+                            <?= $row['status'] === 'hidden' ? 'Hidden' : 'Inactive'; ?>
                         </span>
 
                     <?php } ?>

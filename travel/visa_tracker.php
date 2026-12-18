@@ -1,5 +1,6 @@
 <?php
 require_once __DIR__ . '/_init.php';
+require_once __DIR__ . '/../includes/sms_helper.php';
 
 $statuses = travel_visa_statuses();
 $message = $_SESSION['travel_visa_message'] ?? '';
@@ -11,7 +12,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $booking_id = (int)($_POST['booking_id'] ?? 0);
     try {
         $status = (string)($_POST['status'] ?? '');
-        $sms = travel_visa_update_status($conn, $user_id, $booking_id, $status, (string)($_POST['status_date'] ?? ''), (string)($_POST['note'] ?? ''), !empty($_POST['send_sms']));
+        $sms = travel_visa_update_status($conn, $user_id, $booking_id, $status, (string)($_POST['status_date'] ?? ''), (string)($_POST['note'] ?? ''), !empty($_POST['send_sms']) && company_sms_enabled());
         $_SESSION['travel_visa_message'] = 'Status changed to "' . $statuses[$status] . '".' . ($sms !== '' ? ' ' . $sms : '');
         $_SESSION['travel_visa_message_type'] = $sms !== '' && strpos($sms, 'SMS sent') !== 0 ? 'warning' : 'success';
     } catch (Throwable $e) {
@@ -56,7 +57,9 @@ while ($result && ($row = mysqli_fetch_assoc($result))) {
     $rows[] = $row;
 }
 require_once __DIR__ . '/../includes/sms_helper.php';
-$sms_ready = sms_get_system_api_token($conn) !== '';
+// Company SMS off: no "SMS client" box and no SMS count.
+$sms_on = company_sms_enabled();
+$sms_ready = $sms_on && sms_get_system_api_token($conn) !== '';
 $sms_left = (int)sms_get_user_quota($conn, $user_id)['remaining'];
 
 require_once __DIR__ . '/../includes/header.php';
@@ -68,7 +71,7 @@ require_once __DIR__ . '/../includes/sidebar.php';
     <?php if ($message !== '') { ?><div class="alert alert-<?= htmlspecialchars($message_type); ?>"><?= htmlspecialchars($message); ?></div><?php } ?>
     <div class="card card-outline card-info">
         <div class="card-header"><h3 class="card-title"><i class="fas fa-passport mr-2"></i>Visa Tracker</h3>
-            <div class="card-tools"><span class="text-muted small mr-2">SMS <?= $sms_ready ? 'left: ' . $sms_left : 'gateway not configured'; ?></span><a href="booking_create.php?kind=visa" class="btn btn-sm btn-info"><i class="fas fa-plus mr-1"></i>New Visa File</a></div></div>
+            <div class="card-tools"><?php if ($sms_on) { ?><span class="text-muted small mr-2">SMS <?= $sms_ready ? 'left: ' . $sms_left : 'gateway not configured'; ?></span><?php } ?><a href="booking_create.php?kind=visa" class="btn btn-sm btn-info"><i class="fas fa-plus mr-1"></i>New Visa File</a></div></div>
         <div class="card-body">
             <div class="d-flex flex-wrap mb-3" style="gap:.4rem">
                 <?php foreach (['open' => 'In Process', 'overdue' => 'Overdue'] + $statuses + ['all' => 'All'] as $key => $label) { ?>
@@ -100,8 +103,8 @@ require_once __DIR__ . '/../includes/sidebar.php';
                                 </select></div>
                                 <div class="col-4 mb-1"><input type="date" name="status_date" class="form-control form-control-sm" max="<?= $today; ?>" value="<?= $today; ?>"></div>
                                 <div class="col-3 mb-1"><button class="btn btn-sm btn-info btn-block">Save</button></div>
-                                <div class="col-8"><input name="note" class="form-control form-control-sm" maxlength="200" placeholder="Note (optional, goes in SMS)"></div>
-                                <div class="col-4 pt-1"><div class="custom-control custom-checkbox"><input type="checkbox" class="custom-control-input" id="sms-<?= (int)$row['id']; ?>" name="send_sms" value="1"<?= $sms_ready ? ' checked' : ' disabled'; ?>><label class="custom-control-label small" for="sms-<?= (int)$row['id']; ?>">SMS client</label></div></div>
+                                <div class="col-8"><input name="note" class="form-control form-control-sm" maxlength="200" placeholder="<?= $sms_on ? 'Note (optional, goes in SMS)' : 'Note (optional)'; ?>"></div>
+                                <?php if ($sms_on) { ?><div class="col-4 pt-1"><div class="custom-control custom-checkbox"><input type="checkbox" class="custom-control-input" id="sms-<?= (int)$row['id']; ?>" name="send_sms" value="1"<?= $sms_ready ? ' checked' : ' disabled'; ?>><label class="custom-control-label small" for="sms-<?= (int)$row['id']; ?>">SMS client</label></div></div><?php } ?>
                             </form>
                         </td>
                     </tr>

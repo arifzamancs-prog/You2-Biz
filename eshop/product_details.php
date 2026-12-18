@@ -2,7 +2,7 @@
 require_once 'bootstrap.php';
 require_once '../includes/product_image_helper.php';
 $product_id=(int)($_GET['id'] ?? $_POST['product_id'] ?? 0);
-$stmt=mysqli_prepare($conn,"SELECT p.id,p.product_name,p.sku,p.sale_price,p.photo_path,p.sub_category,c.category_name,e.published,e.online_price,e.description,e.regular_price,e.brand,e.key_features,e.specification,e.featured,e.meta_title,e.meta_description FROM products p LEFT JOIN product_categories c ON c.id=p.category_id LEFT JOIN eshop_products e ON e.company_id=p.user_id AND e.product_id=p.id WHERE p.id=? AND p.user_id=?");
+$stmt=mysqli_prepare($conn,"SELECT p.id,p.product_name,p.sku,p.sale_price,p.photo_path,p.sub_category,c.category_name,e.published,e.online_price,e.description,e.regular_price,e.brand,e.key_features,e.specification,e.featured,e.meta_title,e.meta_description FROM products p LEFT JOIN product_categories c ON c.id=p.category_id LEFT JOIN eshop_products e ON e.company_id=p.user_id AND e.product_id=p.id WHERE p.id=? AND p.user_id=? AND COALESCE(p.status,'active')<>'hidden'");
 mysqli_stmt_bind_param($stmt,'ii',$product_id,$company_id); mysqli_stmt_execute($stmt);
 $product=mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
 if(!$product){ http_response_code(404); exit('Product not found.'); }

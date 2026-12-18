@@ -28,7 +28,9 @@ $show_warranty = product_warranty_enabled();
 if ($show_warranty) product_warranty_schema($conn);
 require_once '../includes/product_serial_helper.php';
 require_once '../includes/product_purchase_details_helper.php';
-$show_serial = product_serial_schema($conn);
+// Product Settings: the Product Serial / Warranty and Purchase Details switches (hidden by default).
+$show_serial = product_serial_schema($conn) && product_form_option_enabled($conn, (int)$user_id, 'serial');
+$show_purchase_details = product_form_option_enabled($conn, (int)$user_id, 'purchase_details');
 
 $message = '';
 $message_type = '';
@@ -481,7 +483,7 @@ if (!$modal_form) {
                             name="purchase_price"
                             class="form-control"
                             value="<?= htmlspecialchars((string)($form_data['purchase_price'] ?? '0'), ENT_QUOTES, 'UTF-8') ?>">
-                        <?= product_purchase_details_switch_html(!empty($form_data['purchase_details_on'])); ?>
+                        <?= $show_purchase_details ? product_purchase_details_switch_html(!empty($form_data['purchase_details_on'])) : ''; ?>
 
                     </div>
 
@@ -529,7 +531,7 @@ if (!$modal_form) {
             </div>
 
             <?php // Purchase Details: shown while its switch (under Purchase Price) is on. ?>
-            <?= product_purchase_details_fields_html(!empty($form_data['purchase_details_on']), $form_data['purchase_details'] ?? []); ?>
+            <?= $show_purchase_details ? product_purchase_details_fields_html(!empty($form_data['purchase_details_on']), $form_data['purchase_details'] ?? []) : ''; ?>
 
             <div class="row">
 

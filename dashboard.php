@@ -338,7 +338,8 @@ $total_products = dashboard_value(
     $conn,
     "SELECT COUNT(*)
      FROM products
-     WHERE user_id=?",
+     WHERE user_id=?
+     AND COALESCE(status,'active')<>'hidden'",
     "i",
     [$user_id]
 );
@@ -361,7 +362,8 @@ if (fifo_inventory_is_enabled()) {
         "SELECT COALESCE(SUM(GREATEST(p.current_stock,0)),0)
          FROM products p
          INNER JOIN product_categories pc ON pc.id=p.category_id AND pc.category_type='stock_product'
-         WHERE p.user_id=?",
+         WHERE p.user_id=?
+         AND COALESCE(p.status,'active')<>'hidden'",
         "i",
         [$user_id]
     );

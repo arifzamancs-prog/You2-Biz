@@ -24,6 +24,8 @@ $show_warranty = product_warranty_enabled();
 if ($show_warranty) product_warranty_schema($conn);
 require_once '../includes/product_serial_helper.php';
 require_once '../includes/product_purchase_details_helper.php';
+require_once '../includes/product_hide_helper.php';
+product_hide_schema($conn);
 $show_serial = product_serial_schema($conn);
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
@@ -52,6 +54,11 @@ if(!$product){
     die('Product Not Found');
 }
 
+// Product Settings: Product Serial / Warranty hidden (the default) — still shown for a product that
+// already uses serials, so saving it never turns them off.
+if($show_serial && !product_form_option_enabled($conn, (int)$user_id, 'serial') && !product_serial_is_enabled($conn, $user_id, $id)){
+    $show_serial = false;
+}
 $product_fifo_editable = fifo_inventory_product_opening_is_editable($conn, $user_id, $id);
 // Opening serials are typed again only while none has been sold or sent; otherwise the
 // serials are listed: sold ones fixed, in-stock ones correctable.
@@ -158,7 +165,13 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         $opening_stock = $minimum_stock = 0;
         $variant_opening = array_fill_keys($category_variants, 0);
     }
-    $status         = $_POST['status'];
+    $status         = in_array((string)($_POST['status'] ?? ''), ['active', 'inactive', 'hidden'], true) ? (string)$_POST['status'] : 'active';
+    // Hide from list: only with the company admin's password (asked in a popup on Update).
+    if($status === 'hidden' && ($product['status'] ?? '') !== 'hidden' && !product_hide_password_ok($conn, $user_id, $_POST['hide_admin_password'] ?? '')){
+        $_SESSION['error'] = 'The admin password is not correct, so the product was not hidden.';
+        header('Location: edit.php?id=' . $id);
+        exit;
+    }
 
     $photo_error = '';
     $new_photo_path = $product_photos_enabled
@@ -352,11 +365,12 @@ require_once '../includes/sidebar.php';
 
         <form method="post" enctype="multipart/form-data" id="product-form">
 
+            <?php // Same order as the Add Product form: Category | Sub Cat. | Product Name | Code. ?>
             <div class="row">
 
-                <div class="col-md-6">
+                <div class="col-md-3">
                     <div class="form-group">
-                        <label>Category<?= $product_has_transactions ? ' <small class="text-muted">(Locked: product has transactions)</small>' : '' ?></label>
+                        <label>Category<?= $product_has_transactions ? ' <small class="text-muted" title="Product has transactions">(Locked)</small>' : '' ?></label>
                         <?php if($product_has_transactions){ ?><input type="hidden" name="category_id" value="<?= (int)$product['category_id']; ?>"><?php } ?>
                         <select
                             <?= $product_has_transactions ? 'disabled' : 'name="category_id"' ?>
@@ -376,45 +390,38 @@ require_once '../includes/sidebar.php';
                     </div>
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-3">
                     <div class="form-group">
                         <label>Sub Cat.</label>
                         <select name="sub_category" id="sub_category" class="form-control" data-current="<?= htmlspecialchars($product['sub_category'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"><option value="">Select Sub Cat.</option></select>
                     </div>
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-4">
                     <div class="form-group">
                         <label>Product Name</label>
                         <input type="text" name="product_name" class="form-control" value="<?= htmlspecialchars($product['product_name']); ?>" required>
                     </div>
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-2">
                     <div class="form-group">
-                        <label>Status</label>
-                        <select name="status" class="form-control">
-                            <option value="active" <?= $product['status']=='active'?'selected':''; ?>>Active</option>
-                            <option value="inactive" <?= $product['status']=='inactive'?'selected':''; ?>>Inactive</option>
-                        </select>
+                        <label>Code</label>
+                        <input type="text" name="sku" class="form-control" value="<?= htmlspecialchars($product['sku']); ?>">
                     </div>
                 </div>
 
             </div>
 
-            <div class="form-group d-none" id="variant-opening-wrap">
-                <label>Variant Opening Stock<?= !$opening_stock_editable ? ' <small class="text-muted">(Read-only due to FIFO activity)</small>' : '' ?></label>
-                <div class="row" id="variant-opening-fields"></div>
-            </div>
-
-            <?php if($product_photos_enabled){ ?><div class="row"><div class="col-md-4"><div class="form-group"><label>Product Photo <small class="text-muted">(Optional)</small></label><div class="d-flex align-items-center"><div class="mr-3 flex-shrink-0"><img id="product-photo-preview" src="<?= htmlspecialchars(product_image_url($conn, $product['photo_path'] ?? '')); ?>" alt="Product" style="width:70px;height:70px;object-fit:cover;border:1px solid #ddd;border-radius:4px"></div><div class="flex-grow-1" style="min-width:0"><input type="file" name="product_photo" id="product_photo" accept="image/jpeg,image/png,image/webp" class="form-control"></div></div><small id="product-photo-status" class="form-text text-muted"></small></div></div></div><?php } ?>
-
+            <?php // Second line: Photo | Purchase Price | Sale Price, then Expiry on and Status. ?>
             <div class="row">
 
-                <div class="col-md-4">
+                <?php if($product_photos_enabled){ ?><div class="col-md-4"><div class="form-group"><label>Product Photo <small class="text-muted">(Optional)</small></label><div class="d-flex align-items-center"><div class="mr-3 flex-shrink-0"><img id="product-photo-preview" src="<?= htmlspecialchars(product_image_url($conn, $product['photo_path'] ?? '')); ?>" alt="Product" style="width:70px;height:70px;object-fit:cover;border:1px solid #ddd;border-radius:4px"></div><div class="flex-grow-1" style="min-width:0"><input type="file" name="product_photo" id="product_photo" accept="image/jpeg,image/png,image/webp" class="form-control"></div></div><small id="product-photo-status" class="form-text text-muted"></small></div></div><?php } ?>
+
+                <div class="col-md-8 d-none" id="variant-opening-wrap">
                     <div class="form-group">
-                        <label>Code</label>
-                        <input type="text" name="sku" class="form-control" value="<?= htmlspecialchars($product['sku']); ?>">
+                        <label>Variant Opening Stock<?= !$opening_stock_editable ? ' <small class="text-muted">(Read-only due to FIFO activity)</small>' : '' ?></label>
+                        <div class="row" id="variant-opening-fields"></div>
                     </div>
                 </div>
 
@@ -423,7 +430,9 @@ require_once '../includes/sidebar.php';
                         <label>Purchase Price</label>
                         <input type="number" step="0.01" min="0" name="purchase_price" class="form-control" value="<?= $product['purchase_price']; ?>" <?= !$product_fifo_editable ? 'readonly' : '' ?>>
                         <?php $purchase_details = product_purchase_details_get($conn, $user_id, $id); ?>
-                        <?= product_purchase_details_switch_html($purchase_details !== null); ?>
+                        <?php // Shown when Product Settings has it on, or the product already has details. ?>
+                        <?php $show_purchase_details = $purchase_details !== null || product_form_option_enabled($conn, (int)$user_id, 'purchase_details'); ?>
+                        <?= $show_purchase_details ? product_purchase_details_switch_html($purchase_details !== null) : ''; ?>
                     </div>
                 </div>
 
@@ -445,10 +454,21 @@ require_once '../includes/sidebar.php';
                 <input type="hidden" name="expired_on" value="<?= htmlspecialchars($product['expired_on'] ?? ''); ?>">
                 <?php } ?>
 
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Status</label>
+                        <select name="status" class="form-control">
+                            <option value="active" <?= $product['status']=='active'?'selected':''; ?>>Active</option>
+                            <option value="inactive" <?= $product['status']=='inactive'?'selected':''; ?>>Inactive</option>
+                            <option value="hidden" <?= $product['status']=='hidden'?'selected':''; ?>>Hide from list</option>
+                        </select>
+                    </div>
+                </div>
+
             </div>
 
             <?php // Purchase Details: shown while its switch (under Purchase Price) is on. ?>
-            <?= product_purchase_details_fields_html($purchase_details !== null, $purchase_details ?? []); ?>
+            <?= $show_purchase_details ? product_purchase_details_fields_html($purchase_details !== null, $purchase_details ?? []) : ''; ?>
 
             <?php if($show_serial){
                 $serial_existing = [];
@@ -567,7 +587,7 @@ function syncCategoryFields(){
   subCategory.innerHTML='<option value="">'+(subCategories.length?'Select Sub Cat.':'No Sub Cat.')+'</option>';
   subCategories.forEach(name=>{const option=document.createElement('option');option.value=name;option.textContent=name;option.selected=name===current;subCategory.appendChild(option);});
   subCategory.disabled=subCategories.length===0;
-  subCategory.closest('.form-group').classList.toggle('d-none',!hasSubCategories);
+  subCategory.closest('[class*="col-md-"]').classList.toggle('d-none',!hasSubCategories);
   subCategory.dataset.current='';
   fields.innerHTML='';
   wrap.classList.toggle('d-none',variants.length===0);
@@ -626,6 +646,51 @@ category.addEventListener('change',syncCategoryFields);syncCategoryFields();
 })();
 </script>
 <?php } ?>
+<?php // Hide from list: a warning and the admin password before the product is hidden. ?>
+<div class="modal fade" id="hide-product-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2 bg-warning"><h5 class="modal-title"><i class="fas fa-exclamation-triangle mr-1"></i>Hide this product?</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <p class="mb-2"><strong><?= htmlspecialchars($product['product_name']); ?></strong> will not show in any list any more: Products, stock, Create Invoice, Purchase, Partner Shop and the others. Old invoices and purchases keep it.</p>
+                <p class="small text-muted mb-3">To bring it back: Products → Hidden products → Edit → Status Active.</p>
+                <label for="hide-admin-password" class="mb-1">Admin password</label>
+                <input type="password" id="hide-admin-password" class="form-control" autocomplete="current-password">
+                <small id="hide-admin-error" class="text-danger d-none">Enter the admin password.</small>
+            </div>
+            <div class="modal-footer py-2"><button type="button" class="btn btn-secondary" data-dismiss="modal">Cancel</button><button type="button" class="btn btn-danger" id="hide-product-confirm"><i class="fas fa-eye-slash mr-1"></i>Hide product</button></div>
+        </div>
+    </div>
+</div>
+<script>
+// Runs once the page has loaded (jQuery comes with the footer).
+document.addEventListener('DOMContentLoaded', function () {
+    var form = document.getElementById('product-form'), status = form ? form.querySelector('select[name="status"]') : null;
+    if (!form || !status) return;
+    var wasHidden = <?= ($product['status'] ?? '') === 'hidden' ? 'true' : 'false'; ?>, confirmed = false;
+    form.addEventListener('submit', function (event) {
+        if (confirmed || wasHidden || status.value !== 'hidden') return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        document.getElementById('hide-admin-error').classList.add('d-none');
+        document.getElementById('hide-admin-password').value = '';
+        jQuery('#hide-product-modal').modal('show');
+    }, true);
+    jQuery('#hide-product-modal').on('shown.bs.modal', function () { document.getElementById('hide-admin-password').focus(); });
+    var confirmHide = function () {
+        var pass = document.getElementById('hide-admin-password').value;
+        if (pass === '') { document.getElementById('hide-admin-error').classList.remove('d-none'); return; }
+        var field = form.querySelector('input[name="hide_admin_password"]');
+        if (!field) { field = document.createElement('input'); field.type = 'hidden'; field.name = 'hide_admin_password'; form.appendChild(field); }
+        field.value = pass;
+        confirmed = true;
+        jQuery('#hide-product-modal').modal('hide');
+        if (form.requestSubmit) form.requestSubmit(); else form.submit();
+    };
+    document.getElementById('hide-product-confirm').addEventListener('click', confirmHide);
+    document.getElementById('hide-admin-password').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); confirmHide(); } });
+});
+</script>
 <?php // Product Photo: drag & drop a photo onto the box, or choose it as before. ?>
 <script src="<?= htmlspecialchars(app_path('assets/js/file_drop.js') . '?v=' . @filemtime(__DIR__ . '/../assets/js/file_drop.js')); ?>"></script>
 <script>if (window.FileDrop) FileDrop.attach(document.getElementById('product_photo'), { text: 'Drag & drop the product photo here, or choose a file', wrongType: 'Use a JPG, PNG or WEBP photo.' });</script>

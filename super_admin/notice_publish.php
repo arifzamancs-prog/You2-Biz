@@ -30,6 +30,7 @@ $body = $edit['message'] ?? '';
 $show_from = $edit['show_from'] ?? '';
 $show_to = $edit['show_to'] ?? '';
 $image_path = (string)($edit['image_path'] ?? '');
+$video_url = (string)($edit['video_url'] ?? '');
 
 // '' for an empty field, the date for a valid one, false for anything else.
 function system_notice_date_input($value)
@@ -46,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $body = trim((string)($_POST['message'] ?? $body));
     if (isset($_POST['audience'])) $audience = (string)$_POST['audience'];
     if (in_array($action, ['publish', 'update'], true)) {
+        $video_url = trim((string)($_POST['video_url'] ?? ''));
         $show_from = system_notice_date_input($_POST['show_from'] ?? '');
         $show_to = system_notice_date_input($_POST['show_to'] ?? '');
     }
@@ -79,8 +81,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = $photo_error;
     } elseif (in_array($action, ['publish', 'update'], true) && $title === '') {
         $error = 'Title is required.';
-    } elseif (in_array($action, ['publish', 'update'], true) && $body === '' && $image_path === '') {
-        $error = 'Write the notice text or add a photo (or both).';
+    } elseif (in_array($action, ['publish', 'update'], true) && $video_url !== '' && system_notice_youtube_id($video_url) === '') {
+        $error = 'Enter a YouTube video link (for example https://youtu.be/… or https://www.youtube.com/watch?v=…).';
+    } elseif (in_array($action, ['publish', 'update'], true) && $body === '' && $image_path === '' && $video_url === '') {
+        $error = 'Write the notice text, or add a photo or a video.';
     } elseif ($show_from === false || $show_to === false) {
         $error = 'Enter valid From and To dates.';
     } elseif ($show_from !== '' && $show_to !== '' && $show_from > $show_to) {
@@ -108,13 +112,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             if ($action === 'publish') {
                 $image_value = $image_path === '' ? null : $image_path;
-                $stmt = mysqli_prepare($conn, 'INSERT INTO system_notices (audience,title,message,image_path,show_from,show_to) VALUES (?,?,?,?,?,?)');
-                mysqli_stmt_bind_param($stmt, 'ssssss', $audience, $title, $body, $image_value, $from_value, $to_value);
+                $video_value = $video_url === '' ? null : $video_url;
+                $stmt = mysqli_prepare($conn, 'INSERT INTO system_notices (audience,title,message,image_path,video_url,show_from,show_to) VALUES (?,?,?,?,?,?,?)');
+                mysqli_stmt_bind_param($stmt, 'sssssss', $audience, $title, $body, $image_value, $video_value, $from_value, $to_value);
                 $flash = 'Notice published successfully.';
             } elseif ($action === 'update') {
                 $image_value = $image_path === '' ? null : $image_path;
-                $stmt = mysqli_prepare($conn, 'UPDATE system_notices SET audience=?, title=?, message=?, image_path=?, show_from=?, show_to=? WHERE id=?');
-                mysqli_stmt_bind_param($stmt, 'ssssssi', $audience, $title, $body, $image_value, $from_value, $to_value, $id);
+                $video_value = $video_url === '' ? null : $video_url;
+                $stmt = mysqli_prepare($conn, 'UPDATE system_notices SET audience=?, title=?, message=?, image_path=?, video_url=?, show_from=?, show_to=? WHERE id=?');
+                mysqli_stmt_bind_param($stmt, 'sssssssi', $audience, $title, $body, $image_value, $video_value, $from_value, $to_value, $id);
                 $flash = 'Notice updated successfully.';
             } elseif ($action === 'delete') {
                 $stmt = mysqli_prepare($conn, 'DELETE FROM system_notices WHERE id=?');
@@ -154,7 +160,7 @@ require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 ?>
 <div class="row">
- <div class="col-lg-5"><div class="card">
+ <div class="col-lg-4"><div class="card">
   <div class="card-header"><h3 class="card-title"><?= $edit ? 'Edit Notice' : 'Publish Notice' ?></h3></div>
   <form method="post" enctype="multipart/form-data">
    <input type="hidden" name="token" value="<?= htmlspecialchars($token) ?>">
@@ -173,10 +179,10 @@ require_once '../includes/sidebar.php';
        </div>
       <?php endforeach; ?>
      </div>
-     <small class="text-muted d-block mt-1">Login Page: everyone who opens the login page sees it. Admin Login: every company admin sees it once after logging in.</small>
+     <small class="text-muted d-block mt-1">Before Login: everyone who opens the login page sees it. After Login: only company admins see it, once, after logging in (not staff or managers).</small>
     </div>
     <div class="form-group"><label for="noticeTitle">Title</label><input id="noticeTitle" name="title" required maxlength="180" class="form-control" value="<?= htmlspecialchars($title) ?>"></div>
-    <div class="form-group"><label for="noticeMessage">Notice <small class="text-muted">(text, photo, or both)</small></label><textarea id="noticeMessage" name="message" class="form-control" rows="5" placeholder="Notice text (optional when a photo is added)"><?= htmlspecialchars($body) ?></textarea></div>
+    <div class="form-group"><label for="noticeMessage">Notice <small class="text-muted">(text, photo, video, or any of them)</small></label><textarea id="noticeMessage" name="message" class="form-control" rows="5" placeholder="Notice text (optional when a photo or video is added)"><?= htmlspecialchars($body) ?></textarea></div>
     <div class="form-group">
      <label for="noticePhoto">Photo <small class="text-muted">(Optional · JPG, PNG, GIF or WEBP, up to 5 MB)</small></label>
      <label class="notice-drop" id="noticeDrop" for="noticePhoto">
@@ -192,6 +198,7 @@ require_once '../includes/sidebar.php';
       <button type="button" class="btn btn-link btn-sm text-danger p-0 ml-2 d-none" id="noticePhotoClear">Clear chosen photo</button>
      </div>
     </div>
+    <div class="form-group"><label for="noticeVideo">YouTube Video <small class="text-muted">(Optional · paste the video link)</small></label><input type="url" id="noticeVideo" name="video_url" class="form-control" maxlength="255" placeholder="https://youtu.be/… or https://www.youtube.com/watch?v=…" value="<?= htmlspecialchars((string)$video_url) ?>"><small class="text-muted">The video plays inside the notice.</small></div>
     <div class="form-row">
      <div class="form-group col-sm-6 mb-1"><label for="noticeFrom">Show From <small class="text-muted">(Optional)</small></label><input type="date" id="noticeFrom" name="show_from" class="form-control" value="<?= htmlspecialchars((string)$show_from) ?>"></div>
      <div class="form-group col-sm-6 mb-1"><label for="noticeTo">Show To <small class="text-muted">(Optional)</small></label><input type="date" id="noticeTo" name="show_to" class="form-control" value="<?= htmlspecialchars((string)$show_to) ?>"></div>
@@ -204,7 +211,7 @@ require_once '../includes/sidebar.php';
    </div>
   </form>
  </div></div>
- <div class="col-lg-7"><div class="card">
+ <div class="col-lg-8"><div class="card">
   <div class="card-header"><h3 class="card-title">Published Notices</h3></div>
   <div class="card-body table-responsive"><table class="table table-bordered notice-table">
    <thead><tr><th class="notice-sl">SL</th><th class="notice-where">Show On</th><th class="notice-title">Title</th><th class="notice-message">Notice</th><th class="notice-published">Show Dates</th><th class="notice-action">Action</th></tr></thead>
@@ -220,6 +227,7 @@ require_once '../includes/sidebar.php';
      <td><?= htmlspecialchars($row['title']) ?></td>
      <td>
       <?php if (!empty($row['image_path'])): ?><img src="<?= htmlspecialchars(system_notice_image_url($row['image_path'])) ?>" alt="" class="notice-thumb mb-1"><?php endif; ?>
+      <?php if (!empty($row['video_url'])): ?><div class="mb-1"><a href="<?= htmlspecialchars($row['video_url']) ?>" target="_blank" rel="noopener" class="small"><i class="fab fa-youtube text-danger mr-1"></i>Video</a></div><?php endif; ?>
       <?= nl2br(htmlspecialchars($row['message'])) ?>
      </td>
      <td class="small">
@@ -251,7 +259,7 @@ require_once '../includes/sidebar.php';
 </div>
 <style>
 .notice-table { table-layout: fixed; }
-.notice-table .notice-sl { width: 6%; }
+.notice-table .notice-sl { width: 50px; min-width: 50px; white-space: nowrap; }
 .notice-table .notice-where { width: 14%; }
 .notice-table .notice-title { width: 18%; }
 .notice-table .notice-message { width: 34%; }

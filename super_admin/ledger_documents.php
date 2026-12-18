@@ -51,7 +51,7 @@ $e = fn($value) => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
 ?>
 <div class="card">
     <div class="card-header">
-        <h3 class="card-title"><i class="fas fa-paperclip mr-2"></i>Ledger Documents</h3>
+        <h3 class="card-title"><i class="fas fa-paperclip mr-2"></i>Uploaded Ledger Documents</h3>
         <div class="card-tools"><span class="badge badge-info"><?= $enabled_count; ?> compan<?= $enabled_count === 1 ? 'y' : 'ies'; ?> active</span></div>
     </div>
     <div class="card-body">

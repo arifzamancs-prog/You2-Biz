@@ -1949,6 +1949,10 @@ document.addEventListener('DOMContentLoaded', function () {
 .company-switch-item.is-current i,.company-switch-nav-item.is-current i{color:#16a34a}
 .company-switch-item.is-blocked,.company-switch-nav-item.is-blocked{opacity:.55;cursor:not-allowed}
 .company-switch-text{display:flex;flex-direction:column;min-width:0}
+.company-switch-photo{position:relative;flex:0 0 30px;width:30px;height:30px}
+.company-switch-photo img{width:30px;height:30px;border-radius:50%;object-fit:cover;background:#fff;border:1px solid #e5e7eb;display:block}
+.company-switch-photo i{position:absolute;right:-3px;bottom:-3px;width:auto!important;margin:0!important;font-size:12px;color:#16a34a!important;background:#fff;border-radius:50%}
+.company-switch-item,.company-switch-nav-item{align-items:center}
 .company-switch-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .company-switch-meta{font-size:11px;color:#6b7280}
 .company-switch-toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:3100;padding:9px 16px;border-radius:6px;background:#16a34a;color:#fff;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25);transition:opacity .4s;pointer-events:none}

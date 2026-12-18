@@ -5,14 +5,15 @@
  *   admin: shown to each company admin once, on the dashboard after logging in.
  * A notice may have a date range (From / To, either optional): it shows only on those days.
  * Where ranges overlap, one notice of each kind is visible at a time.
- * A notice has text, a photo, or both (the photo shows above the text).
+ * A notice has text, a photo and / or a YouTube video (photo, then video, then text).
  */
 
 function system_notice_audiences()
 {
     return [
-        'login' => 'Login Page',
-        'admin' => 'Admin Login',
+        // Before login: the login page, for everyone. After login: company admins only.
+        'login' => 'Before Login',
+        'admin' => 'After Login',
     ];
 }
 
@@ -38,6 +39,10 @@ function ensure_system_notice_table($conn)
     $photo = $ready ? mysqli_query($conn, "SHOW COLUMNS FROM system_notices LIKE 'image_path'") : false;
     if ($photo && mysqli_num_rows($photo) === 0) {
         mysqli_query($conn, 'ALTER TABLE system_notices ADD COLUMN image_path VARCHAR(255) NULL AFTER message');
+    }
+    $video = $ready ? mysqli_query($conn, "SHOW COLUMNS FROM system_notices LIKE 'video_url'") : false;
+    if ($video && mysqli_num_rows($video) === 0) {
+        mysqli_query($conn, 'ALTER TABLE system_notices ADD COLUMN video_url VARCHAR(255) NULL AFTER image_path');
     }
     return $ready;
 }
@@ -93,13 +98,33 @@ function system_notice_delete_image($image_path)
     if ($file !== '' && is_file(system_notice_upload_dir() . '/' . $file)) @unlink(system_notice_upload_dir() . '/' . $file);
 }
 
-// The notice body for display: its photo (if any) and then its text.
+/*
+ * The YouTube video id (11 letters) of a link: youtube.com/watch?v=…, youtu.be/…, /shorts/…,
+ * /embed/… or /live/…; '' when it is not a YouTube video link.
+ */
+function system_notice_youtube_id($url)
+{
+    $url = trim((string)$url);
+    if ($url === '') return '';
+    if (preg_match('~^(?:https?://)?(?:www\.|m\.|music\.)?(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/|youtube-nocookie\.com/embed/)([A-Za-z0-9_-]{11})~i', $url, $match)) {
+        return $match[1];
+    }
+    return '';
+}
+
+// The notice body for display: its photo (if any), its video (if any) and then its text.
 function system_notice_body_html($notice)
 {
     $html = '';
     $url = system_notice_image_url($notice['image_path'] ?? '');
     if ($url !== '') {
         $html .= '<img src="' . htmlspecialchars($url) . '" alt="' . htmlspecialchars((string)($notice['title'] ?? 'Notice')) . '" class="img-fluid rounded d-block mx-auto mb-2 system-notice-photo" style="max-height:420px">';
+    }
+    // YouTube video: played in the notice (16:9, the width of the notice).
+    $video_id = system_notice_youtube_id($notice['video_url'] ?? '');
+    if ($video_id !== '') {
+        $html .= '<div class="system-notice-video mb-2" style="position:relative;width:100%;padding-top:56.25%;border-radius:6px;overflow:hidden;background:#000">'
+            . '<iframe src="https://www.youtube-nocookie.com/embed/' . $video_id . '?rel=0" title="' . htmlspecialchars((string)($notice['title'] ?? 'Video')) . '" style="position:absolute;inset:0;width:100%;height:100%;border:0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen loading="lazy"></iframe></div>';
     }
     $text = trim((string)($notice['message'] ?? ''));
     if ($text !== '') $html .= '<div>' . nl2br(htmlspecialchars($text)) . '</div>';
@@ -120,7 +145,7 @@ function system_notice_state($notice, $today = null)
 function system_notice_active($conn, $audience)
 {
     if (!($conn instanceof mysqli) || !isset(system_notice_audiences()[$audience]) || !ensure_system_notice_table($conn)) return null;
-    $stmt = mysqli_prepare($conn, "SELECT id, title, message, image_path, published_at FROM system_notices
+    $stmt = mysqli_prepare($conn, "SELECT id, title, message, image_path, video_url, published_at FROM system_notices
         WHERE audience=? AND status='active'
         AND (show_from IS NULL OR show_from <= ?)
         AND (show_to IS NULL OR show_to >= ?)

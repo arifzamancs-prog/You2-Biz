@@ -79,6 +79,7 @@ $products = mysqli_query(
      LEFT JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id
 
      WHERE p.user_id='$user_id'" . restaurant_catalog_scope_sql($conn, 'p', true) . "
+     AND (COALESCE(p.status,'active')<>'hidden' OR p.id IN (SELECT product_id FROM purchase_items WHERE purchase_id=" . (int)$purchase_id . "))
 
      ORDER BY product_name"
 

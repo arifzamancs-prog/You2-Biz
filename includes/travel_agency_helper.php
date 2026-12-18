@@ -31,7 +31,8 @@ function company_menu_label($label)
 // Booking & Invoice menu of a travel company: the travel booking pages.
 function travel_booking_menu_items()
 {
-    return [
+    require_once __DIR__ . '/sms_helper.php';
+    $items = [
         ['href' => app_path('travel/booking_create.php'), 'label' => 'New Booking'],
         ['href' => app_path('travel/bookings.php'), 'label' => 'Booking List'],
         ['href' => app_path('travel/receive_payment.php'), 'label' => 'Receive Payment'],
@@ -41,6 +42,9 @@ function travel_booking_menu_items()
         ['href' => app_path('travel/commissions.php'), 'label' => 'Agent Commission'],
         ['href' => app_path('travel/reminders.php'), 'label' => 'SMS Reminders'],
     ];
+    // SMS Reminders leaves the menu while company SMS is off (includes/sms_helper.php).
+    if (!company_sms_enabled()) array_pop($items);
+    return $items;
 }
 
 // Service & Category is the travel company's list of services.

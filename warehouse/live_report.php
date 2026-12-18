@@ -60,7 +60,7 @@ if (isset($_GET['ajax'])) {
         $filter_sub_category = trim((string)($_GET['sub_category'] ?? ''));
         $filter_product = max(0, (int)($_GET['product'] ?? 0));
         $product_join = "JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id";
-        $base_where = "p.user_id={$company_id} AND c.category_type='stock_product'";
+        $base_where = "p.user_id={$company_id} AND c.category_type='stock_product' AND COALESCE(p.status,'active')<>'hidden'";
         $product_where = $base_where;
         if ($filter_category) $product_where .= " AND p.category_id={$filter_category}";
         if ($filter_sub_category !== '') $product_where .= " AND p.sub_category='" . mysqli_real_escape_string($conn, $filter_sub_category) . "'";

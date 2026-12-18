@@ -113,7 +113,7 @@ $stock = mysqli_query($conn, "SELECT p.id AS product_id,p.product_name,p.sku,p.p
     FROM products p INNER JOIN product_categories c ON c.id=p.category_id
     INNER JOIN branches b ON b.user_id=p.user_id
     LEFT JOIN stock_batches sb ON sb.product_id=p.id AND sb.user_id=p.user_id AND sb.branch_id=b.id
-    WHERE p.user_id={$company_id} AND c.category_type='stock_product' {$scope_sql}
+    WHERE p.user_id={$company_id} AND c.category_type='stock_product' AND COALESCE(p.status,'active')<>'hidden' {$scope_sql}
     GROUP BY p.id,p.product_name,p.sku,p.photo_path,p.sale_price,p.category_id,p.sub_category,p.user_id,b.id,b.branch_name,b.is_head_office
     HAVING quantity<>0 OR reserved<>0
     ORDER BY b.is_head_office DESC,b.branch_name,p.product_name");
@@ -145,7 +145,7 @@ $product_load_all = ($_GET['product_load'] ?? '') === 'all';
 $product_search_sql = $product_deep_search !== '' ? ' AND (p.product_name LIKE ? OR p.sku LIKE ? OR c.category_name LIKE ? OR p.sub_category LIKE ?)' : '';
 // The Product List section is hidden, so skip loading its rows.
 $product_limit_sql = ' LIMIT 0';
-$setup_product_total = (int)mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS total FROM products WHERE user_id={$company_id}"))['total'];
+$setup_product_total = (int)mysqli_fetch_assoc(mysqli_query($conn, "SELECT COUNT(*) AS total FROM products WHERE user_id={$company_id} AND COALESCE(status,'active')<>'hidden'"))['total'];
 $setup_product_stmt = mysqli_prepare($conn, "SELECT p.id,p.product_name,p.sku,p.photo_path,p.purchase_price,p.sale_price,p.status,c.category_name,
     (SELECT COALESCE(SUM(sb.remaining_quantity),0) FROM stock_batches sb WHERE sb.user_id=p.user_id AND sb.product_id=p.id AND sb.branch_id={$warehouse_id}) AS warehouse_stock,
     (SELECT COALESCE(SUM(sb.remaining_quantity),0) FROM stock_batches sb WHERE sb.user_id=p.user_id AND sb.product_id=p.id) AS total_stock,
@@ -155,7 +155,7 @@ $setup_product_stmt = mysqli_prepare($conn, "SELECT p.id,p.product_name,p.sku,p.
         (SELECT COALESCE(SUM(d.damaged_quantity),0) FROM stock_distributions d WHERE d.user_id=p.user_id AND d.product_id=p.id AND d.status='accepted')
         - (SELECT COALESCE(SUM(dr.quantity),0) FROM stock_damage_returns dr WHERE dr.user_id=p.user_id AND dr.product_id=p.id AND dr.status IN ('accepted','dump_pending','dumped'))
     ) AS damaged_quantity
-    FROM products p LEFT JOIN product_categories c ON c.id=p.category_id WHERE p.user_id={$company_id}{$product_search_sql} ORDER BY p.id DESC{$product_limit_sql}");
+    FROM products p LEFT JOIN product_categories c ON c.id=p.category_id WHERE p.user_id={$company_id} AND COALESCE(p.status,'active')<>'hidden'{$product_search_sql} ORDER BY p.id DESC{$product_limit_sql}");
 if ($product_deep_search !== '') {
     $product_search_like = '%' . $product_deep_search . '%';
     mysqli_stmt_bind_param($setup_product_stmt, 'ssss', $product_search_like, $product_search_like, $product_search_like, $product_search_like);

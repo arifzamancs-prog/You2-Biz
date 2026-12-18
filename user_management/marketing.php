@@ -53,30 +53,29 @@ function marketing_fetch_recipients($conn, $sql, $types, $params)
     return $rows;
 }
 
-$recipient_groups = [
-    'customer' => marketing_fetch_recipients(
-        $conn,
-        "SELECT id, customer_name AS name, phone
-         FROM customers
-         WHERE user_id=?
-         AND status='active'
-         ORDER BY customer_name ASC",
-        "i",
-        [$user_id]
-    ),
-    'supplier' => marketing_fetch_recipients(
-        $conn,
-        "SELECT id, supplier_name AS name, phone
-         FROM suppliers
-         WHERE user_id=?
-         AND status='active'
-         ORDER BY supplier_name ASC",
-        "i",
-        [$user_id]
-    ),
-];
-
-$recipient_type = $_POST['recipient_type'] ?? 'customer';
+// Super Admin marketing: the subscriber companies (their admin phone), all of them or by
+// subscription: Trial (trial not ended yet), Active (on a plan), Expired (expired, or a trial past
+// its expiry date) — the same groups as the Subscription page's cards.
+$subscriber_groups = ['all' => [], 'trial' => [], 'active' => [], 'expired' => []];
+$subscriber_result = mysqli_query($conn, "SELECT id, name, phone, subscription_status, subscription_expires_at FROM users WHERE role='admin' ORDER BY name ASC, id ASC");
+while ($subscriber_result && ($subscriber = mysqli_fetch_assoc($subscriber_result))) {
+    if (!marketing_valid_phone($subscriber['phone'] ?? '')) continue;
+    $plan_status = strtolower(trim((string)($subscriber['subscription_status'] ?? '')));
+    if ($plan_status === '') $plan_status = 'trial';
+    $past_expiry = !empty($subscriber['subscription_expires_at']) && substr((string)$subscriber['subscription_expires_at'], 0, 10) < date('Y-m-d');
+    $row = ['id' => (int)$subscriber['id'], 'name' => (string)$subscriber['name'], 'phone' => (string)$subscriber['phone']];
+    $subscriber_groups['all'][] = $row;
+    if ($plan_status === 'active') {
+        $subscriber_groups['active'][] = $row;
+    } elseif ($plan_status === 'expired' || ($plan_status === 'trial' && $past_expiry)) {
+        $subscriber_groups['expired'][] = $row;
+    } elseif ($plan_status === 'trial') {
+        $subscriber_groups['trial'][] = $row;
+    }
+}
+$recipient_groups = $subscriber_groups;
+$recipient_labels = ['all' => 'All subscribers', 'trial' => 'Trial', 'active' => 'Active', 'expired' => 'Expired'];
+$recipient_type = $_POST['recipient_type'] ?? 'all';
 $send_mode = $_POST['send_mode'] ?? 'group';
 $sms_body = trim($_POST['sms_body'] ?? '');
 $selected_recipient_ids = array_map(
@@ -88,7 +87,7 @@ $sms_quota = sms_get_user_quota($conn, $user_id);
 $recent_sms_history = [];
 
 if(!isset($recipient_groups[$recipient_type])){
-    $recipient_type = 'customer';
+    $recipient_type = 'all';
 }
 
 if(!in_array($send_mode, ['manual', 'group'], true)){
@@ -115,7 +114,8 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         if(empty($recipients)){
             $message = 'No recipient selected.';
             $message_type = 'danger';
-        }elseif((count($recipients) * $sms_parts_per_recipient) > (int)$sms_quota['remaining']){
+        }elseif(false){
+            // The Super Admin's own marketing has no SMS quota.
             $message = 'SMS quota exceeded. This message needs ' . (count($recipients) * $sms_parts_per_recipient) . ' SMS from your quota. You can send ' . (int)$sms_quota['remaining'] . ' more SMS. ' . subscription_support_message();
             $message_type = 'danger';
         }else{
@@ -126,10 +126,6 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
             $failed_count = (int)$send_result['failed'];
             $actual_sms_count = $sent_count * $sms_parts_per_recipient;
 
-            if($actual_sms_count > 0){
-                sms_consume_user_quota($conn, $user_id, $actual_sms_count);
-                $sms_quota = sms_get_user_quota($conn, $user_id);
-            }
 
             sms_record_history(
                 $conn,
@@ -144,7 +140,7 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
             );
 
             if($send_result['success']){
-                $message = 'Recipients sent: ' . $sent_count . ', failed: ' . $failed_count . '. SMS quota used: ' . $actual_sms_count . '.';
+                $message = 'Recipients sent: ' . $sent_count . ', failed: ' . $failed_count . '. SMS used: ' . $actual_sms_count . '.';
                 $message_type = $failed_count > 0 ? 'warning' : 'success';
             }else{
                 $message = 'SMS sending failed. ' . $send_result['error'];
@@ -225,10 +221,11 @@ require_once '../includes/sidebar.php';
             <div class="row">
                 <div class="col-md-4">
                     <div class="form-group">
-                        <label>Recipient Type</label>
+                        <label>Select Recipient</label>
                         <select name="recipient_type" id="recipient_type" class="form-control">
-                            <option value="customer" <?= $recipient_type === 'customer' ? 'selected' : ''; ?>>Customer</option>
-                            <option value="supplier" <?= $recipient_type === 'supplier' ? 'selected' : ''; ?>>Supplier</option>
+                            <?php foreach ($recipient_labels as $group_key => $group_label) { ?>
+                            <option value="<?= $group_key; ?>" <?= $recipient_type === $group_key ? 'selected' : ''; ?>><?= htmlspecialchars($group_label); ?> (<?= count($recipient_groups[$group_key]); ?>)</option>
+                            <?php } ?>
                         </select>
                     </div>
                 </div>
@@ -255,14 +252,8 @@ require_once '../includes/sidebar.php';
                                 <strong id="sms_quota_needed">0</strong>
                             </div>
                             <div>
-                                Reserved:
-                                <strong><?= (int)$sms_quota['total']; ?></strong>
-                                |
-                                Done:
-                                <strong><?= (int)$sms_quota['used']; ?></strong>
-                                |
-                                Can Send:
-                                <strong id="sms_quota_remaining"><?= (int)$sms_quota['remaining']; ?></strong>
+                                Can Send: <strong>No limit</strong> <small class="text-muted">(Super Admin)</small>
+                                <span id="sms_quota_remaining" class="d-none">999999999</span>
                             </div>
                         </div>
                     </div>
@@ -295,7 +286,6 @@ require_once '../includes/sidebar.php';
                                     class="custom-control-label"
                                     for="recipient_<?= htmlspecialchars($group_key); ?>_<?= (int)$recipient['id']; ?>">
                                     <?= htmlspecialchars($recipient['name']); ?>
-                                    (<?= htmlspecialchars($recipient['phone']); ?>)
                                 </label>
                             </div>
                         <?php } ?>

@@ -73,7 +73,7 @@ function company_group_super_admin_set($conn, $company_id, $on)
 // The Super Admin as the "mother" of its switch list (id 0).
 function company_group_super_admin_row()
 {
-    return ['id' => 0, 'name' => defined('SUPER_ADMIN_NAME') ? SUPER_ADMIN_NAME : 'Super Admin', 'status' => 'active', 'company_type' => '', '_super_admin' => true];
+    return ['id' => 0, 'name' => defined('SUPER_ADMIN_NAME') ? SUPER_ADMIN_NAME : 'Super Admin', 'status' => 'active', 'company_type' => '', 'avatar' => defined('SUPER_ADMIN_PROFILE_AVATAR') ? SUPER_ADMIN_PROFILE_AVATAR : '', '_super_admin' => true];
 }
 
 function company_group_company($conn, $company_id)
@@ -335,6 +335,16 @@ function company_group_super_admin_resume($conn)
     return $ok;
 }
 
+// A profile photo file (uploads/avatars) as a URL; the default You2 Biz logo when there is none.
+function company_group_avatar_url($file)
+{
+    $file = basename(trim((string)$file));
+    if ($file !== '' && is_file(dirname(__DIR__) . '/uploads/avatars/' . $file)) {
+        return app_path('uploads/avatars/' . rawurlencode($file));
+    }
+    return app_path('uploads/avatars/you2biz.png');
+}
+
 // The group's companies as switch buttons (sidebar company name and the navbar menu).
 if (!function_exists('company_group_menu_items')) {
 function company_group_menu_items($conn, $group, $item_class = 'company-switch-item')
@@ -352,14 +362,16 @@ function company_group_menu_items($conn, $group, $item_class = 'company-switch-i
         $label = '<span class="company-switch-name">' . htmlspecialchars((string)$company['name']) . '</span>'
             . '<small class="company-switch-meta">' . htmlspecialchars(!empty($company['_super_admin']) ? 'Super Admin' : (!empty($company['_mother']) ? 'Mother company' : ($type !== '' ? $type : 'Company'))) . ($reason !== '' ? ' · ' . htmlspecialchars($reason) : '') . '</small>';
         $icon = $current ? 'fas fa-check-circle' : (!empty($company['_super_admin']) ? 'fas fa-user-shield' : (!empty($company['_mother']) ? 'fas fa-home' : 'far fa-building'));
+        // The company's profile photo (the default logo when it has none); a tick on the open one.
+        $photo = '<span class="company-switch-photo"><img src="' . htmlspecialchars(company_group_avatar_url($company['avatar'] ?? '')) . '" alt="">' . ($current ? '<i class="fas fa-check-circle"></i>' : '') . '</span>';
         if ($current || $reason !== '') {
-            $html .= '<div class="' . $item_class . ($current ? ' is-current' : ' is-blocked') . '"><i class="' . $icon . '"></i><span class="company-switch-text">' . $label . '</span></div>';
+            $html .= '<div class="' . $item_class . ($current ? ' is-current' : ' is-blocked') . '">' . $photo . '<span class="company-switch-text">' . $label . '</span></div>';
             continue;
         }
         $html .= '<form method="post" action="' . htmlspecialchars($action) . '" class="m-0">'
             . '<input type="hidden" name="csrf" value="' . htmlspecialchars($csrf) . '">'
             . '<input type="hidden" name="company_id" value="' . $id . '">'
-            . '<button type="submit" class="' . $item_class . '"><i class="' . $icon . '"></i><span class="company-switch-text">' . $label . '</span></button></form>';
+            . '<button type="submit" class="' . $item_class . '">' . $photo . '<span class="company-switch-text">' . $label . '</span></button></form>';
     }
     return $html;
 }

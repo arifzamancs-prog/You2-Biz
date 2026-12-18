@@ -503,3 +503,10 @@ function sms_record_history($conn, $user_id, $recipient_type, $send_mode, $recip
 
     return mysqli_stmt_execute($stmt);
 }
+
+// Company SMS (a company admin sending SMS to its clients, e.g. Travel reminders and visa
+// updates) is turned off: SMS goes only from the Super Admin (Marketing) and the system (signup…).
+function company_sms_enabled()
+{
+    return false;
+}
