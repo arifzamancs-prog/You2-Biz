@@ -156,7 +156,9 @@ function invoice_pad_clean_stamps($list)
     }
     // hline_off / scm_off / sign1-3_off / to_*_off: the line under the header, the SCM Name box, a
     // signature (with its line), the Name / Phone / Address line of the Deliver To box, removed with ×.
-    foreach (['hline', 'scm', 'sign1', 'sign2', 'sign3', 'to_name', 'to_phone', 'to_address'] as $key) {
+    // bt_*: a line of the invoice's Bill To box (PO Name, PO No, PR No, Phone, Address); status: the
+    // Paid / Due badge.
+    foreach (['hline', 'scm', 'sign1', 'sign2', 'sign3', 'to_name', 'to_phone', 'to_address', 'bt_po_name', 'bt_po_no', 'bt_pr_no', 'bt_phone', 'bt_address', 'status'] as $key) {
         if (!empty($list[$key . '_off'])) {
             $clean[$key . '_off'] = 1;
         }

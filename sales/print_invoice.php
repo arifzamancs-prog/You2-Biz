@@ -1479,18 +1479,19 @@ window.addEventListener('load', function () {
             unset($bill_challan_lines['SCM Name']);
             $bill_challan_after = array_diff_key($bill_challan_lines, array_flip(['PO Name', 'PO No', 'PR No']));
             foreach(array_diff_key($bill_challan_lines, $bill_challan_after) as $challan_label => $challan_value){ ?>
-            <div class="line">
+            <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_' . strtolower(str_replace(' ', '_', $challan_label))); ?>>
                 <span class="label"><?= htmlspecialchars($challan_label); ?></span>
                 <span class="value"><?= htmlspecialchars($challan_value); ?></span>
             </div>
             <?php } ?>
 
-            <div class="line">
+            <?php // PO Name / PO No / PR No, Phone, Address: each removable with × (Move Objects). ?>
+            <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_phone'); ?>>
                 <span class="label">Phone</span>
                 <span class="value"><?= htmlspecialchars((string)($invoice['phone'] ?? '')); ?></span>
             </div>
 
-            <div class="line">
+            <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_address'); ?>>
                 <span class="label">Address</span>
                 <span class="value"><?= htmlspecialchars((string)($invoice['address'] ?? '')); ?></span>
             </div>
@@ -1511,7 +1512,7 @@ window.addEventListener('load', function () {
             </div>
             <?php } ?>
             <?php if(!$is_eshop_invoice){ ?>
-            <span class="status <?= $status_class[$invoice['payment_status']] ?? 'status-due'; ?>"<?= $invoice_part_style('status'); ?>>
+            <span class="status <?= $status_class[$invoice['payment_status']] ?? 'status-due'; ?>"<?= $invoice_part_style('status'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'status'); ?>>
                 <?= $status_label[$invoice['payment_status']] ?? 'Due'; ?>
             </span>
             <?php } ?>
