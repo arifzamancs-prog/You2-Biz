@@ -1589,36 +1589,37 @@ window.addEventListener('load', function () {
             </table>
         </div>
         <?php } ?>
+        <?php // Each row (Net Amount, Previous Due, Total, Paid / Received, Return, Due…) removable with × (Move Objects). ?>
         <table>
-            <tr<?= $is_eshop_invoice ? ' class="grand"' : ''; ?>>
+            <tr<?= $is_eshop_invoice ? ' class="grand"' : ''; ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_net'); ?>>
                 <td><?= $is_eshop_invoice ? 'Total' : 'Net Amount'; ?></td>
                 <td class="text-right">BDT <?= number_format($sale_amount,2); ?></td>
             </tr>
             <?php if($show_balance_context_line){ ?>
-            <tr>
+            <tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_prev'); ?>>
                 <td><?= htmlspecialchars($balance_context_label); ?></td>
                 <td class="text-right">BDT <?= number_format($balance_context_amount,2); ?></td>
             </tr>
             <?php if($show_due_total_line){ ?>
-            <tr>
+            <tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_total'); ?>>
                 <td><?= htmlspecialchars($sale_with_previous_due_label); ?></td>
                 <td class="text-right">BDT <?= number_format($sale_with_previous_due_display,2); ?></td>
             </tr>
             <?php } ?>
             <?php } ?>
-            <?php if(!$is_eshop_invoice && $cash_box_received !== null){ ?><tr>
+            <?php if(!$is_eshop_invoice && $cash_box_received !== null){ ?><tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_received'); ?>>
                 <td>Received</td>
                 <td class="text-right">BDT <?= number_format($cash_box_received,2); ?></td>
             </tr>
-            <tr>
+            <tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_return'); ?>>
                 <td>Return</td>
                 <td class="text-right">BDT <?= number_format($cash_box_return,2); ?></td>
-            </tr><?php }elseif(!$is_eshop_invoice){ ?><tr>
+            </tr><?php }elseif(!$is_eshop_invoice){ ?><tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_paid'); ?>>
                 <td>Paid</td>
                 <td class="text-right">BDT <?= number_format($cash_paid_amount,2); ?></td>
             </tr><?php } ?><?php if(!$is_eshop_invoice){ ?>
             <?php if($show_balance_line){ ?>
-            <tr class="grand">
+            <tr class="grand"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_due'); ?>>
                 <td><?= htmlspecialchars($total_balance_label); ?></td>
                 <td class="text-right">BDT <?= number_format($total_balance_display,2); ?></td>
             </tr>

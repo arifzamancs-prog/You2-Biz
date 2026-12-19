@@ -188,6 +188,8 @@ button.inv-btn:disabled{opacity:.5;cursor:default}
 /* Removed Bill To lines and the status badge keep their own layout while shown faded. */
 .page.arranging .line[data-remove][data-off]{display:flex !important}
 .page.arranging span[data-remove][data-off]{display:inline-block !important}
+.page.arranging tr[data-remove][data-off]{display:table-row !important}
+tr[data-remove]{position:relative}
 .page.arranging .inv-heading-off{display:block !important;opacity:.35;text-decoration:line-through}
 .page.arranging .inv-heading-off ~ [data-heading-part]{display:revert !important;opacity:.35;text-decoration:line-through}
 .inv-heading-tool{display:none;position:absolute;top:-9px;right:-12px;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#dc2626;color:#fff;font:bold 12px/1 Arial,sans-serif;cursor:pointer;z-index:5;text-decoration:none}
