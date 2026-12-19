@@ -187,8 +187,8 @@ $bill_lines = [
 
 <div class="print-end">
     <section class="bill-sign">
-        <div class="bill-sign-left"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign1'); ?>>Received By</div>
-        <div class="bill-sign-right"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign2'); ?>>Authorised Signature and Company Seal</div>
+        <div class="bill-sign-left"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign1'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sign1'); ?>>Received By</div>
+        <div class="bill-sign-right"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign2'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sign2'); ?>>Authorised Signature and Company Seal</div>
     </section>
     <div class="bill-powered"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'powered'); ?>><?= printing_powered_by_html(); ?></div>
 </div>

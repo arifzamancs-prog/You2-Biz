@@ -154,8 +154,9 @@ function invoice_pad_clean_stamps($list)
     if (!empty($list['heading_off'])) {
         $clean['heading_off'] = 1;
     }
-    // hline_off / scm_off: the line under the header, the SCM Name box, removed with ×.
-    foreach (['hline', 'scm'] as $key) {
+    // hline_off / scm_off / sign1-3_off: the line under the header, the SCM Name box, a signature
+    // (with its line), removed with ×.
+    foreach (['hline', 'scm', 'sign1', 'sign2', 'sign3'] as $key) {
         if (!empty($list[$key . '_off'])) {
             $clean[$key . '_off'] = 1;
         }

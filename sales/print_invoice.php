@@ -1656,8 +1656,8 @@ window.addEventListener('load', function () {
 
     <div class="print-end">
     <section class="signatures">
-        <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign1'); ?>>Customer Signature</div>
-        <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign2'); ?>>Authorized Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign1'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sign1'); ?>>Customer Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign2'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sign2'); ?>>Authorized Signature</div>
     </section>
 
     <?= print_promo_html($conn); ?>

@@ -128,6 +128,9 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
 .inv-box-text p{margin:0}
 .inv-heading-off{display:none !important}
 [data-remove][data-off]{display:none !important}
+/* A removed signature keeps its place (only hidden), so the others stay where they are. */
+[data-remove^="sign"][data-off]{display:block !important;visibility:hidden}
+.page.arranging [data-remove^="sign"][data-off]{visibility:visible}
 /* With the heading go its number, reference and barcode (data-heading-part); the date stays. */
 .inv-heading-off ~ [data-heading-part]{display:none !important}
 @media print{

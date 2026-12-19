@@ -57,6 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'po_name' => $_POST['po_name'] ?? '',
         'po_no' => $_POST['po_no'] ?? '',
         'pr_no' => $_POST['pr_no'] ?? '',
+        'contact_name' => $_POST['contact_name'] ?? '',
         'notes' => $_POST['notes'] ?? '',
         'invoice_id' => (int)($_POST['invoice_id'] ?? 0),
         'items' => $items,
@@ -208,7 +209,11 @@ require_once '../includes/sidebar.php';
                     </div>
                 </div>
             </div>
-                <?php } else { // Challan: Company, Company Name, PO Name, PO No, PR No, Company Address; then Delivery Address, Phone, SCM Name, Date, Scan. ?>
+                <?php } else { // Challan: Company, Company Name, Company Address, PO Name, PO No, PR No; then Delivery Address, Name, Phone, SCM Name, Date, Scan. ?>
+                <div class="col-md-4 form-group">
+                    <label>Company Address</label>
+                    <textarea name="customer_address" id="sd-address" class="form-control" rows="1"><?= htmlspecialchars((string)($form['customer_address'] ?? '')); ?></textarea>
+                </div>
                 <div class="col-md-1 form-group">
                     <label>PO Name</label>
                     <input type="text" name="po_name" class="form-control" maxlength="100" value="<?= htmlspecialchars((string)($form['po_name'] ?? '')); ?>">
@@ -221,15 +226,15 @@ require_once '../includes/sidebar.php';
                     <label>PR No</label>
                     <input type="text" name="pr_no" class="form-control" maxlength="100" value="<?= htmlspecialchars((string)($form['pr_no'] ?? '')); ?>">
                 </div>
-                <div class="col-md-4 form-group">
-                    <label>Company Address</label>
-                    <textarea name="customer_address" id="sd-address" class="form-control" rows="1"><?= htmlspecialchars((string)($form['customer_address'] ?? '')); ?></textarea>
-                </div>
             </div>
             <div class="row">
-                <div class="col-md-3 form-group">
+                <div class="col-md-2 form-group">
                     <label>Delivery Address</label>
                     <textarea name="delivery_address" class="form-control" rows="1" placeholder="Same as company address if empty"><?= htmlspecialchars((string)($form['delivery_address'] ?? '')); ?></textarea>
+                </div>
+                <div class="col-md-2 form-group">
+                    <label>Name</label>
+                    <input type="text" name="contact_name" class="form-control" maxlength="190" value="<?= htmlspecialchars((string)($form['contact_name'] ?? '')); ?>">
                 </div>
                 <div class="col-md-2 form-group">
                     <label>Phone</label>
@@ -243,7 +248,7 @@ require_once '../includes/sidebar.php';
                     <label>Date</label>
                     <input type="date" name="doc_date" class="form-control" value="<?= htmlspecialchars((string)($form['doc_date'] ?? date('Y-m-d'))); ?>" required>
                 </div>
-                <div class="col-md-3 form-group">
+                <div class="col-md-2 form-group">
                     <label>Scan</label>
                     <div class="input-group">
                         <div class="input-group-prepend"><span class="input-group-text"><i class="fas fa-barcode"></i></span></div>

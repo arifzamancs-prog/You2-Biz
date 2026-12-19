@@ -92,6 +92,9 @@ function ensure_sales_document_tables($conn)
         $result = mysqli_query($conn, "SHOW COLUMNS FROM sales_documents LIKE '{$column}'");
         if ($result && mysqli_num_rows($result) === 0) mysqli_query($conn, "ALTER TABLE sales_documents ADD COLUMN {$column} VARCHAR(100) NOT NULL DEFAULT '' AFTER vehicle");
     }
+    // Delivery Challan: the receiver's Name (printed as "Name: …" under PR No).
+    $result = mysqli_query($conn, "SHOW COLUMNS FROM sales_documents LIKE 'contact_name'");
+    if ($result && mysqli_num_rows($result) === 0) mysqli_query($conn, "ALTER TABLE sales_documents ADD COLUMN contact_name VARCHAR(190) NOT NULL DEFAULT '' AFTER pr_no");
 }
 
 // The invoice charges a quotation offers: active, shown on invoices, on the invoice total.
@@ -225,6 +228,7 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
     $po_no = $type === 'challan' ? mb_substr(trim((string)($data['po_no'] ?? '')), 0, 100) : '';
     // PR No: on both (a quotation has it too); PO Name / PO No only on the challan.
     $pr_no = mb_substr(trim((string)($data['pr_no'] ?? '')), 0, 100);
+    $contact_name = $type === 'challan' ? mb_substr(trim((string)($data['contact_name'] ?? '')), 0, 190) : '';
     $notes = trim((string)($data['notes'] ?? ''));
     $invoice_id = (int)($data['invoice_id'] ?? 0);
     $actor_id = (int)($_SESSION['login_user_id'] ?? $user_id);
@@ -236,17 +240,17 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
             $existing = sales_document_get($conn, $user_id, $id);
             if (!$existing) throw new RuntimeException('Document not found.');
             $type = $existing['doc_type'];
-            $stmt = mysqli_prepare($conn, 'UPDATE sales_documents SET doc_date=?, customer_id=?, customer_name=?, customer_phone=?, customer_address=?, delivery_address=?, valid_until=?, vehicle=?, po_name=?, po_no=?, pr_no=?, notes=?, subtotal=?, discount_total=?, grand_total=? WHERE id=? AND user_id=?');
-            mysqli_stmt_bind_param($stmt, 'sissssssssssdddii', $date, $customer_id, $name, $phone, $address, $delivery, $valid_until, $vehicle, $po_name, $po_no, $pr_no, $notes, $subtotal, $discount_total, $grand_total, $id, $user_id);
+            $stmt = mysqli_prepare($conn, 'UPDATE sales_documents SET doc_date=?, customer_id=?, customer_name=?, customer_phone=?, customer_address=?, delivery_address=?, valid_until=?, vehicle=?, po_name=?, po_no=?, pr_no=?, contact_name=?, notes=?, subtotal=?, discount_total=?, grand_total=? WHERE id=? AND user_id=?');
+            mysqli_stmt_bind_param($stmt, 'sisssssssssssdddii', $date, $customer_id, $name, $phone, $address, $delivery, $valid_until, $vehicle, $po_name, $po_no, $pr_no, $contact_name, $notes, $subtotal, $discount_total, $grand_total, $id, $user_id);
             mysqli_stmt_execute($stmt);
             mysqli_query($conn, 'DELETE FROM sales_document_items WHERE document_id=' . $id);
         } else {
             // A number taken at the same moment by someone else: try the next one.
             for ($try = 0; $try < 5; $try++) {
                 $doc_no = sales_document_next_no($conn, $user_id, $type);
-                $stmt = mysqli_prepare($conn, 'INSERT INTO sales_documents (user_id, branch_id, doc_type, doc_no, doc_date, customer_id, customer_name, customer_phone, customer_address, delivery_address, valid_until, vehicle, po_name, po_no, pr_no, notes, subtotal, discount_total, grand_total, invoice_id, created_by_user_id, created_by_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+                $stmt = mysqli_prepare($conn, 'INSERT INTO sales_documents (user_id, branch_id, doc_type, doc_no, doc_date, customer_id, customer_name, customer_phone, customer_address, delivery_address, valid_until, vehicle, po_name, po_no, pr_no, contact_name, notes, subtotal, discount_total, grand_total, invoice_id, created_by_user_id, created_by_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
                 $branch = (int)$branch_id;
-                mysqli_stmt_bind_param($stmt, 'iisssissssssssssdddiis', $user_id, $branch, $type, $doc_no, $date, $customer_id, $name, $phone, $address, $delivery, $valid_until, $vehicle, $po_name, $po_no, $pr_no, $notes, $subtotal, $discount_total, $grand_total, $invoice_id, $actor_id, $actor_name);
+                mysqli_stmt_bind_param($stmt, 'iisssisssssssssssdddiis', $user_id, $branch, $type, $doc_no, $date, $customer_id, $name, $phone, $address, $delivery, $valid_until, $vehicle, $po_name, $po_no, $pr_no, $contact_name, $notes, $subtotal, $discount_total, $grand_total, $invoice_id, $actor_id, $actor_name);
                 try {
                     mysqli_stmt_execute($stmt);
                     break;

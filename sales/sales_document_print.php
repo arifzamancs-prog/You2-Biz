@@ -168,12 +168,12 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
             <?php } ?>
             <?php if (!$is_quotation) {
                 // Challan, under the company name: PO Name, PO No, PR No (only the filled ones); then
-                // "Name:" with no value (written by hand), only when one of them is there.
+                // "Name: …" (the Name box of the form), when it is filled or one of them is there.
                 $challan_refs = array_filter(['PO Name' => trim((string)($doc['po_name'] ?? '')), 'PO No' => trim((string)($doc['po_no'] ?? '')), 'PR No' => trim((string)($doc['pr_no'] ?? ''))], fn($value) => $value !== '');
                 foreach ($challan_refs as $ref_label => $ref_value) { ?>
             <div><?= htmlspecialchars($ref_label); ?>: <?= htmlspecialchars($ref_value); ?></div>
-            <?php } if ($challan_refs) { ?>
-            <div>Name:</div>
+            <?php } $challan_contact = trim((string)($doc['contact_name'] ?? '')); if ($challan_refs || $challan_contact !== '') { ?>
+            <div>Name: <?= htmlspecialchars($challan_contact); ?></div>
             <?php } } ?>
             <?php if ($doc['customer_phone'] !== '') { ?><div>Phone: <?= htmlspecialchars($doc['customer_phone']); ?></div><?php } ?>
             <?php if (trim((string)($is_quotation ? $doc['customer_address'] : $delivery)) !== '') { ?><div>Address: <?= nl2br(htmlspecialchars(trim((string)($is_quotation ? $doc['customer_address'] : $delivery)))); ?></div><?php } ?>
@@ -242,9 +242,9 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
     <div class="print-end">
     <div class="sign">
         <?php if ($is_quotation) { ?>
-            <div<?= invoice_pad_ui_part_attr($pad_ui, 'sign1'); ?>>Company Signature</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign2'); ?>>Authorized Signature</div>
+            <div<?= invoice_pad_ui_part_attr($pad_ui, 'sign1'); ?><?= invoice_pad_ui_remove_attr($pad_ui, 'sign1'); ?>>Company Signature</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign2'); ?><?= invoice_pad_ui_remove_attr($pad_ui, 'sign2'); ?>>Authorized Signature</div>
         <?php } else { ?>
-            <div<?= invoice_pad_ui_part_attr($pad_ui, 'sign1'); ?>>Received By</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign2'); ?>>Delivered By</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign3'); ?>>Authorized Signature</div>
+            <div<?= invoice_pad_ui_part_attr($pad_ui, 'sign1'); ?><?= invoice_pad_ui_remove_attr($pad_ui, 'sign1'); ?>>Received By</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign2'); ?><?= invoice_pad_ui_remove_attr($pad_ui, 'sign2'); ?>>Delivered By</div><div<?= invoice_pad_ui_part_attr($pad_ui, 'sign3'); ?><?= invoice_pad_ui_remove_attr($pad_ui, 'sign3'); ?>>Authorized Signature</div>
         <?php } ?>
     </div>
     <div class="powered"<?= invoice_pad_ui_part_attr($pad_ui, 'powered'); ?>><?= function_exists('printing_powered_by_html') ? printing_powered_by_html() : 'Powered by You2 Technologies'; ?></div>

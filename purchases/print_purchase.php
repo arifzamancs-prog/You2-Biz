@@ -1077,8 +1077,8 @@ td{
 
     <div class="print-end">
     <section class="signatures">
-        <div class="signature-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'sign1'); ?>>Supplier Signature</div>
-        <div class="signature-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'sign2'); ?>>Authorized Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'sign1'); ?><?= invoice_pad_ui_remove_attr($purchase_pad_ui, 'sign1'); ?>>Supplier Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($purchase_pad_ui, 'sign2'); ?><?= invoice_pad_ui_remove_attr($purchase_pad_ui, 'sign2'); ?>>Authorized Signature</div>
     </section>
 
     <?php // Thank-you note and Powered by: moved together as one part. ?>
