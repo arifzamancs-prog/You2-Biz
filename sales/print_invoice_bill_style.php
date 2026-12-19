@@ -53,6 +53,10 @@ $bill_lines = [
     ['Payment', $cash_paid_amount],
     ['Total Due', $bill_due_after_payment],
 ];
+// Total Amount Only (Invoice Settings): up to Total Amount; no Previous Due, Total Due or Payment.
+if (!empty($net_only)) {
+    $bill_lines = array_slice($bill_lines, 0, 4);
+}
 ?>
 <style>
 .page-body{font-size:15px;color:#111;line-height:1.4}

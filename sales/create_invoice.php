@@ -2234,7 +2234,15 @@ $from_challan_id = (int)($_GET['from_challan'] ?? 0);
 if($from_challan_id > 0 && empty($exchange_invoice)){
     require_once '../includes/sales_document_helper.php';
     $from_challan = sales_documents_enabled($conn, (int)$user_id) ? sales_document_get($conn, (int)$user_id, $from_challan_id) : null;
-    if($from_challan && $from_challan['doc_type'] === 'challan' && (int)$from_challan['invoice_id'] <= 0) $page_script .= sales_document_invoice_prefill_script($from_challan);
+    // Not yet invoiced (or its invoice was deleted since): filled in. Already invoiced: a note says so.
+    if($from_challan && $from_challan['doc_type'] === 'challan'){
+        $from_challan_invoice = sales_document_live_invoice_id($conn, $from_challan);
+        if($from_challan_invoice <= 0){
+            $page_script .= sales_document_invoice_prefill_script($from_challan);
+        }else{
+            $page_script .= '<script>$(function(){ $("<div class=\"alert alert-warning py-2 mb-2\">").html(' . json_encode('Challan ' . htmlspecialchars((string)$from_challan['doc_no']) . ' already has an invoice: <a href="print_invoice.php?id=' . $from_challan_invoice . '" target="_blank">view it</a>.') . ').insertBefore($("#productTable").closest(".table-responsive").length ? $("#productTable").closest(".table-responsive") : $("#productTable")); });</script>';
+        }
+    }
 }
 require_once '../includes/footer.php';
 ?>

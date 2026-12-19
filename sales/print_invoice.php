@@ -620,6 +620,10 @@ $grid_company_seal = $show_general_company_seal && !invoice_pad_ui_stamp_on_shee
 $grid_paid_seal = $show_general_paid_seal && !invoice_pad_ui_stamp_on_sheet($invoice_pad_ui, 'paid');
 // Invoice Settings → Traditional Style: the invoice body in the Bill layout (A4 / Custom Size only).
 $bill_style = !empty($invoice_pad_ui['pad']['stamps']['bill_style']);
+// Invoice Settings → Total Amount Only: the price block shows only the Total Amount (the invoice's
+// total, with VAT / discount / other charges); Previous Due, Paid, Due and the Paid / Due badge are
+// not printed. Print only: the ledger and dues are worked out as always.
+$net_only = !empty($invoice_pad_ui['pad']['stamps']['net_only']);
 
 if(is_pos_printing($conn)){
     // Thermal receipt: a logo made for a dark background prints in solid black (a branch brand's
@@ -1511,7 +1515,7 @@ window.addEventListener('load', function () {
                 <div><strong><?= htmlspecialchars($bill_challan_scm); ?></strong></div>
             </div>
             <?php } ?>
-            <?php if(!$is_eshop_invoice){ ?>
+            <?php if(!$is_eshop_invoice && !$net_only){ ?>
             <span class="status <?= $status_class[$invoice['payment_status']] ?? 'status-due'; ?>"<?= $invoice_part_style('status'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'status'); ?>>
                 <?= $status_label[$invoice['payment_status']] ?? 'Due'; ?>
             </span>
@@ -1591,10 +1595,12 @@ window.addEventListener('load', function () {
         <?php } ?>
         <?php // Each row (Net Amount, Previous Due, Total, Paid / Received, Return, Due…) removable with × (Move Objects). ?>
         <table>
-            <tr<?= $is_eshop_invoice ? ' class="grand"' : ''; ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_net'); ?>>
-                <td><?= $is_eshop_invoice ? 'Total' : 'Net Amount'; ?></td>
+            <?php // Total Amount Only: this is the one row, always printed (its × is not offered). ?>
+            <tr<?= ($is_eshop_invoice || $net_only) ? ' class="grand"' : ''; ?><?= $net_only ? '' : invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_net'); ?>>
+                <td><?= $is_eshop_invoice ? 'Total' : ($net_only ? 'Total Amount' : 'Net Amount'); ?></td>
                 <td class="text-right">BDT <?= number_format($sale_amount,2); ?></td>
             </tr>
+            <?php if(!$net_only){ ?>
             <?php if($show_balance_context_line){ ?>
             <tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_prev'); ?>>
                 <td><?= htmlspecialchars($balance_context_label); ?></td>
@@ -1624,6 +1630,7 @@ window.addEventListener('load', function () {
                 <td class="text-right">BDT <?= number_format($total_balance_display,2); ?></td>
             </tr>
             <?php } ?><?php } ?>
+            <?php } // net only ?>
         </table>
     </section>
 

@@ -249,6 +249,11 @@ function invoice_pad_ui_panel(array $ui)
             <input type="checkbox" id="inv-bill-style"<?= !empty($ui['pad']['stamps']['bill_style']) ? ' checked' : ''; ?>> Traditional Style
         </label>
     </div>
+    <div class="inv-group">
+        <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-weight:bold;color:#1f2937" title="Print only the Total Amount (the invoice total with VAT, discount and other charges): no Previous Due, Paid, Due or Paid / Due badge. The ledger and dues are not changed.">
+            <input type="checkbox" id="inv-net-only"<?= !empty($ui['pad']['stamps']['net_only']) ? ' checked' : ''; ?>> Total Amount Only
+        </label>
+    </div>
     <?php } ?>
     <span class="inv-status" id="inv-status"></span>
     <button type="button" class="inv-btn" id="inv-reset" style="align-self:center;margin-left:auto;color:#dc2626;border-color:#fca5a5" title="Back to how it was at first">&#8634; Reset</button>
@@ -623,6 +628,14 @@ function invoice_pad_ui_script(array $ui)
     if (billStyle) {
         billStyle.addEventListener('change', function () {
             if (billStyle.checked) stamps.bill_style = 1; else delete stamps.bill_style;
+            send(objectsData(), 'Saving…', function () { reload(false); });
+        });
+    }
+    // Total Amount Only (Sales Invoice): saved at once, then the page reloads with only the Total Amount.
+    var netOnly = document.getElementById('inv-net-only');
+    if (netOnly) {
+        netOnly.addEventListener('change', function () {
+            if (netOnly.checked) stamps.net_only = 1; else delete stamps.net_only;
             send(objectsData(), 'Saving…', function () { reload(false); });
         });
     }

@@ -328,11 +328,22 @@ function sales_document_from_invoice($conn, $user_id, $invoice_id)
 function sales_document_link_challan_invoice($conn, $user_id, $challan_id, $invoice_id)
 {
     if ((int)$challan_id <= 0 || (int)$invoice_id <= 0) return;
-    // A challan or a quotation (its first invoice) is linked; its no is the invoice's Ref.
-    $stmt = mysqli_prepare($conn, "UPDATE sales_documents SET invoice_id=? WHERE id=? AND user_id=? AND doc_type IN ('challan','quotation') AND invoice_id=0");
+    // A challan or a quotation (its first invoice) is linked; its no is the invoice's Ref. A link to
+    // an invoice that was deleted since counts as none, so the new invoice takes its place.
+    $stmt = mysqli_prepare($conn, "UPDATE sales_documents SET invoice_id=? WHERE id=? AND user_id=? AND doc_type IN ('challan','quotation') AND (invoice_id=0 OR NOT EXISTS (SELECT 1 FROM invoices inv WHERE inv.id=sales_documents.invoice_id AND inv.user_id=sales_documents.user_id))");
     $invoice_id = (int)$invoice_id; $challan_id = (int)$challan_id; $user_id = (int)$user_id;
     mysqli_stmt_bind_param($stmt, 'iii', $invoice_id, $challan_id, $user_id);
     mysqli_stmt_execute($stmt);
+}
+
+// The invoice a quotation / challan is linked to, if that invoice still exists (0 when it has none or
+// it was deleted): the same rule as the Quotation / Challan list's Invoice button.
+function sales_document_live_invoice_id($conn, array $doc)
+{
+    $invoice_id = (int)($doc['invoice_id'] ?? 0);
+    if ($invoice_id <= 0) return 0;
+    $row = mysqli_fetch_row(mysqli_query($conn, 'SELECT id FROM invoices WHERE id=' . $invoice_id . ' AND user_id=' . (int)($doc['user_id'] ?? 0) . ' LIMIT 1'));
+    return $row ? (int)$row[0] : 0;
 }
 
 // The challan an invoice was made from (its no is the invoice's Ref), or ''.

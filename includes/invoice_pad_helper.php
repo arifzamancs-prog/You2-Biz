@@ -169,6 +169,11 @@ function invoice_pad_clean_stamps($list)
     if (!empty($list['bill_style'])) {
         $clean['bill_style'] = 1;
     }
+    // net_only: the Sales Invoice prints only the Total Amount (the total with its charges): no
+    // Previous Due, Paid, Due rows or Paid / Due badge. Print only; the ledger is not changed.
+    if (!empty($list['net_only'])) {
+        $clean['net_only'] = 1;
+    }
     return $clean;
 }
 
