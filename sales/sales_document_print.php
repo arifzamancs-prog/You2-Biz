@@ -107,7 +107,9 @@ td{border-bottom:1px solid #111827;padding:8px 6px;vertical-align:top}
 .small{font-size:11px;color:#6b7280}
 .totals{width:280px;margin-left:auto;margin-top:10px}
 .totals td{border:0;padding:4px 6px}
-.totals .grand td{border-top:2px solid #111827;font-weight:bold;font-size:15px}
+.totals .grand td{font-weight:bold;font-size:15px}
+/* The line above the Total: its own row, so it can be removed (×) apart from the Total. */
+.totals tr.total-line td{padding:0;height:0;border-top:2px solid #111827;font-size:0;line-height:0}
 .notes{margin-top:16px;padding:10px 12px;background:#f6f8fb;border-left:4px solid #111827;white-space:pre-line}
 .sign{display:flex;justify-content:space-between;gap:30px;margin-top:60px}
 .sign div{flex:1;border-top:1px solid #111827;padding-top:6px;text-align:center;font-size:12px}
@@ -227,12 +229,14 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
     <?php if ($is_quotation) { ?>
     <?php // The price block: its own part, so Move Objects can move / resize it. ?>
     <table class="totals"<?= invoice_pad_ui_part_attr($pad_ui, 'summary'); ?>>
-        <tr><td>Subtotal</td><td class="num"><?= number_format((float)$doc['subtotal'], 2); ?></td></tr>
+        <?php // Subtotal: removable with × (Move Objects); the last row is the quotation's Total. ?>
+        <tr<?= invoice_pad_ui_remove_attr($pad_ui, 'sum_subtotal'); ?>><td>Subtotal</td><td class="num"><?= number_format((float)$doc['subtotal'], 2); ?></td></tr>
         <?php if ((float)$doc['discount_total'] > 0) { ?><tr><td>Product Discount</td><td class="num">- <?= number_format((float)$doc['discount_total'], 2); ?></td></tr><?php } ?>
         <?php foreach (($doc['charges'] ?? []) as $charge) { ?>
         <tr><td><?= htmlspecialchars($charge['charge_name']); ?><?= $charge['value_type'] === 'percent' ? ' (' . rtrim(rtrim(number_format((float)$charge['input_value'], 2, '.', ''), '0'), '.') . '%)' : ''; ?></td><td class="num"><?= $charge['charge_type'] === 'less' ? '- ' : '+ '; ?><?= number_format((float)$charge['amount'], 2); ?></td></tr>
         <?php } ?>
-        <tr class="grand"><td>Grand Total</td><td class="num">BDT <?= number_format((float)$doc['grand_total'], 2); ?></td></tr>
+        <tr class="total-line"<?= invoice_pad_ui_remove_attr($pad_ui, 'sum_line'); ?>><td colspan="2"></td></tr>
+        <tr class="grand"<?= invoice_pad_ui_remove_attr($pad_ui, 'sum_grand'); ?>><td>Total</td><td class="num">BDT <?= number_format((float)$doc['grand_total'], 2); ?></td></tr>
     </table>
     <?php } else { ?>
     <p class="challan-total">Total items: <strong><?= count($print_items); ?></strong> &middot; Total quantity: <strong><?= $qty(array_sum(array_column($doc['items'], 'quantity'))); ?></strong></p>

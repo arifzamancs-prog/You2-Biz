@@ -159,7 +159,7 @@ function invoice_pad_clean_stamps($list)
     // bt_*: a line of the invoice's Bill To box (PO Name, PO No, PR No, Phone, Address); status: the
     // Paid / Due badge; sum_*: a row of the price block (Net Amount, Previous Due, Total, Received,
     // Return, Paid, Due).
-    foreach (['hline', 'scm', 'sign1', 'sign2', 'sign3', 'to_name', 'to_phone', 'to_address', 'bt_po_name', 'bt_po_no', 'bt_pr_no', 'bt_phone', 'bt_address', 'status', 'sum_net', 'sum_prev', 'sum_total', 'sum_received', 'sum_return', 'sum_paid', 'sum_due'] as $key) {
+    foreach (['hline', 'scm', 'sign1', 'sign2', 'sign3', 'to_name', 'to_phone', 'to_address', 'bt_po_name', 'bt_po_no', 'bt_pr_no', 'bt_phone', 'bt_address', 'status', 'sum_net', 'sum_prev', 'sum_total', 'sum_received', 'sum_return', 'sum_paid', 'sum_due', 'sum_subtotal', 'sum_line', 'sum_grand'] as $key) {
         if (!empty($list[$key . '_off'])) {
             $clean[$key . '_off'] = 1;
         }

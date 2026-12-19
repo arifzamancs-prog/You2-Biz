@@ -113,7 +113,7 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
 {
     // Only Fashion Retail shows product photos.
     $show_photo = my_stock_show_photo($conn, $user_id);
-    $stock_sql = "SELECT p.id,p.product_name,p.sku,p.photo_path,p.sale_price,p.category_id,p.sub_category,
+    $stock_sql = "SELECT p.id,p.product_name,p.sku,p.photo_path,p.purchase_price,p.sale_price,p.category_id,p.sub_category,
                          COALESCE(SUM(sb.remaining_quantity), 0) AS on_hand,
                          COALESCE(SUM(sb.remaining_quantity * sb.unit_cost), 0) AS stock_cost,
                          (SELECT COALESCE(SUM(ii.quantity), 0)
@@ -139,7 +139,7 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
                   WHERE p.user_id=?
                     AND p.status='active'
                     AND c.category_type='stock_product'
-                  GROUP BY p.id,p.product_name,p.sku,p.photo_path,p.sale_price,p.category_id,p.sub_category,p.user_id
+                  GROUP BY p.id,p.product_name,p.sku,p.photo_path,p.purchase_price,p.sale_price,p.category_id,p.sub_category,p.user_id
                   HAVING on_hand<>0 OR reserved<>0 OR damaged<>0
                   ORDER BY p.product_name ASC";
     $stock_stmt = mysqli_prepare($conn, $stock_sql);
@@ -189,6 +189,8 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
             <td class="text-danger"><?= number_format((float)$row['damaged'], 0); ?><?php if ($damages) { ?><small class="d-block text-muted"><?= implode(' || ', $damages); ?></small><?php } ?></td>
             <td><?= number_format($available, 0); ?></td>
             <td><?= number_format((float)$row['stock_cost'], 2); ?></td>
+            <?php // Purchase Price: the product's purchase price (one unit), left of Sale Value. ?>
+            <td><?= number_format((float)$row['purchase_price'], 2); ?></td>
             <td><?= number_format((float)$row['on_hand'] * (float)$row['sale_price'], 2); ?></td>
         </tr>
     <?php } }
@@ -518,7 +520,7 @@ while ($stock_filter_used && ($stock_filter_row = mysqli_fetch_assoc($stock_filt
     <div class="card-body">
         <p class="text-muted">Only stock available in the current branch is shown here.</p>
         <div class="table-responsive"><table class="table table-bordered table-striped mb-0" id="my-stock-table">
-            <thead><tr><?php if (my_stock_show_photo($conn, $user_id)) { ?><th>Photo</th><?php } ?><th>Product</th><th>Code</th><th class="my-stock-barcode">Barcode</th><th>On Hand</th><th>Reserved</th><th>Damaged</th><th>Available</th><th>Stock Cost</th><th>Sale Value</th></tr></thead>
+            <thead><tr><?php if (my_stock_show_photo($conn, $user_id)) { ?><th>Photo</th><?php } ?><th>Product</th><th>Code</th><th class="my-stock-barcode">Barcode</th><th>On Hand</th><th>Reserved</th><th>Damaged</th><th>Available</th><th>Stock Cost</th><th>Purchase Price</th><th>Sale Value</th></tr></thead>
             <tbody id="my-stock-body"><?= my_stock_rows_html($conn, $user_id, $branch_id); ?></tbody>
         </table></div>
     </div>
@@ -877,7 +879,8 @@ $my_stock_barcode_config = [
     'url' => app_path('products/barcode_print.php'),
     'labelsUrl' => is_admin_user() ? app_path('user_management/barcode_labels.php') : '',
 ];
-$page_script .= '<style>#my-stock-table .my-stock-barcode{min-width:150px;white-space:nowrap}</style>
+// Barcode column kept narrow here (the barcode picture smaller than on Products).
+$page_script .= '<style>#my-stock-table .my-stock-barcode{width:100px;min-width:0;white-space:nowrap}#my-stock-table .my-stock-barcode .product-barcode-img svg{width:90px;height:28px}</style>
 <script src="' . htmlspecialchars(app_path('adminlte/plugins/jsbarcode/JsBarcode.code128.min.js')) . '"></script>
 <script>window.BARCODE_PRINT = ' . json_encode($my_stock_barcode_config, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>
 <script src="' . htmlspecialchars(app_path('assets/js/barcode_print_popup.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/barcode_print_popup.js')) . '"></script>';
