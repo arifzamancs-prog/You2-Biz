@@ -173,10 +173,11 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
                 foreach ($challan_refs as $ref_label => $ref_value) { ?>
             <div><?= htmlspecialchars($ref_label); ?>: <?= htmlspecialchars($ref_value); ?></div>
             <?php } $challan_contact = trim((string)($doc['contact_name'] ?? '')); if ($challan_refs || $challan_contact !== '') { ?>
-            <div>Name: <?= htmlspecialchars($challan_contact); ?></div>
+            <div<?= invoice_pad_ui_remove_attr($pad_ui, 'to_name'); ?>>Name: <?= htmlspecialchars($challan_contact); ?></div>
             <?php } } ?>
-            <?php if ($doc['customer_phone'] !== '') { ?><div>Phone: <?= htmlspecialchars($doc['customer_phone']); ?></div><?php } ?>
-            <?php if (trim((string)($is_quotation ? $doc['customer_address'] : $delivery)) !== '') { ?><div>Address: <?= nl2br(htmlspecialchars(trim((string)($is_quotation ? $doc['customer_address'] : $delivery)))); ?></div><?php } ?>
+            <?php // Name, Phone, Address: each removable with × (Move Objects); the box gets shorter. ?>
+            <?php if ($doc['customer_phone'] !== '') { ?><div<?= invoice_pad_ui_remove_attr($pad_ui, 'to_phone'); ?>>Phone: <?= htmlspecialchars($doc['customer_phone']); ?></div><?php } ?>
+            <?php if (trim((string)($is_quotation ? $doc['customer_address'] : $delivery)) !== '') { ?><div<?= invoice_pad_ui_remove_attr($pad_ui, 'to_address'); ?>>Address: <?= nl2br(htmlspecialchars(trim((string)($is_quotation ? $doc['customer_address'] : $delivery)))); ?></div><?php } ?>
         </div>
         <?php if (!$is_quotation && ($doc['vehicle'] !== '' || $invoice_no !== '')) { ?>
         <div class="box"<?= invoice_pad_ui_part_attr($pad_ui, 'box2'); ?>>
