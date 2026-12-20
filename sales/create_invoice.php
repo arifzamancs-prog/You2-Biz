@@ -5,6 +5,7 @@ require_once '../includes/db.php';
 require_once '../includes/wallet_helper.php';
 require_once '../includes/wallet_split_helper.php';
 require_once '../includes/invoice_charge_helper.php';
+require_once '../includes/sale_by_model_helper.php';
 require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/pending_invoice_stock_helper.php';
@@ -584,6 +585,10 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
 
                 <tr>
 
+                    <?php // Sale by Model (Invoice Settings): a Model box left of Product narrows the Product list. ?>
+                    <?php $sale_by_model_on = sale_by_model_enabled($conn, (int)$user_id); $sale_by_model_map = $sale_by_model_on ? sale_by_model_map($conn, (int)$user_id) : []; ?>
+                    <?= $sale_by_model_on ? sale_by_model_th() : ''; ?>
+
                     <th width="30%">
 
                         Product
@@ -636,6 +641,8 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                 <tbody>
 
                 <tr>
+
+                    <?= $sale_by_model_on ? sale_by_model_td($sale_by_model_map) : ''; ?>
 
                     <td>
 
@@ -2244,5 +2251,6 @@ if($from_challan_id > 0 && empty($exchange_invoice)){
         }
     }
 }
+if(!empty($sale_by_model_on)) $page_script .= sale_by_model_script('#productTable', $sale_by_model_map);
 require_once '../includes/footer.php';
 ?>

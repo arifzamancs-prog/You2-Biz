@@ -3,6 +3,7 @@
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/invoice_charge_helper.php';
+require_once '../includes/sale_by_model_helper.php';
 
 require_admin_module_access();
 ensure_invoice_charge_columns($conn);
@@ -11,6 +12,22 @@ $user_id = (int)$_SESSION['user_id'];
 
 $message = '';
 $message_type = '';
+
+// Sale by Model (Inventory & Sales): Create Invoice / Vendor Purchase get a Model box left of Product.
+$sale_by_model_available = product_purchase_details_enabled();
+if(empty($_SESSION['sale_by_model_csrf'])) $_SESSION['sale_by_model_csrf'] = bin2hex(random_bytes(32));
+if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sale_by_model' && $sale_by_model_available){
+    if(hash_equals($_SESSION['sale_by_model_csrf'], (string)($_POST['csrf'] ?? '')) && sale_by_model_save($conn, $user_id, ($_POST['sale_by_model'] ?? '') === '1')){
+        $_SESSION['sale_by_model_message'] = 'Sale by Model saved.';
+    }else{
+        $_SESSION['sale_by_model_message'] = 'Sale by Model could not be saved.';
+    }
+    header('Location: invoice_charges.php');
+    exit;
+}
+$sale_by_model_message = $_SESSION['sale_by_model_message'] ?? '';
+unset($_SESSION['sale_by_model_message']);
+$sale_by_model_is_on = $sale_by_model_available && sale_by_model_saved($conn, $user_id);
 
 if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajax_action'){
     header('Content-Type: application/json');
@@ -317,6 +334,30 @@ require_once '../includes/sidebar.php';
 ?>
 
 <div class="row">
+    <?php if($sale_by_model_available){ ?>
+    <div class="col-12">
+        <div class="card">
+            <div class="card-body py-2">
+                <?php if($sale_by_model_message !== ''){ ?><div class="alert alert-<?= strpos($sale_by_model_message, 'not') === false ? 'success' : 'danger'; ?> py-2"><?= htmlspecialchars($sale_by_model_message); ?></div><?php } ?>
+                <form method="post" class="d-flex flex-wrap align-items-center" style="gap:14px">
+                    <input type="hidden" name="action" value="sale_by_model">
+                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['sale_by_model_csrf']); ?>">
+                    <strong>Sale by Model</strong>
+                    <div class="custom-control custom-radio custom-control-inline mr-0">
+                        <input type="radio" class="custom-control-input" id="sbm_on" name="sale_by_model" value="1" <?= $sale_by_model_is_on ? 'checked' : ''; ?>>
+                        <label class="custom-control-label" for="sbm_on">Active</label>
+                    </div>
+                    <div class="custom-control custom-radio custom-control-inline">
+                        <input type="radio" class="custom-control-input" id="sbm_off" name="sale_by_model" value="0" <?= $sale_by_model_is_on ? '' : 'checked'; ?>>
+                        <label class="custom-control-label" for="sbm_off">Inactive</label>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save mr-1"></i>Save</button>
+                    <small class="text-muted">Active: Create Invoice and Vendor Purchase get a Model box left of Product; pick a model and only its products are listed (Model is written in the product's Purchase Details).</small>
+                </form>
+            </div>
+        </div>
+    </div>
+    <?php } ?>
     <?php // Add / Edit Invoice Charge on top, the list under it (both full width). ?>
     <div class="col-12">
         <div class="card">

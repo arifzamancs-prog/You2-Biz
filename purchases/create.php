@@ -236,6 +236,9 @@ require_once '../includes/sidebar.php';
 </style>
 <thead>
 <tr>
+<?php // Sale by Model (Invoice Settings): a Model box left of Product narrows the Product list. ?>
+<?php require_once __DIR__ . '/../includes/sale_by_model_helper.php'; $sale_by_model_on = sale_by_model_enabled($conn, (int)$user_id); $sale_by_model_map = $sale_by_model_on ? sale_by_model_map($conn, (int)$user_id) : []; ?>
+<?= $sale_by_model_on ? sale_by_model_th() : ''; ?>
 <th class="purchase-product-column">Product</th>
 <th width="13%" class="variant-column">Variant</th>
 <?php if(!$housing_purchase){ ?><th width="12%">Stock</th><?php } ?>
@@ -248,6 +251,7 @@ require_once '../includes/sidebar.php';
 </thead>
 <tbody>
 <tr data-line-index="0">
+<?= $sale_by_model_on ? sale_by_model_td($sale_by_model_map) : ''; ?>
 <td>
     <select name="product_id[]" class="form-control product">
         <option value="">Select Product</option>
@@ -783,6 +787,7 @@ $(function(){
 </script>';
 }
 
+if(!empty($sale_by_model_on)) $page_script .= sale_by_model_script('#purchaseTable', $sale_by_model_map);
 require_once "../includes/footer.php";
 
 ?>

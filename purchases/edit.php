@@ -251,6 +251,9 @@ id="purchaseTable">
 
 <tr>
 
+<?php // Sale by Model (Invoice Settings): a Model box left of Product, as on Create Purchase. ?>
+<?php require_once __DIR__ . '/../includes/sale_by_model_helper.php'; $sale_by_model_on = sale_by_model_enabled($conn, (int)$user_id); $sale_by_model_map = $sale_by_model_on ? sale_by_model_map($conn, (int)$user_id) : []; ?>
+<?= $sale_by_model_on ? sale_by_model_th() : ''; ?>
 <th>Product</th>
 <th>Cost Price</th>
 <th>Qty</th>
@@ -267,6 +270,8 @@ foreach($grouped_items as $item){
 ?>
 
 <tr>
+
+<?= $sale_by_model_on ? sale_by_model_td($sale_by_model_map) : ''; ?>
 
 <td>
 
@@ -681,5 +686,6 @@ $(function(){
 </script>';
 }
 
+if(!empty($sale_by_model_on)) $page_script .= sale_by_model_script('#purchaseTable', $sale_by_model_map);
 require_once '../includes/footer.php';
 ?>

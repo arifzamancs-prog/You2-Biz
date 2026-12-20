@@ -40,6 +40,13 @@
                     if (rows.length) table.rows.add($(rows));
                     table.page('first').draw(false);
                     if (window.history && history.replaceState) history.replaceState(null, '', url);
+                    // A long list comes in parts: the rest of the filtered list is added in the background.
+                    var tableEl = document.getElementById(tableId);
+                    ['data-rows-total', 'data-rows-next'].forEach(function (name) {
+                        if (newTable.hasAttribute(name)) tableEl.setAttribute(name, newTable.getAttribute(name));
+                        else tableEl.removeAttribute(name);
+                    });
+                    if (window.TableProgressiveLoad) window.TableProgressiveLoad(tableId, 'Loading products', url);
                 })
                 .catch(function () {
                     if (current === requestNo) window.location.href = url;

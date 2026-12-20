@@ -109,7 +109,9 @@ function my_stock_show_photo($conn, $user_id)
     return project_package_company_type($conn, (int)$user_id) === 'Fashion house';
 }
 
-function my_stock_rows_html($conn, $user_id, $branch_id)
+// $offset / $limit: the part of the list to build (the page shows the first 50; the rest come in
+// the background, see the rows_offset part below). $meta gets ['total', 'next'].
+function my_stock_rows_html($conn, $user_id, $branch_id, $offset = 0, $limit = 50, &$meta = null)
 {
     // Only Fashion Retail shows product photos.
     $show_photo = my_stock_show_photo($conn, $user_id);
@@ -147,6 +149,10 @@ function my_stock_rows_html($conn, $user_id, $branch_id)
     mysqli_stmt_execute($stock_stmt);
     $stock_result = mysqli_stmt_get_result($stock_stmt);
     $stock_rows = $stock_result ? mysqli_fetch_all($stock_result, MYSQLI_ASSOC) : [];
+    // Only this part's rows get their own lookups (variants, damages, barcodes).
+    $stock_total = count($stock_rows);
+    $stock_rows = array_slice($stock_rows, max(0, (int)$offset), max(1, (int)$limit));
+    $meta = ['total' => $stock_total, 'next' => max(0, (int)$offset) + count($stock_rows)];
     // Each product's own barcode, as on the Products list (missing ones are created there too).
     $stock_barcodes = product_barcodes_for_items(
         $conn,
@@ -405,7 +411,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             echo json_encode([
                 'ok' => true,
                 'message' => 'Stock updated (' . $reference_no . '). ' . count($lines) . ' product' . (count($lines) === 1 ? '' : 's') . ' updated in ' . $GLOBALS['current_branch_label'] . '.',
-                'stock_html' => my_stock_rows_html($conn, $user_id, $branch_id),
+                'stock_html' => my_stock_rows_html($conn, $user_id, $branch_id, 0, 50, $stock_meta),
+                'stock_total' => $stock_meta['total'],
+                'stock_next' => $stock_meta['next'],
                 'history_html' => my_stock_history_html($conn, $user_id, $branch_id),
             ]);
         } catch (Throwable $e) {
@@ -427,6 +435,14 @@ $product_options_html = '<option value="">Select Product</option>';
 while ($option = mysqli_fetch_assoc($product_options)) {
     $product_options_html .= '<option value="' . (int)$option['id'] . '">' . htmlspecialchars(product_option_label($option['product_name'], $option['sku'] ?? '')) . '</option>';
 }
+
+// My Stock in parts: a background part (?rows_offset=N) answers with only its rows.
+if (isset($_GET['rows_offset'])) {
+    $stock_part = my_stock_rows_html($conn, $user_id, $branch_id, max(0, (int)$_GET['rows_offset']), 200, $stock_meta);
+    echo '<table id="my-stock-table" data-rows-total="' . (int)$stock_meta['total'] . '" data-rows-next="' . (int)$stock_meta['next'] . '"><tbody>' . $stock_part . '</tbody></table>';
+    exit;
+}
+$stock_first_rows = my_stock_rows_html($conn, $user_id, $branch_id, 0, 50, $stock_first_meta);
 
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
@@ -519,9 +535,9 @@ while ($stock_filter_used && ($stock_filter_row = mysqli_fetch_assoc($stock_filt
     <div class="card-header"><h3 class="card-title"><i class="fas fa-boxes mr-2"></i>My Stock — <?= htmlspecialchars($current_branch_label); ?></h3></div>
     <div class="card-body">
         <p class="text-muted">Only stock available in the current branch is shown here.</p>
-        <div class="table-responsive"><table class="table table-bordered table-striped mb-0" id="my-stock-table">
+        <div class="table-responsive"><table class="table table-bordered table-striped mb-0" id="my-stock-table" data-rows-total="<?= (int)$stock_first_meta['total']; ?>" data-rows-next="<?= (int)$stock_first_meta['next']; ?>">
             <thead><tr><?php if (my_stock_show_photo($conn, $user_id)) { ?><th>Photo</th><?php } ?><th>Product</th><th>Code</th><th class="my-stock-barcode">Barcode</th><th>On Hand</th><th>Reserved</th><th>Damaged</th><th>Available</th><th>Stock Cost</th><th>Purchase Price</th><th>Sale Value</th></tr></thead>
-            <tbody id="my-stock-body"><?= my_stock_rows_html($conn, $user_id, $branch_id); ?></tbody>
+            <tbody id="my-stock-body"><?= $stock_first_rows; ?></tbody>
         </table></div>
     </div>
 </div>
@@ -779,6 +795,8 @@ $page_script = <<<HTML
                 if(result.ok){
                     destroyStockTable();
                     document.getElementById('my-stock-body').innerHTML = result.stock_html;
+                    document.getElementById('my-stock-table').setAttribute('data-rows-total', String(result.stock_total || 0));
+                    document.getElementById('my-stock-table').setAttribute('data-rows-next', String(result.stock_next || 0));
                     initStockTable();
                     destroyHistoryTable();
                     document.getElementById('adjust-history-body').innerHTML = result.history_html;
@@ -814,6 +832,9 @@ $page_script = <<<HTML
         table.on('search.dt', function(){ stockSearch = table.search(); });
         \$('#my-stock-filter').appendTo(\$('#my-stock-table').closest('.dataTables_wrapper').find('.my-stock-filter-slot'));
         table.draw();
+        // The first 50 products came with the page; the rest are added in the background.
+        // (after the page is ready: table_progressive_load.js is loaded after this script)
+        \$(function(){ if(window.TableProgressiveLoad) window.TableProgressiveLoad('my-stock-table', 'Loading stock'); });
     }
     // Category / Sub Category filter of My Stock (kept while the table is drawn again).
     (function(){
@@ -883,6 +904,7 @@ $my_stock_barcode_config = [
 $page_script .= '<style>#my-stock-table .my-stock-barcode{width:100px;min-width:0;white-space:nowrap}#my-stock-table .my-stock-barcode .product-barcode-img svg{width:90px;height:28px}</style>
 <script src="' . htmlspecialchars(app_path('adminlte/plugins/jsbarcode/JsBarcode.code128.min.js')) . '"></script>
 <script>window.BARCODE_PRINT = ' . json_encode($my_stock_barcode_config, JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';</script>
-<script src="' . htmlspecialchars(app_path('assets/js/barcode_print_popup.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/barcode_print_popup.js')) . '"></script>';
+<script src="' . htmlspecialchars(app_path('assets/js/barcode_print_popup.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/barcode_print_popup.js')) . '"></script>
+<script src="' . htmlspecialchars(app_path('assets/js/table_progressive_load.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/table_progressive_load.js')) . '"></script>';
 require_once '../includes/footer.php';
 ?>

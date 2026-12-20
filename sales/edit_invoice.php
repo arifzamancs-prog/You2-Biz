@@ -15,6 +15,7 @@ require_once '../includes/branch_context_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/service_warranty_helper.php';
 require_once '../includes/sales_document_helper.php';
+require_once '../includes/sale_by_model_helper.php';
 invoice_warranty_prepare($conn);
 
 $user_id = $_SESSION['user_id'];
@@ -351,6 +352,9 @@ require_once '../includes/sidebar.php';
 
                 <tr>
 
+                    <?php // Sale by Model (Invoice Settings): a Model box left of Product, as on Create Invoice. ?>
+                    <?php $sale_by_model_on = sale_by_model_enabled($conn, (int)$user_id); $sale_by_model_map = $sale_by_model_on ? sale_by_model_map($conn, (int)$user_id) : []; ?>
+                    <?= $sale_by_model_on ? sale_by_model_th() : ''; ?>
                     <th width="35%">Product</th>
                     <th class="variant-column d-none">Variant</th>
                     <th width="15%" class="stock-column">Stock</th>
@@ -382,6 +386,8 @@ require_once '../includes/sidebar.php';
                 ?>
 
                 <tr>
+
+                    <?= $sale_by_model_on ? sale_by_model_td($sale_by_model_map) : ''; ?>
 
                     <td>
 
@@ -485,6 +491,7 @@ require_once '../includes/sidebar.php';
 
             <template id="edit-invoice-row-template">
                 <tr class="edit-new-row">
+                    <?= $sale_by_model_on ? sale_by_model_td($sale_by_model_map) : ''; ?>
                     <td>
                         <select name="product_id[]" class="form-control product">
                             <option value="">Select Product</option>
@@ -747,6 +754,7 @@ document.addEventListener('DOMContentLoaded', function(){
 });
 </script>
 <?= invoice_warranty_script($conn, (int)$user_id, (int)$invoice_id); ?>
+<?php if(!empty($sale_by_model_on)){ $page_script = ($page_script ?? '') . sale_by_model_script('#edit-invoice-items', $sale_by_model_map); } ?>
 <?php require_once '../includes/footer.php'; ?>
 <script>
 
