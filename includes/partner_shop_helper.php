@@ -290,7 +290,14 @@ function partner_shop_balances($conn, $user_id, array $partner)
     $supplier_id = (int)$partner['supplier_id'];
     $customer_id = (int)$partner['customer_id'];
     $purchase = mysqli_fetch_assoc(mysqli_query($conn, "SELECT COALESCE(SUM(total_amount),0) total, COALESCE(SUM(due_amount),0) due FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id}"));
-    $brought = round((float)$purchase['total'], 2);
+    // Products sent back (Purchase Return) come off what was brought; a refund in cash then shows
+    // as less paid, so Paid stays the cash actually paid.
+    $returned = 0.0;
+    $returns_table = mysqli_query($conn, "SHOW TABLES LIKE 'purchase_returns'");
+    if ($returns_table && mysqli_num_rows($returns_table) > 0) {
+        $returned = (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(total_amount),0) FROM purchase_returns WHERE user_id={$user_id} AND supplier_id={$supplier_id}"))[0];
+    }
+    $brought = round((float)$purchase['total'] - $returned, 2);
     $we_owe = round(max(0, (float)$purchase['due']), 2);
 
     $sales = (float)mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(total_amount),0) FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND accounting_status='posted'"))[0];
@@ -352,6 +359,8 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         $rows[] = [
             'date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Brought',
             'ref' => $row['purchase_no'], 'ref_url' => app_path('purchases/print_purchase.php') . '?id=' . (int)$row['id'],
+            // Return: send products of this purchase back to the partner (Purchase Return).
+            'return_url' => app_path('purchases/purchase_return_create.php') . '?purchase_id=' . (int)$row['id'],
             'we_owe' => (float)$row['total_amount'], 'they_owe' => 0.0,
             'note' => partner_shop_user_note('purchase', (string)$row['notes'], $partner),
         ] + $items_text("SELECT p.product_name, pi.variant_name, pi.quantity, pi.unit_cost AS price FROM purchase_items pi INNER JOIN products p ON p.id=pi.product_id WHERE pi.purchase_id=" . (int)$row['id'] . " ORDER BY pi.id") + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'purchase', (int)$row['id'])) !== ''
@@ -364,6 +373,30 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
         if ($paid_at_purchase > 0.004) {
             $rows[] = ['date' => $row['purchase_date'], 'sort' => $row['created_at'], 'type' => 'Paid', 'ref' => $row['purchase_no'], 'ref_url' => app_path('purchases/print_purchase.php') . '?id=' . (int)$row['id'], 'details' => 'Paid with the purchase', 'we_owe' => -$paid_at_purchase, 'they_owe' => 0.0]
                 + $no_delete('Paid with the purchase: delete the purchase instead.');
+        }
+    }
+
+    // Products sent back to the partner (Purchase Return): "Given" back, You Owe goes down by the
+    // return; a cash refund from the partner is its own "Received" line (You Owe back up by it, as
+    // the money came in).
+    $returns_table = mysqli_query($conn, "SHOW TABLES LIKE 'purchase_returns'");
+    if ($returns_table && mysqli_num_rows($returns_table) > 0) {
+        $result = mysqli_query($conn, "SELECT r.id, r.return_no, r.return_date, r.total_amount, r.cash_refund, r.note, r.created_at, p.purchase_no, w.wallet_name
+            FROM purchase_returns r LEFT JOIN purchases p ON p.id=r.purchase_id AND p.user_id=r.user_id LEFT JOIN wallets w ON w.id=r.wallet_id AND w.user_id=r.user_id
+            WHERE r.user_id={$user_id} AND r.supplier_id={$supplier_id}");
+        while ($result && ($row = mysqli_fetch_assoc($result))) {
+            $return_url = app_path('purchases/purchase_return_print.php') . '?id=' . (int)$row['id'];
+            $rows[] = ['date' => $row['return_date'], 'sort' => $row['created_at'], 'type' => 'Given', 'ref' => $row['return_no'], 'ref_url' => $return_url,
+                'note' => trim('Purchase Return ' . $row['return_no'] . ' for ' . $row['purchase_no'] . (trim((string)$row['note']) !== '' ? ': ' . trim((string)$row['note']) : '')),
+                'we_owe' => -(float)$row['total_amount'], 'they_owe' => 0.0]
+                + $items_text("SELECT p.product_name, ri.variant_name, -ri.quantity AS quantity, ri.unit_cost AS price FROM purchase_return_items ri INNER JOIN products p ON p.id=ri.product_id WHERE ri.return_id=" . (int)$row['id'] . " ORDER BY ri.id")
+                + $no_delete('A purchase return cannot be deleted here.');
+            if ((float)$row['cash_refund'] > 0.004) {
+                $rows[] = ['date' => $row['return_date'], 'sort' => $row['created_at'], 'type' => 'Received', 'ref' => $row['return_no'], 'ref_url' => $return_url,
+                    'details' => 'Cash refund for the return' . ($row['wallet_name'] ? ' (' . $row['wallet_name'] . ')' : ''),
+                    'we_owe' => (float)$row['cash_refund'], 'they_owe' => 0.0]
+                    + $no_delete('A purchase return cannot be deleted here.');
+            }
         }
     }
 
@@ -402,15 +435,20 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         // The invoice delete rules apply (for example, not once a later payment covers it).
         $invoice_editable = !function_exists('can_modify_customer_invoice') || can_modify_customer_invoice($conn, $user_id, (int)$row['id'], $customer_id);
+        // A Sales Return's credit note (REF-…, a negative invoice): the goods came back, so it is
+        // "Received" (its own line with the returned products and the note "Return REF… for INV…").
+        // It is not edited as an invoice. A normal invoice gets Return (Sales Return of it).
+        $is_credit_note = strpos((string)$row['invoice_no'], 'REF-') === 0 || (float)$row['total_amount'] < 0;
         $rows[] = [
-            'date' => $row['invoice_date'], 'sort' => $row['created_at'], 'type' => 'Given',
+            'date' => $row['invoice_date'], 'sort' => $row['created_at'], 'type' => $is_credit_note ? 'Received' : 'Given',
+            'return_url' => $is_credit_note ? '' : app_path('sales/sales_return.php') . '?invoice_no=' . rawurlencode((string)$row['invoice_no']),
             'ref' => $row['invoice_no'], 'ref_url' => app_path('sales/print_invoice.php') . '?id=' . (int)$row['id'],
             'we_owe' => 0.0, 'they_owe' => (float)$row['total_amount'],
             'note' => partner_shop_user_note('invoice', (string)$row['notes'], $partner),
         ] + $items_text("SELECT p.product_name, ii.variant_name, ii.quantity, ii.unit_price AS price FROM invoice_items ii INNER JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=" . (int)$row['id'] . " ORDER BY ii.id") + (($settle_lock = partner_settlement_lock_message($conn, $user_id, 'invoice', (int)$row['id'])) !== ''
             ? $no_delete($settle_lock)
             : ($invoice_editable
-            ? $delete(app_path('sales/delete_invoice.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id) + ['edit_url' => app_path('sales/edit_invoice.php') . '?id=' . (int)$row['id']]
+            ? $delete(app_path('sales/delete_invoice.php') . '?id=' . (int)$row['id'] . '&partner=' . $partner_id) + ($is_credit_note ? [] : ['edit_url' => app_path('sales/edit_invoice.php') . '?id=' . (int)$row['id']])
             : $no_delete(function_exists('customer_invoice_modify_lock_message') ? customer_invoice_modify_lock_message() : 'This invoice cannot be deleted.')));
     }
 
@@ -435,6 +473,10 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
               AND (t.txn_no=MAX(cp.receipt_no) OR t.txn_no LIKE CONCAT(MAX(cp.receipt_no), '-%')) ORDER BY t.id LIMIT 1) AS wallet_name
         FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id
         WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id} AND COALESCE(cp.receipt_no, '') NOT LIKE 'PSET-%'
+          -- A return deducted from dues writes two lines that cancel out (plus on the returned
+          -- invoice, minus on the credit note): the credit note line already shows the return,
+          -- so these two are left out (the balance is the same).
+          AND NOT (COALESCE(cp.receipt_no, '') = '' AND (cp.note LIKE 'Return REF-% (Due - %' OR cp.note LIKE 'Return REF-% (deducted from due)'))
         GROUP BY group_key, cp.user_id");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $receipt_no = trim((string)($row['receipt_no'] ?? ''));

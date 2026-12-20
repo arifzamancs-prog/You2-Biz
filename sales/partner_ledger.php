@@ -800,6 +800,10 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                             <?php } else {
                                 // Edit: invoices and purchases on their own edit pages; receipts and the opening due here.
                                 $receipt_no = (string)($row['receipt_no'] ?? '');
+                                // Return: the products of this invoice back (Sales Return), as on Sales → Sales Return.
+                                if ($can_pay && ($row['return_url'] ?? '') !== '') { ?>
+                                <a href="<?= htmlspecialchars($row['return_url']); ?>" class="btn btn-warning btn-sm mb-1" title="Return products of this invoice (Sales Return)">Return</a>
+                                <?php }
                                 if ($can_pay && ($row['edit_url'] ?? '') !== '') { ?>
                                 <a href="<?= htmlspecialchars($row['edit_url']); ?>" class="btn btn-info btn-sm mb-1" title="Edit">Edit</a>
                                 <?php } elseif ($can_pay && $receipt_no !== '' && isset($receipt_info[$receipt_no])) { ?>

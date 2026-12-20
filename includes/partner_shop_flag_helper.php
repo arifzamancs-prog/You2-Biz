@@ -2,7 +2,7 @@
 
 /*
  * Partner Shop on/off for one company. Off by default; Super Admin turns it on per company,
- * and only an Inventory & Sales ('Stock Product') company can use it.
+ * and only an Inventory & Sales ('Stock Product') or Fashion Retail ('Fashion house') company can use it.
  */
 
 require_once __DIR__ . '/project_package_helper.php';
@@ -24,7 +24,7 @@ function partner_shop_enabled($conn, $user_id)
     $user_id = (int)$user_id;
     if ($user_id <= 0) return false;
     if (array_key_exists($user_id, $cache)) return $cache[$user_id];
-    if (project_package_company_type($conn, $user_id) !== 'Stock Product') return $cache[$user_id] = false;
+    if (!in_array(project_package_company_type($conn, $user_id), ['Stock Product', 'Fashion house'], true)) return $cache[$user_id] = false;
     ensure_partner_shop_flag_column($conn);
     $row = mysqli_fetch_row(mysqli_query($conn, "SELECT partner_shop_enabled FROM users WHERE id={$user_id} LIMIT 1"));
     return $cache[$user_id] = (int)($row[0] ?? 0) === 1;

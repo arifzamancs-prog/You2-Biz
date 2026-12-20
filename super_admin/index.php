@@ -614,7 +614,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         super_admin_flash_and_redirect('Multi Branch is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
-    // Partner Shop: off by default; only an Inventory & Sales company can have it on.
+    // Partner Shop: off by default; only an Inventory & Sales or Fashion Retail company can have it on.
     if ($form_action === 'update_partner_shop') {
         if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
             super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
@@ -631,8 +631,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$type_row) {
             super_admin_flash_and_redirect('Company not found.', 'danger');
         }
-        if ($enabled && normalize_company_type($type_row['company_type'] ?? '') !== 'Stock Product') {
-            super_admin_flash_and_redirect('Partner Shop is only for Inventory & Sales companies.', 'danger');
+        if ($enabled && !in_array(normalize_company_type($type_row['company_type'] ?? ''), ['Stock Product', 'Fashion house'], true)) {
+            super_admin_flash_and_redirect('Partner Shop is only for Inventory & Sales and Fashion Retail companies.', 'danger');
         }
         $stmt = mysqli_prepare($conn, "UPDATE users SET partner_shop_enabled=? WHERE id=? AND role='admin' LIMIT 1");
         mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
@@ -2120,8 +2120,8 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </div>
                                     </div>
                                 </form>
-                                <?php if ($company_type === 'Stock Product') { ?>
-                                <?php // Partner Shop (neighbouring-shop trading): Inventory & Sales only, off until turned on here. ?>
+                                <?php if (in_array($company_type, ['Stock Product', 'Fashion house'], true)) { ?>
+                                <?php // Partner Shop (neighbouring-shop trading): Inventory & Sales and Fashion Retail, off until turned on here. ?>
                                 <form method="post" class="form-group mb-0 mt-2">
                                     <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
                                     <input type="hidden" name="form_action" value="update_partner_shop">

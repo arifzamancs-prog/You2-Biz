@@ -18,24 +18,10 @@ function restaurant_catalog_enabled($conn, $user_id)
 
 function product_variants_enabled($conn, $user_id)
 {
-    static $enabled_by_company = [];
-    $user_id = (int)$user_id;
-    if (isset($enabled_by_company[$user_id])) {
-        return $enabled_by_company[$user_id];
-    }
-
-    $stmt = mysqli_prepare($conn, 'SELECT company_type FROM users WHERE id=? LIMIT 1');
-    if (!$stmt) {
-        return $enabled_by_company[$user_id] = true;
-    }
-    mysqli_stmt_bind_param($stmt, 'i', $user_id);
-    mysqli_stmt_execute($stmt);
-    $company = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
-    mysqli_stmt_close($stmt);
-
-    // Inventory & Sales manages one stock balance per product. Variants remain
-    // available for business types that need size, colour, or similar options.
-    return $enabled_by_company[$user_id] = normalize_company_type($company['company_type'] ?? '') !== 'Stock Product';
+    // Variants (size, colour…) for every company type, Inventory & Sales included (as on Fashion
+    // Retail): a category's Variant options give its products variants, each with its own stock.
+    // A category without variant options keeps one stock balance per product, as before.
+    return true;
 }
 
 // Restaurant & Cafe categories are fully user managed. Keep this compatibility
