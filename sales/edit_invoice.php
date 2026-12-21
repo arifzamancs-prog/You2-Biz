@@ -172,6 +172,30 @@ $charges =
     mysqli_stmt_get_result($stmt);
 $charge_rows = $charges ? mysqli_fetch_all($charges, MYSQLI_ASSOC) : [];
 
+/* Active, shown invoice charges not yet on this invoice (e.g. Discount) also get a box,
+   starting at 0, so they can be added while editing. A box left at 0 is not saved. */
+$saved_charge_ids = array_map('intval', array_column($charge_rows, 'charge_type_id'));
+$open_charges = mysqli_query(
+    $conn,
+    "SELECT id, charge_name, charge_type, charge_value_type
+     FROM invoice_charge_types
+     WHERE user_id=" . (int)$user_id . "
+     AND status='active'
+     AND show_on_invoice=1" . invoice_level_charge_sql() . "
+     ORDER BY charge_name"
+);
+while ($open_charges && ($open_charge = mysqli_fetch_assoc($open_charges))) {
+    if (in_array((int)$open_charge['id'], $saved_charge_ids, true)) continue;
+    $charge_rows[] = [
+        'charge_type_id' => (int)$open_charge['id'],
+        'amount' => '0',
+        'charge_name' => $open_charge['charge_name'],
+        'charge_type' => $open_charge['charge_type'],
+        // Edit takes every charge as an amount, so a % charge is entered as its amount here.
+        'charge_value_type' => 'fixed',
+    ];
+}
+
 /* Products */
 
 $products = mysqli_query(

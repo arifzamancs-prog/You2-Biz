@@ -204,6 +204,10 @@ $total_wallet_balance = dashboard_value(
     [$user_id]
 );
 
+// Sale figures count sales only: Sales Return credit notes (REF-..., negative totals)
+// are returns, not sales, so they must not lower Today's / This Month's Sale.
+$sale_only_sql = " AND invoice_no NOT LIKE 'REF-%' AND total_amount >= 0";
+
 if ($dashboard_uses_sales_invoices) {
     $total_sales = dashboard_value(
         $conn,
@@ -212,7 +216,7 @@ if ($dashboard_uses_sales_invoices) {
          WHERE user_id=?
          {$invoice_scope}
          AND accounting_status='posted'
-         AND invoice_date = CURDATE()",
+         AND invoice_date = CURDATE(){$sale_only_sql}",
         "i",
         [$user_id]
     );
@@ -293,7 +297,7 @@ $month_sales = dashboard_value(
      {$invoice_scope}
      AND accounting_status='posted'
      AND MONTH(invoice_date)=MONTH(CURDATE())
-     AND YEAR(invoice_date)=YEAR(CURDATE())",
+     AND YEAR(invoice_date)=YEAR(CURDATE()){$sale_only_sql}",
     "i",
     [$user_id]
 );
@@ -624,7 +628,7 @@ if ($dashboard_travel_plane && function_exists('travel_sales_by_period')) {
         $chart_years['sales'][(int)$year_key] = $amount;
     }
 } elseif ($dashboard_uses_sales_invoices) {
-    $chart_sources['sales'] = ["SELECT {period} AS period, COALESCE(SUM(total_amount),0) AS total FROM invoices WHERE user_id=? {$invoice_scope} AND accounting_status='posted' AND invoice_date >= ? GROUP BY period", 'invoice_date'];
+    $chart_sources['sales'] = ["SELECT {period} AS period, COALESCE(SUM(total_amount),0) AS total FROM invoices WHERE user_id=? {$invoice_scope} AND accounting_status='posted'{$sale_only_sql} AND invoice_date >= ? GROUP BY period", 'invoice_date'];
 } else {
     $chart_sources['sales'] = ["SELECT {period} AS period, COALESCE(SUM(bi.amount),0) AS total
          FROM booking_invoices bi
