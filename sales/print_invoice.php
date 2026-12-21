@@ -259,7 +259,7 @@ foreach($items as $pos_index => $pos_item){
 }
 
 // Printed lines: a product written more than once at the same price is one line (Qty and Total
-// added up), its variants shown under it as "Code: 101, V1[2], V2[4]". Returned / given lines,
+// added up), its variants shown under it as "V1[2], V2[4]". Returned / given lines,
 // and lines with a serial number or warranty, stay as they are.
 $print_items = [];
 foreach($items as $item){
@@ -285,12 +285,11 @@ foreach($items as $item){
 }
 $print_items = array_values($print_items);
 
-// "Code: 101, V1[2], V2[4]" under a joined product with variants ('' otherwise).
+// "V1[2], V2[4]" under a joined product with variants ('' otherwise); the Code is not printed.
 function invoice_print_variant_line($item)
 {
     if(empty($item['print_variants'])) return '';
     $parts = [];
-    if(trim((string)($item['sku'] ?? '')) !== '') $parts[] = 'Code: ' . trim((string)$item['sku']);
     foreach($item['print_variants'] as $name => $qty){
         $parts[] = $name . '[' . rtrim(rtrim(number_format((float)$qty, 3, '.', ','), '0'), '.') . ']';
     }
@@ -882,7 +881,7 @@ window.addEventListener('load', preparePosPrintPage);
         <tbody>
         <?php foreach($print_items as $item){ ?>
             <tr>
-                <td class="item"><?= invoice_print_item_name_html($item); ?><?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><br><small><?= htmlspecialchars($iv_line); ?></small><?php } ?><?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?></td>
+                <td class="item"><?= invoice_print_item_name_html($item); ?><?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><br><small style="color:#000"><?= htmlspecialchars($iv_line); ?></small><?php } ?><?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?></td>
                 <td class="num"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
                 <td class="num"><?= pos_price_text($item['pos_price'] ?? $item['unit_price']); ?></td>
                 <?php if($pos_show_discount){ ?><td class="num"><?= ($item['pos_discount'] ?? 0) > 0.004 ? number_format($item['pos_discount'],2) : ''; ?></td><?php } ?>
@@ -1547,7 +1546,7 @@ window.addEventListener('load', function () {
             <td><?= $index + 1; ?></td>
             <td>
                 <?= invoice_print_item_name_html($item); ?>
-                <?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><div class="muted" style="font-size:85%"><?= htmlspecialchars($iv_line); ?></div><?php } ?>
+                <?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><div style="font-size:85%;color:#000"><?= htmlspecialchars($iv_line); ?></div><?php } ?>
                 <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
             </td>
             <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>

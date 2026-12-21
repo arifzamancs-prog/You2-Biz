@@ -77,13 +77,10 @@ foreach($items as &$item){
     $item['unit_cost'] = (float)$item['quantity'] > 0
         ? (float)$item['total_cost'] / (float)$item['quantity']
         : 0;
-    // Under the product: "Code: 101, V1[2], V2[4]" when it has variants (as on Quotation / Challan).
+    // Under the product: "V1[2], V2[4]" when it has variants (as on Quotation / Challan); the Code is not printed.
     $variant_parts = [];
     foreach($item['variant_quantities'] as $variant_name => $variant_qty){
         $variant_parts[] = $variant_name . '[' . rtrim(rtrim(number_format((float)$variant_qty, 3, '.', ','), '0'), '.') . ']';
-    }
-    if($variant_parts && trim((string)($item['sku'] ?? '')) !== ''){
-        array_unshift($variant_parts, 'Code: ' . trim((string)$item['sku']));
     }
     $item['variant_summary'] = implode(', ', $variant_parts);
 }
@@ -468,7 +465,7 @@ window.addEventListener('load', preparePosPrintPage);
         <tbody>
         <?php foreach($items as $item){ ?>
             <tr>
-                <td class="item"><?= htmlspecialchars($item['product_name']); ?><?php if(!empty($item['variant_summary'])){ ?><small class="muted product-variants"><?= htmlspecialchars($item['variant_summary']); ?></small><?php } ?></td>
+                <td class="item"><?= htmlspecialchars($item['product_name']); ?><?php if(!empty($item['variant_summary'])){ ?><small class="product-variants" style="color:#000"><?= htmlspecialchars($item['variant_summary']); ?></small><?php } ?></td>
                 <td class="num"><?= number_format($item['quantity'],0); ?></td>
                 <td class="num"><?= number_format($item['unit_cost'],2); ?></td>
                 <td class="num"><?= number_format($item['total_cost'],2); ?></td>
@@ -1012,7 +1009,7 @@ td{
         <?php $line_no = 0; foreach($items as $item){ $line_no++; ?>
         <tr>
             <td><?= $line_no; ?></td>
-            <td><?= htmlspecialchars($item['product_name']); ?><?php if(!empty($item['variant_summary'])){ ?><small class="muted product-variants"><?= htmlspecialchars($item['variant_summary']); ?></small><?php } ?></td>
+            <td><?= htmlspecialchars($item['product_name']); ?><?php if(!empty($item['variant_summary'])){ ?><small class="product-variants" style="color:#000"><?= htmlspecialchars($item['variant_summary']); ?></small><?php } ?></td>
             <td class="text-right"><?= number_format($item['quantity'],0); ?></td>
             <td class="text-right">BDT <?= number_format($item['unit_cost'],2); ?></td>
             <td class="text-right">BDT <?= number_format($item['total_cost'],2); ?></td>

@@ -19,7 +19,7 @@ $is_quotation = $doc['doc_type'] === 'quotation';
 $show_dis = $is_quotation && array_filter($doc['items'], fn($item) => (float)$item['discount'] > 0) !== [];
 $title = $is_quotation ? 'Quotation' : 'Delivery Challan';
 // One line per product: a product written more than once is added up (Qty, Total), and its
-// variants show under it as "Code: 101, V1[2], V2[4]". On a quotation only lines with the same
+// variants show under it as "V1[2], V2[4]". On a quotation only lines with the same
 // price and discount are joined, so Price and Total stay right.
 $print_items = [];
 foreach ($doc['items'] as $item) {
@@ -211,9 +211,8 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
                     <?= htmlspecialchars($item['product_name']); ?>
                     <?php
                     $item_details = [];
-                    if ($item['product_code'] !== '') $item_details[] = 'Code: ' . $item['product_code'];
                     foreach ($item['variants'] as $variant_name => $variant_qty) $item_details[] = $variant_name . '[' . $qty($variant_qty) . ']';
-                    if ($item_details) { ?><div class="small"><?= htmlspecialchars(implode(', ', $item_details)); ?></div><?php } ?>
+                    if ($item_details) { ?><div class="small" style="color:#000"><?= htmlspecialchars(implode(', ', $item_details)); ?></div><?php } ?>
                 </td>
                 <td class="<?= $is_quotation ? 'num' : 'ctr'; ?>"><?= $qty($item['quantity']); ?></td>
                 <?php if ($is_quotation) { ?>

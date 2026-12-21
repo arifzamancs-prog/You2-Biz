@@ -1491,6 +1491,8 @@ if($(this).val()=="instant"){
         variantStock = variantStock || {};
         row.data("variant-stock", variantStock);
         variants.forEach(function(name){
+            // A variant with no stock is not offered for sale.
+            if(Object.prototype.hasOwnProperty.call(variantStock, name) && (parseFloat(variantStock[name]) || 0) <= 0) return;
             const id = group + "_" + invoiceVariantSequence + "_" + name.replace(/[^a-z0-9]/gi, "_");
             const label = $("<label>").addClass("variant-choice mb-1").attr("for", id);
             const input = $("<input>", {type:"checkbox", id:id, value:name}).addClass("variant-choice-input");

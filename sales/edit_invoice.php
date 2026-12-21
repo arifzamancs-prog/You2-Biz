@@ -1101,6 +1101,8 @@ function renderEditVariantChoices(row, variants, selected, variantStock){
     const group='edit_invoice_variant_'+(++editInvoiceVariantSequence);
     variantStock=variantStock || {};
     variants.forEach(function(name){
+        // A variant with no stock is not offered, except the one already on this line.
+        if(name!==selected && Object.prototype.hasOwnProperty.call(variantStock,name) && (parseFloat(variantStock[name]) || 0) <= 0) return;
         const id=group+'_'+name.replace(/[^a-z0-9]/gi,'_');
         const label=$('<label>').addClass('variant-choice mb-1').attr('for',id);
         const input=$('<input>',{type:'checkbox',id:id,value:name}).addClass('variant-choice-input').prop('checked',name===selected);
