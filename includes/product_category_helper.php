@@ -440,3 +440,113 @@ function product_category_has_usage($conn, $category_id, $user_id)
 
     return (int)($row['total'] ?? 0) > 0;
 }
+
+// Every column that stores a variant name, with the column holding its product, found from the
+// live schema so tables added later (or only on some installs) are covered too.
+function product_variant_name_columns($conn)
+{
+    $columns = [];
+    $result = mysqli_query($conn, "SELECT c.TABLE_NAME, c.COLUMN_NAME FROM information_schema.COLUMNS c
+        WHERE c.TABLE_SCHEMA=DATABASE() AND c.COLUMN_NAME IN ('variant_name','first_variant','replace_variant')");
+    while($result && ($row = mysqli_fetch_assoc($result))){
+        $product_column = $row['COLUMN_NAME'] === 'replace_variant' ? 'replace_product_id' : 'product_id';
+        $check = mysqli_query($conn, "SHOW COLUMNS FROM `" . str_replace('`', '', $row['TABLE_NAME']) . "` LIKE '" . $product_column . "'");
+        if($check && mysqli_num_rows($check) > 0){
+            $columns[] = [$row['TABLE_NAME'], $row['COLUMN_NAME'], $product_column];
+        }
+    }
+    return $columns;
+}
+
+// Renames a variant on every product of a category and in all its history (stock, invoices,
+// purchases, serials, barcodes ...), so stock stays on the renamed variant. Call inside a transaction.
+function product_category_rename_variants($conn, $user_id, $category_id, array $renames)
+{
+    if(!$renames) return true;
+    $columns = product_variant_name_columns($conn);
+    foreach($renames as [$from, $to]){
+        foreach($columns as [$table, $column, $product_column]){
+            $sql = "UPDATE `" . str_replace('`', '', $table) . "` SET `$column`=? WHERE `$column`=? AND `$product_column` IN (SELECT id FROM products WHERE category_id=? AND user_id=?)";
+            $stmt = mysqli_prepare($conn, $sql);
+            if(!$stmt) return false;
+            mysqli_stmt_bind_param($stmt, 'ssii', $to, $from, $category_id, $user_id);
+            $ok = mysqli_stmt_execute($stmt);
+            mysqli_stmt_close($stmt);
+            if(!$ok) return false;
+        }
+    }
+    return true;
+}
+
+// Variants added to a category later are added to its products that already use variants,
+// so invoices, purchases and stock pages list them. Call inside a transaction.
+function product_category_sync_product_variants($conn, $user_id, $category_id, array $variants)
+{
+    $products = [];
+    $stmt = mysqli_prepare($conn, 'SELECT DISTINCT pv.product_id FROM product_variants pv JOIN products p ON p.id=pv.product_id AND p.user_id=pv.user_id WHERE p.category_id=? AND p.user_id=?');
+    if(!$stmt) return false;
+    mysqli_stmt_bind_param($stmt, 'ii', $category_id, $user_id);
+    mysqli_stmt_execute($stmt);
+    $result = mysqli_stmt_get_result($stmt);
+    while($row = mysqli_fetch_assoc($result)){ $products[] = (int)$row['product_id']; }
+    mysqli_stmt_close($stmt);
+    if(!$products) return true;
+
+    // Variants taken off the category (only ones with no stock or history can be) leave its products.
+    $keep = array_map('mb_strtolower', $variants);
+    $removed = [];
+    $rows = mysqli_query($conn, 'SELECT id, product_id, variant_name FROM product_variants WHERE user_id=' . (int)$user_id . ' AND product_id IN (' . implode(',', $products) . ')');
+    while($rows && ($row = mysqli_fetch_assoc($rows))){
+        if(!in_array(mb_strtolower(trim($row['variant_name'])), $keep, true)){
+            if(!mysqli_query($conn, 'DELETE FROM product_variants WHERE id=' . (int)$row['id'])) return false;
+            $removed[] = [(int)$row['product_id'], (string)$row['variant_name']];
+        }
+    }
+    // Their auto-made barcodes and e-shop photos go with them.
+    foreach(['product_barcodes', 'eshop_variant_images'] as $extra_table){
+        if(!$removed) break;
+        $exists = mysqli_query($conn, "SHOW TABLES LIKE '" . $extra_table . "'");
+        if(!$exists || mysqli_num_rows($exists) === 0) continue;
+        $delete = mysqli_prepare($conn, 'DELETE FROM ' . $extra_table . ' WHERE product_id=? AND variant_name=?');
+        if(!$delete) return false;
+        foreach($removed as [$removed_product, $removed_variant]){
+            mysqli_stmt_bind_param($delete, 'is', $removed_product, $removed_variant);
+            if(!mysqli_stmt_execute($delete)){ mysqli_stmt_close($delete); return false; }
+        }
+        mysqli_stmt_close($delete);
+    }
+    if(!$variants) return true;
+
+    $insert = mysqli_prepare($conn, 'INSERT IGNORE INTO product_variants(user_id,product_id,variant_name) VALUES (?,?,?)');
+    if(!$insert) return false;
+    foreach($products as $product_id){
+        foreach($variants as $variant){
+            mysqli_stmt_bind_param($insert, 'iis', $user_id, $product_id, $variant);
+            if(!mysqli_stmt_execute($insert)){ mysqli_stmt_close($insert); return false; }
+        }
+    }
+    mysqli_stmt_close($insert);
+    return true;
+}
+
+// Variants of a category that have stock or history (batches, invoices, purchases, serials ...).
+// These can't be removed, only renamed. A variant only listed on the products (no stock yet,
+// at most an auto-made barcode) is not locked.
+function product_category_locked_variants($conn, $user_id, $category_id)
+{
+    $locked = [];
+    foreach(product_variant_name_columns($conn) as [$table, $column, $product_column]){
+        // Not history: the product's own variant list, and barcodes / e-shop photos made for it.
+        if(in_array($table, ['product_variants', 'product_variant_autoassign', 'product_barcodes', 'eshop_variant_images'], true)) continue;
+        $stmt = mysqli_prepare($conn, "SELECT DISTINCT TRIM(`$column`) AS variant_name FROM `" . str_replace('`', '', $table) . "` WHERE `$product_column` IN (SELECT id FROM products WHERE category_id=? AND user_id=?) AND TRIM(`$column`)<>''");
+        if(!$stmt) continue;
+        mysqli_stmt_bind_param($stmt, 'ii', $category_id, $user_id);
+        mysqli_stmt_execute($stmt);
+        $result = mysqli_stmt_get_result($stmt);
+        while($row = mysqli_fetch_assoc($result)){
+            if(!in_array(mb_strtolower($row['variant_name']), array_map('mb_strtolower', $locked), true)) $locked[] = $row['variant_name'];
+        }
+        mysqli_stmt_close($stmt);
+    }
+    return $locked;
+}

@@ -46,19 +46,8 @@ $message = '';
 $message_type = '';
 $category_in_use = product_category_has_usage($conn, $id, $user_id);
 
-// Variants already attached to this category's products hold stock and history, so they stay.
-$locked_variants = [];
-$locked_stmt = mysqli_prepare($conn, "SELECT DISTINCT TRIM(pv.variant_name) AS variant_name FROM product_variants pv JOIN products p ON p.id=pv.product_id AND p.user_id=pv.user_id WHERE p.category_id=? AND p.user_id=? AND TRIM(pv.variant_name)<>''
-    UNION SELECT DISTINCT TRIM(sb.variant_name) FROM stock_batches sb JOIN products p ON p.id=sb.product_id AND p.user_id=sb.user_id WHERE p.category_id=? AND p.user_id=? AND TRIM(sb.variant_name)<>''");
-if($locked_stmt){
-    mysqli_stmt_bind_param($locked_stmt, 'iiii', $id, $user_id, $id, $user_id);
-    mysqli_stmt_execute($locked_stmt);
-    $locked_result = mysqli_stmt_get_result($locked_stmt);
-    while($locked_row = mysqli_fetch_assoc($locked_result)){
-        if(!in_array(mb_strtolower($locked_row['variant_name']), array_map('mb_strtolower', $locked_variants), true)) $locked_variants[] = $locked_row['variant_name'];
-    }
-    mysqli_stmt_close($locked_stmt);
-}
+// Variants with stock or history on this category's products stay (they can be renamed, not removed).
+$locked_variants = product_category_locked_variants($conn, $user_id, $id);
 
 if($_SERVER['REQUEST_METHOD']=='POST'){
 
@@ -75,16 +64,46 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         ? implode(', ', product_variant_options_from_text($_POST['variant_options'] ?? ''))
         : (string)($category['variant_options'] ?? '');
 
-    $new_variants_lower = array_map('mb_strtolower', product_variant_options_from_text($variant_options));
+    $new_variant_list = product_variant_options_from_text($variant_options);
+    $new_variants_lower = array_map('mb_strtolower', $new_variant_list);
+
+    // Renamed locked variants: [[old, new], ...]. A locked variant can't be removed, but it can be renamed.
+    $variant_renames = [];
+    $rename_error = '';
+    $locked_lower = array_map('mb_strtolower', $locked_variants);
+    if($variants_enabled){
+        $posted_renames = json_decode((string)($_POST['variant_renames'] ?? ''), true);
+        foreach(is_array($posted_renames) ? $posted_renames : [] as $from => $to){
+            $from = trim((string)$from);
+            $to = trim(preg_replace('/\s+/', ' ', str_replace([',', ';', "\r", "\n"], ' ', (string)$to)));
+            $from_index = array_search(mb_strtolower($from), $locked_lower, true);
+            if($from_index === false || $to === '' || $to === $locked_variants[$from_index]) continue;
+            $from = $locked_variants[$from_index];
+            $to_lower = mb_strtolower($to);
+            if(mb_strlen($to) > 100){
+                $rename_error = 'Variant name is too long: ' . $to . '.';
+            }elseif(count(array_keys($new_variants_lower, $to_lower, true)) !== 1
+                || ($to_lower !== mb_strtolower($from) && in_array($to_lower, $locked_lower, true))){
+                $rename_error = 'Cannot rename ' . $from . ' to ' . $to . ': that variant name already exists.';
+            }else{
+                $variant_renames[] = [$from, $to];
+            }
+        }
+    }
+    $renamed_from_lower = array_map(function($pair){ return mb_strtolower($pair[0]); }, $variant_renames);
+
     $removed_locked_variants = $variants_enabled
-        ? array_values(array_filter($locked_variants, function($variant) use ($new_variants_lower){ return !in_array(mb_strtolower($variant), $new_variants_lower, true); }))
+        ? array_values(array_filter($locked_variants, function($variant) use ($new_variants_lower, $renamed_from_lower){ $key = mb_strtolower($variant); return !in_array($key, $new_variants_lower, true) && !in_array($key, $renamed_from_lower, true); }))
         : [];
 
-    if ($category_type !== $category['category_type'] && $category_in_use) {
+    if($rename_error !== ''){
+        $message = $rename_error;
+        $message_type = 'danger';
+    }elseif ($category_type !== $category['category_type'] && $category_in_use) {
         $message = 'This category is in use. Create a new category to use a different product type.';
         $message_type = 'danger';
     }elseif($removed_locked_variants){
-        $message = 'These variants are used by products and cannot be removed: ' . implode(', ', $removed_locked_variants) . '.';
+        $message = 'These variants have stock or history and cannot be removed (rename them instead): ' . implode(', ', $removed_locked_variants) . '.';
         $message_type = 'danger';
     }elseif($category_name === ''){
         $message = 'Category name is required.';
@@ -131,6 +150,10 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         $saved = mysqli_stmt_execute($stmt);
         if($saved && $first_variants_added){
             variant_split_autoassign_category($conn, $user_id, $id, product_variant_options_from_text($variant_options));
+        }
+        if($saved && $variants_enabled && !$first_variants_added){
+            $saved = product_category_rename_variants($conn, $user_id, $id, $variant_renames)
+                && product_category_sync_product_variants($conn, $user_id, $id, $new_variant_list);
         }
         if($saved){
             mysqli_commit($conn);
@@ -233,8 +256,10 @@ require_once '../includes/sidebar.php';
             </div>
 
             <?php if ($variants_enabled) { ?><div class="form-group">
-                <label>Variants <small class="text-muted">(Optional<?= $locked_variants ? '; 🔒 variants are used by products and cannot be removed' : '' ?>)</small></label>
+                <label>Variants <small class="text-muted">(Optional<?= $locked_variants ? '; 🔒 variants with stock or history cannot be removed, only renamed' : '' ?>)</small></label>
                 <input type="hidden" name="variant_options" id="variant_options" value="<?= htmlspecialchars($category['variant_options'] ?? ''); ?>">
+                <input type="hidden" name="variant_renames" id="variant_renames" value="">
+                <?php if($locked_variants){ ?><small class="d-block text-muted mb-1"><i class="fas fa-pencil-alt"></i> Click the pencil on a 🔒 variant to rename it.</small><?php } ?>
                 <div class="input-group">
                     <input type="text" id="variant_value" class="form-control" list="common_variants" placeholder="Select or type a variant">
                     <datalist id="common_variants"><option value="Small"><option value="Medium"><option value="Large"><option value="XL"><option value="XXL"></datalist>
@@ -311,9 +336,26 @@ require_once '../includes/sidebar.php';
 (function(){
     const source=document.getElementById('variant_value'), hidden=document.getElementById('variant_options'), list=document.getElementById('variant_list'), add=document.getElementById('add_variant');
     let variants=hidden.value.split(/[,\r\n]+/).map(value=>value.trim()).filter(Boolean);
-    const locked=<?= json_encode(array_map('mb_strtolower', $locked_variants), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
-    locked.forEach(name=>{ if(!variants.some(item=>item.toLowerCase()===name)){ const original=<?= json_encode($locked_variants, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>.find(item=>item.toLowerCase()===name); variants.push(original); } });
-    function render(){ hidden.value=variants.join(', '); list.innerHTML=''; variants.forEach((name,index)=>{const tag=document.createElement('span'); tag.className='badge badge-info mr-2 mb-2 p-2'; if(locked.includes(name.toLowerCase())){tag.className='badge badge-secondary mr-2 mb-2 p-2';tag.title='Used by products, cannot be removed';tag.textContent='🔒 '+name;list.appendChild(tag);return;} tag.textContent=name+' '; const remove=document.createElement('button'); remove.type='button'; remove.className='btn btn-link btn-sm p-0 ml-1 text-white'; remove.setAttribute('aria-label','Remove '+name); remove.innerHTML='<i class="fas fa-times"></i>'; remove.onclick=()=>{variants.splice(index,1);render();}; tag.appendChild(remove);list.appendChild(tag);}); }
+    const lockedNames=<?= json_encode($locked_variants, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    const renamesInput=document.getElementById('variant_renames');
+    // Locked variants: current lowercase name -> original name (a rename keeps the original as the key).
+    const locked=new Map(lockedNames.map(name=>[name.toLowerCase(),name]));
+    const renames={};
+    locked.forEach((original,name)=>{ if(!variants.some(item=>item.toLowerCase()===name)){ variants.push(original); } });
+    function renameVariant(index){
+        const current=variants[index], original=locked.get(current.toLowerCase());
+        let next=window.prompt('Rename variant "'+current+'" to:\n(The new name is used on all products, stock and history of this category.)',current);
+        if(next===null) return;
+        next=next.replace(/[,;\r\n]+/g,' ').replace(/\s+/g,' ').trim();
+        if(next===''||next===current) return;
+        if(variants.some((item,i)=>i!==index&&item.toLowerCase()===next.toLowerCase())){ window.alert('A variant named "'+next+'" already exists.'); return; }
+        locked.delete(current.toLowerCase()); locked.set(next.toLowerCase(),original);
+        variants[index]=next;
+        if(next===original) delete renames[original]; else renames[original]=next;
+        renamesInput.value=JSON.stringify(renames);
+        render();
+    }
+    function render(){ hidden.value=variants.join(', '); list.innerHTML=''; variants.forEach((name,index)=>{const tag=document.createElement('span'); tag.className='badge badge-info mr-2 mb-2 p-2'; if(locked.has(name.toLowerCase())){const original=locked.get(name.toLowerCase());tag.className='badge badge-secondary mr-2 mb-2 p-2';tag.title='Has stock or history, cannot be removed. Click the pencil to rename.';tag.textContent='🔒 '+name+(original!==name?' (was '+original+')':'')+' ';const edit=document.createElement('button');edit.type='button';edit.className='btn btn-link btn-sm p-0 ml-1 text-white';edit.setAttribute('aria-label','Rename '+name);edit.innerHTML='<i class="fas fa-pencil-alt"></i>';edit.onclick=()=>renameVariant(index);tag.appendChild(edit);list.appendChild(tag);return;} tag.textContent=name+' '; const remove=document.createElement('button'); remove.type='button'; remove.className='btn btn-link btn-sm p-0 ml-1 text-white'; remove.setAttribute('aria-label','Remove '+name); remove.innerHTML='<i class="fas fa-times"></i>'; remove.onclick=()=>{variants.splice(index,1);render();}; tag.appendChild(remove);list.appendChild(tag);}); }
     function addVariant(){let added=false; source.value.split(/[,;]/).map(item=>item.trim()).filter(Boolean).forEach(name=>{if(!variants.some(item=>item.toLowerCase()===name.toLowerCase())){variants.push(name);added=true;}}); if(added)render(); source.value='';source.focus();}
     add.addEventListener('click',addVariant);source.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();addVariant();}});render();
 })();
