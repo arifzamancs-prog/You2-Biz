@@ -20,14 +20,14 @@ function invoice_pad_kind($kind)
     return in_array($kind, INVOICE_PAD_KINDS, true) ? $kind : 'invoice';
 }
 
-// Columns {kind}_pad_file / _objects / _stamps / _boxes on users.
+// Columns {kind}_pad_file / _objects / _stamps / _boxes / _history on users.
 function invoice_pad_ensure_columns($conn, $kind = 'invoice')
 {
     static $done = [];
     $kind = invoice_pad_kind($kind);
     if (isset($done[$kind])) return;
     $done[$kind] = true;
-    foreach (["{$kind}_pad_file" => "VARCHAR(255) NOT NULL DEFAULT ''", "{$kind}_pad_objects" => 'TEXT NULL', "{$kind}_pad_stamps" => 'TEXT NULL', "{$kind}_pad_boxes" => 'MEDIUMTEXT NULL'] as $column => $definition) {
+    foreach (["{$kind}_pad_file" => "VARCHAR(255) NOT NULL DEFAULT ''", "{$kind}_pad_objects" => 'TEXT NULL', "{$kind}_pad_stamps" => 'TEXT NULL', "{$kind}_pad_boxes" => 'MEDIUMTEXT NULL', "{$kind}_pad_history" => 'MEDIUMTEXT NULL'] as $column => $definition) {
         $result = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE '{$column}'");
         if ($result && mysqli_num_rows($result) === 0) {
             mysqli_query($conn, "ALTER TABLE users ADD COLUMN {$column} {$definition}");
@@ -80,8 +80,9 @@ function invoice_pad_save_file($conn, $company_id, $file, $kind = 'invoice')
     mysqli_stmt_bind_param($stmt, 'si', $file, $company_id);
     $ok = mysqli_stmt_execute($stmt);
     if ($ok) {
+        $in_history = invoice_pad_history_files($conn, $company_id, $kind);
         foreach (array_slice(invoice_pad_recent_files($company_id, $kind), 3) as $old) {
-            if ($old['file'] !== $file) @unlink(printing_upload_dir_path() . '/' . $old['file']);
+            if ($old['file'] !== $file && !in_array($old['file'], $in_history, true)) @unlink(printing_upload_dir_path() . '/' . $old['file']);
         }
     }
     return $ok;
@@ -120,7 +121,8 @@ function invoice_pad_objects_save($conn, $company_id, array $list, $kind = 'invo
     $stmt = mysqli_prepare($conn, "UPDATE users SET {$kind}_pad_objects=? WHERE id=?");
     mysqli_stmt_bind_param($stmt, 'si', $json, $company_id);
     mysqli_stmt_execute($stmt);
-    $keep = array_column($clean, 'file');
+    // Images of saved settings in the history stay, so those settings can be brought back.
+    $keep = array_merge(array_column($clean, 'file'), invoice_pad_history_files($conn, $company_id, $kind));
     foreach (glob(printing_upload_dir_path() . '/' . $kind . '-object-' . $company_id . '-*') ?: [] as $path) {
         if (!in_array(basename($path), $keep, true)) @unlink($path);
     }
@@ -201,6 +203,111 @@ function invoice_pad_boxes_save($conn, $company_id, $list, $kind = 'invoice')
     mysqli_stmt_bind_param($stmt, 'si', $json, $company_id);
     mysqli_stmt_execute($stmt);
     return $clean;
+}
+
+/*
+ * History of saved settings (Reset can bring one back): newest first, the last
+ * INVOICE_PAD_HISTORY_MAX saves plus the newest settings from before a reset. Each: at (Y-m-d H:i:s), label (saved / before_reset / before_restore),
+ * and the print's settings as stored: file, objects, stamps, boxes.
+ */
+const INVOICE_PAD_HISTORY_MAX = 3;
+
+function invoice_pad_history($conn, $company_id, $kind = 'invoice')
+{
+    $kind = invoice_pad_kind($kind);
+    invoice_pad_ensure_columns($conn, $kind);
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT {$kind}_pad_history AS h FROM users WHERE id=" . (int)$company_id . " LIMIT 1")) ?: [];
+    $list = json_decode((string)($row['h'] ?? ''), true);
+    return is_array($list) ? array_values(array_filter($list, 'is_array')) : [];
+}
+
+// The settings of the print as they are stored now.
+function invoice_pad_snapshot($conn, $company_id, $kind = 'invoice')
+{
+    $kind = invoice_pad_kind($kind);
+    invoice_pad_ensure_columns($conn, $kind);
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT {$kind}_pad_file AS f, {$kind}_pad_objects AS o, {$kind}_pad_stamps AS s, {$kind}_pad_boxes AS b FROM users WHERE id=" . (int)$company_id . " LIMIT 1")) ?: [];
+    return ['file' => (string)($row['f'] ?? ''), 'objects' => (string)($row['o'] ?? ''), 'stamps' => (string)($row['s'] ?? ''), 'boxes' => (string)($row['b'] ?? '')];
+}
+
+// Default settings: no pad, no objects or text, nothing moved (Traditional Style aside).
+function invoice_pad_snapshot_is_default(array $snap)
+{
+    $objects = json_decode($snap['objects'], true);
+    $boxes = json_decode($snap['boxes'], true);
+    $stamps = json_decode($snap['stamps'], true);
+    if (is_array($stamps)) unset($stamps['bill_style']);
+    return $snap['file'] === '' && empty($objects) && empty($boxes) && empty($stamps);
+}
+
+// Adds the present settings to the history (not when they are the same as the newest entry or
+// still the default ones).
+function invoice_pad_history_push($conn, $company_id, $kind, $label)
+{
+    $kind = invoice_pad_kind($kind);
+    $snap = invoice_pad_snapshot($conn, $company_id, $kind);
+    if (invoice_pad_snapshot_is_default($snap)) return;
+    $list = invoice_pad_history($conn, $company_id, $kind);
+    $same = function ($a) use ($snap) {
+        foreach (['file', 'objects', 'stamps', 'boxes'] as $key) if ((string)($a[$key] ?? '') !== $snap[$key]) return false;
+        return true;
+    };
+    if ($list && $same($list[0])) {
+        // The same settings saved again: only the newest entry's time and label change.
+        if ($label === 'saved') { $list[0]['at'] = date('Y-m-d H:i:s'); $list[0]['label'] = 'saved'; }
+    } else {
+        array_unshift($list, ['at' => date('Y-m-d H:i:s'), 'label' => $label] + $snap);
+    }
+    // Keep the last saves and only the newest settings from before a reset.
+    $kept = [];
+    $saves = 0;
+    $before = 0;
+    foreach ($list as $entry) {
+        if (($entry['label'] ?? 'saved') === 'saved') {
+            if (++$saves > INVOICE_PAD_HISTORY_MAX) continue;
+        } elseif (++$before > 1) {
+            continue;
+        }
+        $kept[] = $entry;
+    }
+    $json = json_encode($kept, JSON_UNESCAPED_UNICODE);
+    $stmt = mysqli_prepare($conn, "UPDATE users SET {$kind}_pad_history=? WHERE id=?");
+    $company_id = (int)$company_id;
+    mysqli_stmt_bind_param($stmt, 'si', $json, $company_id);
+    mysqli_stmt_execute($stmt);
+}
+
+// Pad and object image files used by the history (kept on disk).
+function invoice_pad_history_files($conn, $company_id, $kind = 'invoice')
+{
+    $files = [];
+    foreach (invoice_pad_history($conn, $company_id, $kind) as $entry) {
+        if (($entry['file'] ?? '') !== '') $files[] = basename((string)$entry['file']);
+        $objects = json_decode((string)($entry['objects'] ?? ''), true);
+        foreach (is_array($objects) ? $objects : [] as $object) {
+            if (is_array($object) && ($object['file'] ?? '') !== '') $files[] = basename((string)$object['file']);
+        }
+    }
+    return array_values(array_unique($files));
+}
+
+// Brings back history entry $index (false when there is none).
+function invoice_pad_history_restore($conn, $company_id, $kind, $index)
+{
+    $kind = invoice_pad_kind($kind);
+    $company_id = (int)$company_id;
+    $entry = invoice_pad_history($conn, $company_id, $kind)[(int)$index] ?? null;
+    if (!$entry) return false;
+    $file = basename((string)($entry['file'] ?? ''));
+    if ($file !== '' && (strpos($file, $kind . '-pad-' . $company_id . '-') !== 0 || !is_file(printing_upload_dir_path() . '/' . $file))) $file = '';
+    $stmt = mysqli_prepare($conn, "UPDATE users SET {$kind}_pad_file=? WHERE id=?");
+    mysqli_stmt_bind_param($stmt, 'si', $file, $company_id);
+    mysqli_stmt_execute($stmt);
+    $objects = json_decode((string)($entry['objects'] ?? ''), true);
+    invoice_pad_objects_save($conn, $company_id, is_array($objects) ? $objects : [], $kind);
+    invoice_pad_stamps_save($conn, $company_id, json_decode((string)($entry['stamps'] ?? ''), true), $kind);
+    invoice_pad_boxes_save($conn, $company_id, (string)($entry['boxes'] ?? '') !== '' ? (string)$entry['boxes'] : '[]', $kind);
+    return true;
 }
 
 function invoice_pad_can_edit()

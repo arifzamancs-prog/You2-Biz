@@ -256,7 +256,10 @@ function invoice_pad_ui_panel(array $ui)
     </div>
     <?php } ?>
     <span class="inv-status" id="inv-status"></span>
-    <button type="button" class="inv-btn" id="inv-reset" style="align-self:center;margin-left:auto;color:#dc2626;border-color:#fca5a5" title="Back to how it was at first">&#8634; Reset</button>
+    <span style="position:relative;align-self:center;margin-left:auto">
+        <button type="button" class="inv-btn" id="inv-reset" style="color:#dc2626;border-color:#fca5a5" title="Bring back saved settings or the default settings">&#8634; Reset</button>
+        <div id="inv-reset-menu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);z-index:1000;min-width:260px;max-height:320px;overflow:auto;background:#fff;border:1px solid #d1d5db;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.15);padding:4px 0;text-align:left"></div>
+    </span>
     <button type="button" class="inv-btn inv-btn-primary" id="inv-save" style="align-self:center">&#128190; Save Settings</button>
 </div>
 <?php } ?>
@@ -385,18 +388,72 @@ function invoice_pad_ui_script(array $ui)
         }
         setArranging(!page.classList.contains('arranging'));
     });
-    // Save Settings: keeps the objects where they are now and locks them.
-    // Reset: everything back to how it was at first (after a confirm), then the page reloads.
-    document.getElementById('inv-reset').addEventListener('click', function () {
-        if (!confirm('Reset these settings? The normal header comes back, objects and text are removed, and the seal, banner and other parts go back to their own places.')) return;
-        setArranging(false);
+    // Save Settings: keeps the objects where they are now, locks them and keeps these settings in
+    // the history. Reset: a list of the saved settings (newest first: Last saved settings) and
+    // Default settings; the one chosen comes back (after a confirm), then the page reloads.
+    // The settings in use go into the history first, so any reset can be undone the same way.
+    var resetBtn = document.getElementById('inv-reset'), resetMenu = document.getElementById('inv-reset-menu');
+    var menuItem = function (text, sub, color, onPick) {
+        var item = document.createElement('button');
+        item.type = 'button';
+        item.style.cssText = 'display:block;width:100%;border:0;background:none;text-align:left;padding:7px 12px;cursor:pointer;font-size:13px;color:' + color;
+        item.innerHTML = '<b></b>' + (sub ? '<br><small style="color:#6b7280"></small>' : '');
+        item.querySelector('b').textContent = text;
+        if (sub) item.querySelector('small').textContent = sub;
+        item.addEventListener('mouseenter', function () { item.style.background = '#f3f4f6'; });
+        item.addEventListener('mouseleave', function () { item.style.background = 'none'; });
+        item.addEventListener('click', function () { resetMenu.style.display = 'none'; onPick(); });
+        resetMenu.appendChild(item);
+    };
+    var labels = { saved: 'Saved settings', before_reset: 'Settings before a reset', before_restore: 'Settings before a reset' };
+    var lastSavedSeen;
+    resetBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (resetMenu.style.display === 'block') { resetMenu.style.display = 'none'; return; }
         var data = new FormData();
-        data.append('action', 'reset');
-        send(data, 'Resetting…', function () { location.hash = ''; location.reload(); });
+        data.append('action', 'history');
+        send(data, 'Loading…', function (res) {
+            say('');
+            resetMenu.innerHTML = '';
+            lastSavedSeen = false;
+            (res.history || []).forEach(function (h) {
+                // The newest Save Settings is "Last saved settings"; the rest by what they were.
+                var title = labels[h.label] || 'Saved settings';
+                if (h.label === 'saved' && !lastSavedSeen) { title = 'Last saved settings'; lastSavedSeen = true; }
+                menuItem(title, h.at, '#1f2937', function () {
+                    if (!confirm('Bring back the settings of ' + h.at + '? The settings in use now are kept in this list.')) return;
+                    setArranging(false);
+                    var d = new FormData();
+                    d.append('action', 'restore');
+                    d.append('index', h.i);
+                    send(d, 'Resetting…', function () { location.hash = 'invoice-settings'; location.reload(); });
+                });
+            });
+            if (!(res.history || []).length) {
+                var none = document.createElement('div');
+                none.style.cssText = 'padding:7px 12px;font-size:12px;color:#6b7280';
+                none.textContent = 'No saved settings yet: Save Settings keeps them here.';
+                resetMenu.appendChild(none);
+            }
+            var hr = document.createElement('div');
+            hr.style.cssText = 'border-top:1px solid #e5e7eb;margin:4px 0';
+            resetMenu.appendChild(hr);
+            menuItem('Default settings', 'Normal header, no objects or text, every part in its own place', '#dc2626', function () {
+                if (!confirm('Reset to the default settings? The settings in use now are kept in this list, so they can be brought back.')) return;
+                setArranging(false);
+                var d = new FormData();
+                d.append('action', 'reset');
+                send(d, 'Resetting…', function () { location.hash = 'invoice-settings'; location.reload(); });
+            });
+            resetMenu.style.display = 'block';
+        });
     });
+    document.addEventListener('click', function (e) { if (!resetMenu.contains(e.target)) resetMenu.style.display = 'none'; });
     document.getElementById('inv-save').addEventListener('click', function () {
         setArranging(false);
-        send(objectsData(), 'Saving…', function () { say('Settings saved.'); openPanel(false); });
+        var data = objectsData();
+        data.append('commit', '1');
+        send(data, 'Saving…', function () { say('Settings saved.'); openPanel(false); });
     });
     // T: moveable text on the sheet. Written in place while Move Objects is on; dragged by the
     // top-left handle, widened from the right corner, × removes. Saved with the settings.

@@ -23,12 +23,35 @@ $kind = invoice_pad_kind((string)($_POST['kind'] ?? 'invoice'));
 // Reset: back to how the print was at first: normal header, no objects or text, and the seal,
 // PAID, banner and other parts in their own places. Uploaded pads stay to choose from again.
 if ($action === 'reset') {
+    // The settings in use go into the history first, so Reset can bring them back.
+    invoice_pad_history_push($conn, $company_id, $kind, 'before_reset');
     invoice_pad_save_file($conn, $company_id, '', $kind);
     invoice_pad_objects_save($conn, $company_id, [], $kind);
     // Traditional Style stays chosen; its parts go back to their default places.
     $reset_keep = array_intersect_key(invoice_pad_settings($conn, $company_id, $kind)['stamps'], ['bill_style' => 1]);
     invoice_pad_stamps_save($conn, $company_id, $reset_keep, $kind);
     invoice_pad_boxes_save($conn, $company_id, '[]', $kind);
+    $reply(['ok' => true]);
+}
+// Reset's list: saved settings, newest first.
+if ($action === 'history') {
+    $list = [];
+    foreach (invoice_pad_history($conn, $company_id, $kind) as $i => $entry) {
+        $time = strtotime((string)($entry['at'] ?? ''));
+        $list[] = ['i' => $i, 'label' => (string)($entry['label'] ?? 'saved'), 'at' => $time ? date('d-m-Y h:i A', $time) : ''];
+    }
+    $reply(['ok' => true, 'history' => $list]);
+}
+if ($action === 'restore') {
+    $index = (int)($_POST['index'] ?? -1);
+    $entry_ok = isset(invoice_pad_history($conn, $company_id, $kind)[$index]);
+    if (!$entry_ok) $reply(['ok' => false, 'error' => 'These settings are no longer kept.']);
+    // The entry is read before the present settings are added, so the index stays right.
+    $entry = invoice_pad_history($conn, $company_id, $kind)[$index];
+    invoice_pad_history_push($conn, $company_id, $kind, 'before_restore');
+    $list = invoice_pad_history($conn, $company_id, $kind);
+    $found = array_search($entry, $list, true);
+    invoice_pad_history_restore($conn, $company_id, $kind, $found === false ? $index : $found);
     $reply(['ok' => true]);
 }
 if ($action === 'choose_pad') {
@@ -59,4 +82,7 @@ if ($action === 'add_object') {
 } else {
     $reply(['ok' => false, 'error' => 'Unknown action.']);
 }
-$reply(['ok' => true, 'objects' => invoice_pad_objects_save($conn, $company_id, $objects, $kind)]);
+$saved_objects = invoice_pad_objects_save($conn, $company_id, $objects, $kind);
+// Save Settings: these settings are kept in the history (Reset can bring them back).
+if ($action === 'save_objects' && !empty($_POST['commit'])) invoice_pad_history_push($conn, $company_id, $kind, 'saved');
+$reply(['ok' => true, 'objects' => $saved_objects]);
