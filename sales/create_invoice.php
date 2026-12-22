@@ -94,6 +94,7 @@ $products = mysqli_query(
             p.sku,
             p.sale_price,
             p.current_stock,
+            p.sub_category,
             c.category_type
      FROM products p
      LEFT JOIN product_categories c ON c.id=p.category_id
@@ -679,7 +680,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                             <option
                                 value="<?= $p['id']; ?>">
 
-                                <?= htmlspecialchars(product_option_label($p['product_name'], $p['sku'] ?? '')); ?>
+                                <?= htmlspecialchars(product_option_label($p['product_name'], $p['sku'] ?? '', true, $p['sub_category'] ?? '')); ?>
 
                             </option>
 

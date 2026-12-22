@@ -206,6 +206,7 @@ $products = mysqli_query(
         p.sku,
         p.sale_price,
         p.current_stock,
+        p.sub_category,
         c.category_type
      FROM products p
      LEFT JOIN product_categories c ON c.id=p.category_id
@@ -433,7 +434,7 @@ require_once '../includes/sidebar.php';
                         value="<?= $p['id']; ?>"
                         <?= ($p['id']==$item['product_id']) ? 'selected' : ''; ?>>
 
-                        <?= htmlspecialchars(product_option_label($p['product_name'], $p['sku'] ?? '')); ?>
+                        <?= htmlspecialchars(product_option_label($p['product_name'], $p['sku'] ?? '', true, $p['sub_category'] ?? '')); ?>
 
                         </option>
 
@@ -524,7 +525,7 @@ require_once '../includes/sidebar.php';
                         <select name="product_id[]" class="form-control product">
                             <option value="">Select Product</option>
                             <?php mysqli_data_seek($products, 0); while($p = mysqli_fetch_assoc($products)){ ?>
-                            <option value="<?= (int)$p['id']; ?>"><?= htmlspecialchars(product_option_label($p['product_name'], $p['sku'] ?? '')); ?></option>
+                            <option value="<?= (int)$p['id']; ?>"><?= htmlspecialchars(product_option_label($p['product_name'], $p['sku'] ?? '', true, $p['sub_category'] ?? '')); ?></option>
                             <?php } ?>
                         </select>
                         <?= invoice_warranty_fields_html(); ?>
