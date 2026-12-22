@@ -358,13 +358,11 @@ require_once '../includes/sidebar.php';
         </div>
     </div>
     <?php } ?>
-    <?php // Add / Edit Invoice Charge on top, the list under it (both full width). ?>
+    <?php // The list, with the Add / Edit Invoice Charge boxes (small) between "Show entries" and Search. ?>
     <div class="col-12">
         <div class="card">
             <div class="card-header">
-                <h3 class="card-title" id="invoice-charge-form-title">
-                    <?= $edit_charge ? 'Edit Invoice Charge' : 'Add Invoice Charge'; ?>
-                </h3>
+                <h3 class="card-title">Invoice Charges</h3>
             </div>
 
             <div class="card-body">
@@ -374,93 +372,74 @@ require_once '../includes/sidebar.php';
                     </div>
                 <?php } ?>
 
-                <form method="post" action="invoice_charges.php" id="invoice-charge-form">
+                <style>
+                    #invoice-charge-form{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px}
+                    #invoice-charge-form .form-control,#invoice-charge-form .input-group{width:auto}
+                    #invoice-charge-form #charge_name{width:170px}
+                    #invoice-charge-form select.form-control{width:118px}
+                    #invoice-charge-form #charge-default-value-group .form-control{width:90px}
+                    #example1_wrapper .ic-form-col{flex:1 1 0;min-width:0;padding-bottom:.5rem}
+                    #example1_wrapper .ic-side-col{flex:0 0 auto;max-width:none;width:auto}
+                </style>
+                <form method="post" action="invoice_charges.php" id="invoice-charge-form" class="mb-2">
                     <input
                         id="charge_id"
                         type="hidden"
                         name="charge_id"
                         value="<?= (int)($edit_charge['id'] ?? 0); ?>">
-
-                    <?php // One row above the list: all fields side by side, small fields. ?>
-                    <style>
-                        #invoice-charge-form .form-group{margin-bottom:.4rem}
-                        #invoice-charge-form label{margin-bottom:.15rem;font-size:.88rem}
-                        #invoice-charge-form .charge-help{font-size:.75rem;margin-top:0}
-                    </style>
-                    <div class="form-row align-items-end">
-                        <div class="form-group col-md-3">
-                            <label for="charge_name">Charge Name</label>
+                    <span class="sr-only" id="invoice-charge-form-title"><?= $edit_charge ? 'Edit Invoice Charge' : 'Add Invoice Charge'; ?></span>
+                    <label for="charge_name" class="sr-only">Charge Name</label>
+                    <input
+                        id="charge_name"
+                        type="text"
+                        name="charge_name"
+                        class="form-control form-control-sm"
+                        value="<?= htmlspecialchars($edit_charge['charge_name'] ?? ''); ?>"
+                        placeholder="Charge Name (Discount / VAT)"
+                        title="Charge Name"
+                        required>
+                    <label for="charge_type" class="sr-only">Effect</label>
+                    <select id="charge_type" name="charge_type" class="form-control form-control-sm" title="Effect">
+                        <option value="add" <?= ($form_charge_type === 'add') ? 'selected' : ''; ?>>Add (+)</option>
+                        <option value="less" <?= ($form_charge_type === 'less') ? 'selected' : ''; ?>>Less (-)</option>
+                    </select>
+                    <label for="charge_value_type" class="sr-only">Value Type</label>
+                    <select id="charge_value_type" name="charge_value_type" class="form-control form-control-sm" title="Value Type">
+                        <option value="fixed" <?= ($form_charge_value_type === 'fixed') ? 'selected' : ''; ?>>Fixed Amount</option>
+                        <option value="percent" <?= ($form_charge_value_type === 'percent') ? 'selected' : ''; ?>>Percentage (%)</option>
+                    </select>
+                    <label for="charge_apply_on" class="sr-only">Apply On</label>
+                    <select id="charge_apply_on" name="apply_on" class="form-control form-control-sm" title="Apply On. Each Product: a column between Price and Qty, added to / less from every product's unit price.">
+                        <option value="invoice" <?= $form_apply_on === 'invoice' ? 'selected' : ''; ?>>Invoice Total</option>
+                        <option value="product" <?= $form_apply_on === 'product' ? 'selected' : ''; ?>>Each Product</option>
+                    </select>
+                    <div class="<?= $form_show_default ? '' : 'd-none'; ?>" id="charge-default-value-group">
+                        <label for="charge_default_value" class="sr-only" id="charge-default-value-label"><?= $form_charge_value_type === 'percent' ? 'Percentage Value' : 'Default Amount (per unit)'; ?></label>
+                        <div class="input-group input-group-sm">
                             <input
-                                id="charge_name"
-                                type="text"
-                                name="charge_name"
-                                class="form-control form-control-sm"
-                                value="<?= htmlspecialchars($edit_charge['charge_name'] ?? ''); ?>"
-                                placeholder="Discount / VAT / Delivery"
-                                required>
-                        </div>
-                        <div class="form-group col-6 col-md">
-                            <label for="charge_type">Effect</label>
-                            <select id="charge_type" name="charge_type" class="form-control form-control-sm">
-                                <option value="add" <?= ($form_charge_type === 'add') ? 'selected' : ''; ?>>Add (+)</option>
-                                <option value="less" <?= ($form_charge_type === 'less') ? 'selected' : ''; ?>>Less (-)</option>
-                            </select>
-                        </div>
-                        <div class="form-group col-6 col-md">
-                            <label for="charge_value_type">Value Type</label>
-                            <select id="charge_value_type" name="charge_value_type" class="form-control form-control-sm">
-                                <option value="fixed" <?= ($form_charge_value_type === 'fixed') ? 'selected' : ''; ?>>Fixed Amount</option>
-                                <option value="percent" <?= ($form_charge_value_type === 'percent') ? 'selected' : ''; ?>>Percentage (%)</option>
-                            </select>
-                        </div>
-                        <div class="form-group col-6 col-md">
-                            <label for="charge_apply_on">Apply On</label>
-                            <select id="charge_apply_on" name="apply_on" class="form-control form-control-sm" title="Each Product: added to / less from every product's unit price.">
-                                <option value="invoice" <?= $form_apply_on === 'invoice' ? 'selected' : ''; ?>>Invoice Total</option>
-                                <option value="product" <?= $form_apply_on === 'product' ? 'selected' : ''; ?>>Each Product</option>
-                            </select>
-                        </div>
-                        <div class="form-group col-6 col-md <?= $form_show_default ? '' : 'd-none'; ?>" id="charge-default-value-group">
-                            <label for="charge_default_value" id="charge-default-value-label"><?= $form_charge_value_type === 'percent' ? 'Percentage Value' : 'Default Amount (per unit)'; ?></label>
-                            <div class="input-group input-group-sm">
-                                <input
-                                    id="charge_default_value"
-                                    type="number"
-                                    name="default_value"
-                                    class="form-control"
-                                    min="0"
-                                    <?= $form_charge_value_type === 'percent' ? 'max="100"' : ''; ?>
-                                    step="0.01"
-                                    value="<?= htmlspecialchars((string)($_POST['default_value'] ?? ($edit_charge['default_value'] ?? ''))); ?>"
-                                    placeholder="e.g. 5">
-                                <div class="input-group-append <?= $form_charge_value_type === 'percent' ? '' : 'd-none'; ?>" id="charge-default-value-suffix">
-                                    <span class="input-group-text">%</span>
-                                </div>
+                                id="charge_default_value"
+                                type="number"
+                                name="default_value"
+                                class="form-control"
+                                min="0"
+                                <?= $form_charge_value_type === 'percent' ? 'max="100"' : ''; ?>
+                                step="0.01"
+                                value="<?= htmlspecialchars((string)($_POST['default_value'] ?? ($edit_charge['default_value'] ?? ''))); ?>"
+                                placeholder="Value"
+                                title="<?= $form_charge_value_type === 'percent' ? 'Percentage Value' : 'Default Amount (per unit)'; ?>">
+                            <div class="input-group-append <?= $form_charge_value_type === 'percent' ? '' : 'd-none'; ?>" id="charge-default-value-suffix">
+                                <span class="input-group-text">%</span>
                             </div>
                         </div>
-                        <div class="form-group col-auto">
-                            <button type="submit" class="btn btn-primary btn-sm" id="invoice-charge-submit">
-                                <i class="fas fa-save"></i>
-                                <?= $edit_charge ? 'Update Charge' : 'Add Charge'; ?>
-                            </button>
-                            <a href="invoice_charges.php" class="btn btn-secondary btn-sm <?= $edit_charge ? '' : 'd-none'; ?>" id="invoice-charge-cancel">
-                                Cancel
-                            </a>
-                        </div>
                     </div>
-                    <small class="form-text text-muted charge-help">Each Product: a column between Price and Qty, added to / less from every product's unit price.</small>
+                    <button type="submit" class="btn btn-primary btn-sm" id="invoice-charge-submit">
+                        <i class="fas fa-save"></i>
+                        <?= $edit_charge ? 'Update Charge' : 'Add Charge'; ?>
+                    </button>
+                    <a href="invoice_charges.php" class="btn btn-secondary btn-sm <?= $edit_charge ? '' : 'd-none'; ?>" id="invoice-charge-cancel">
+                        Cancel
+                    </a>
                 </form>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-12">
-        <div class="card">
-            <div class="card-header">
-                <h3 class="card-title">Invoice Charges</h3>
-            </div>
-
-            <div class="card-body">
                 <table id="example1" class="table table-bordered table-striped">
                     <thead>
                     <tr>
@@ -564,9 +543,34 @@ function toggleChargeDefaultValue() {
     const input = document.getElementById('charge_default_value');
     document.getElementById('charge-default-value-group').classList.toggle('d-none', !isPercentage && !isProduct);
     document.getElementById('charge-default-value-label').textContent = isPercentage ? 'Percentage Value' : 'Default Amount (per unit)';
+    input.title = isPercentage ? 'Percentage Value' : 'Default Amount (per unit)';
     document.getElementById('charge-default-value-suffix').classList.toggle('d-none', !isPercentage);
     if (isPercentage) input.setAttribute('max', '100'); else input.removeAttribute('max');
 }
+
+// The Add / Edit boxes sit in the list's top row, between "Show entries" and Search.
+function placeInvoiceChargeForm() {
+    const form = document.getElementById('invoice-charge-form');
+    const wrapper = document.getElementById('example1_wrapper');
+    const length = wrapper && wrapper.querySelector('.dataTables_length');
+    const filter = wrapper && wrapper.querySelector('.dataTables_filter');
+    if (!form || !length || !filter || form.closest('#example1_wrapper')) return;
+    const lengthCol = length.parentElement;
+    const filterCol = filter.parentElement;
+    const formCol = document.createElement('div');
+    formCol.className = 'col-12 col-md ic-form-col';
+    form.classList.remove('mb-2');
+    formCol.appendChild(form);
+    lengthCol.className = 'col-sm-12 col-md ic-side-col';
+    filterCol.className = 'col-sm-12 col-md ic-side-col';
+    lengthCol.after(formCol);
+}
+// jQuery loads in the footer, after this script: hook the list's start once the page is read.
+document.addEventListener('DOMContentLoaded', function() {
+    if (window.jQuery) jQuery(document).on('init.dt', function(event, settings) { if (settings.nTable && settings.nTable.id === 'example1') placeInvoiceChargeForm(); });
+    placeInvoiceChargeForm();
+});
+window.addEventListener('load', placeInvoiceChargeForm);
 
 document.getElementById('charge_value_type').addEventListener('change', toggleChargeDefaultValue);
 document.getElementById('charge_apply_on').addEventListener('change', toggleChargeDefaultValue);
