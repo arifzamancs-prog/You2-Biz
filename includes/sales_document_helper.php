@@ -117,7 +117,10 @@ function sales_document_next_no($conn, $user_id, $type)
     $prefix = sales_document_type($type) === 'challan' ? 'DC-' : 'QT-';
     $user_id = (int)$user_id;
     $like = mysqli_real_escape_string($conn, $prefix) . '%';
-    $row = mysqli_fetch_row(mysqli_query($conn, "SELECT MAX(CAST(SUBSTRING(doc_no, " . (strlen($prefix) + 1) . ") AS UNSIGNED)) FROM sales_documents WHERE user_id={$user_id} AND doc_no LIKE '{$like}'"));
+    // Only the auto numbers count (a written QT-101 does not move the QT-000… series).
+    $custom_column = mysqli_query($conn, "SHOW COLUMNS FROM sales_documents LIKE 'custom_no'");
+    $auto_only = $custom_column && mysqli_num_rows($custom_column) > 0 ? ' AND custom_no=0' : '';
+    $row = mysqli_fetch_row(mysqli_query($conn, "SELECT MAX(CAST(SUBSTRING(doc_no, " . (strlen($prefix) + 1) . ") AS UNSIGNED)) FROM sales_documents WHERE user_id={$user_id} AND doc_no LIKE '{$like}'{$auto_only}"));
     return $prefix . str_pad((string)(((int)($row[0] ?? 0)) + 1), 6, '0', STR_PAD_LEFT);
 }
 
@@ -234,6 +237,24 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
     $actor_id = (int)($_SESSION['login_user_id'] ?? $user_id);
     $actor_name = (string)($_SESSION['login_name'] ?? ($_SESSION['user_name'] ?? ''));
 
+    // "Use customized Bill No." Active: a Quotation No. / Challan No. written on the form is the number.
+    require_once __DIR__ . '/custom_doc_no_helper.php';
+    $custom_no_on = custom_doc_no_enabled($conn, $user_id);
+    $custom_no = $custom_no_on ? custom_doc_no_clean($data['doc_no'] ?? '') : '';
+    if ($custom_no !== '') {
+        $no_label = $type === 'challan' ? 'Challan No.' : 'Quotation No.';
+        $problem = custom_doc_no_problem($custom_no, 40, $no_label);
+        if ($problem !== '') throw new RuntimeException($problem);
+        // Saved and shown as QT-101 / DC-101 (a prefix already written is not doubled).
+        $no_prefix = $type === 'challan' ? 'DC-' : 'QT-';
+        $custom_no = $no_prefix . preg_replace('/^' . preg_quote($no_prefix, '/') . '/', '', $custom_no);
+        if (strlen($custom_no) > 40) throw new RuntimeException($no_label . ' is too long.');
+        $taken = mysqli_prepare($conn, 'SELECT id FROM sales_documents WHERE user_id=? AND doc_no=? AND id<>? LIMIT 1');
+        mysqli_stmt_bind_param($taken, 'isi', $user_id, $custom_no, $id);
+        mysqli_stmt_execute($taken);
+        if (mysqli_fetch_row(mysqli_stmt_get_result($taken))) throw new RuntimeException($no_label . ' ' . $custom_no . ' is already used. Please write another number.');
+    }
+
     mysqli_begin_transaction($conn);
     try {
         if ($id > 0) {
@@ -243,11 +264,19 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
             $stmt = mysqli_prepare($conn, 'UPDATE sales_documents SET doc_date=?, customer_id=?, customer_name=?, customer_phone=?, customer_address=?, delivery_address=?, valid_until=?, vehicle=?, po_name=?, po_no=?, pr_no=?, contact_name=?, notes=?, subtotal=?, discount_total=?, grand_total=? WHERE id=? AND user_id=?');
             mysqli_stmt_bind_param($stmt, 'sisssssssssssdddii', $date, $customer_id, $name, $phone, $address, $delivery, $valid_until, $vehicle, $po_name, $po_no, $pr_no, $contact_name, $notes, $subtotal, $discount_total, $grand_total, $id, $user_id);
             mysqli_stmt_execute($stmt);
+            if ($custom_no !== '' && $custom_no !== (string)$existing['doc_no']) {
+                $no_stmt = mysqli_prepare($conn, 'UPDATE sales_documents SET doc_no=? WHERE id=? AND user_id=?');
+                mysqli_stmt_bind_param($no_stmt, 'sii', $custom_no, $id, $user_id);
+                mysqli_stmt_execute($no_stmt);
+                $no_stmt = mysqli_prepare($conn, 'UPDATE sales_documents SET custom_no=1 WHERE id=? AND user_id=?');
+                mysqli_stmt_bind_param($no_stmt, 'ii', $id, $user_id);
+                mysqli_stmt_execute($no_stmt);
+            }
             mysqli_query($conn, 'DELETE FROM sales_document_items WHERE document_id=' . $id);
         } else {
             // A number taken at the same moment by someone else: try the next one.
             for ($try = 0; $try < 5; $try++) {
-                $doc_no = sales_document_next_no($conn, $user_id, $type);
+                $doc_no = $custom_no !== '' ? $custom_no : sales_document_next_no($conn, $user_id, $type);
                 $stmt = mysqli_prepare($conn, 'INSERT INTO sales_documents (user_id, branch_id, doc_type, doc_no, doc_date, customer_id, customer_name, customer_phone, customer_address, delivery_address, valid_until, vehicle, po_name, po_no, pr_no, contact_name, notes, subtotal, discount_total, grand_total, invoice_id, created_by_user_id, created_by_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
                 $branch = (int)$branch_id;
                 mysqli_stmt_bind_param($stmt, 'iisssisssssssssssdddiis', $user_id, $branch, $type, $doc_no, $date, $customer_id, $name, $phone, $address, $delivery, $valid_until, $vehicle, $po_name, $po_no, $pr_no, $contact_name, $notes, $subtotal, $discount_total, $grand_total, $invoice_id, $actor_id, $actor_name);
@@ -255,10 +284,11 @@ function sales_document_save($conn, $user_id, $branch_id, $id, array $data)
                     mysqli_stmt_execute($stmt);
                     break;
                 } catch (mysqli_sql_exception $e) {
-                    if ($try === 4 || (int)$e->getCode() !== 1062) throw $e;
+                    if ($try === 4 || $custom_no !== '' || (int)$e->getCode() !== 1062) throw $e;
                 }
             }
             $id = (int)mysqli_insert_id($conn);
+            if ($custom_no !== '') mysqli_query($conn, 'UPDATE sales_documents SET custom_no=1 WHERE id=' . $id . ' AND user_id=' . $user_id);
         }
         $stmt = mysqli_prepare($conn, 'INSERT INTO sales_document_items (document_id, product_id, product_name, product_code, variant_name, quantity, unit_price, discount, line_total, item_charges) VALUES (?,?,?,?,?,?,?,?,?,?)');
         foreach ($lines as [$product_id, $product_name, $code, $variant, $qty, $price, $discount, $line_total, $item_charges]) {

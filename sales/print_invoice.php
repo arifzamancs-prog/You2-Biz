@@ -3,6 +3,7 @@
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/branch_context_helper.php';
+require_once '../includes/custom_doc_no_helper.php';
 require_once '../includes/printing_helper.php';
 require_once '../includes/branch_helper.php';
 require_once '../includes/invoice_posting_helper.php';
@@ -857,7 +858,7 @@ window.addEventListener('load', preparePosPrintPage);
     <div class="title">Sales Invoice</div>
 
     <div class="line">
-        <span>Invoice</span>
+        <span><?= (int)($invoice['custom_bill_no'] ?? 0) === 1 ? 'Bill No.' : 'Invoice'; ?></span>
         <strong><?= htmlspecialchars($invoice['invoice_no']); ?></strong>
     </div>
     <div class="line">

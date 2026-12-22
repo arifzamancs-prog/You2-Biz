@@ -59,6 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         'pr_no' => $_POST['pr_no'] ?? '',
         'contact_name' => $_POST['contact_name'] ?? '',
         'notes' => $_POST['notes'] ?? '',
+        'doc_no' => $_POST['doc_no'] ?? '',
         'invoice_id' => (int)($_POST['invoice_id'] ?? 0),
         'items' => $items,
         'charges' => array_map(fn($charge_id, $value) => ['charge_id' => $charge_id, 'value' => $value], (array)($_POST['charge_id'] ?? []), (array)($_POST['charge_value'] ?? [])),
@@ -79,6 +80,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $form = $doc ?? $from_invoice ?? [];
+// "Use customized Bill No." Active: a Quotation No. / Challan No. box beside Scan (empty: auto number).
+require_once '../includes/custom_doc_no_helper.php';
+$custom_no_on = custom_doc_no_enabled($conn, $user_id);
+$custom_no_value = (string)($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['doc_no'] ?? '') : ($doc['doc_no'] ?? ''));
+// A new one starts with the number that comes next (one more than the last written), if any;
+// emptied, the auto number.
+$custom_no_next = $custom_no_on && !$doc ? custom_doc_no_next_document($conn, $user_id, $type) : '';
+if ($custom_no_value === '' && $_SERVER['REQUEST_METHOD'] !== 'POST') $custom_no_value = $custom_no_next;
+$custom_no_box = '<div class="form-group col-md-' . ($is_quotation ? '3' : '2') . '"><label>' . ($is_quotation ? 'Quotation No.' : 'Challan No.') . '</label>'
+    . '<input type="text" name="doc_no" maxlength="40" class="form-control text-uppercase" placeholder="Optional" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9_\/.\-]*" title="Letters, numbers, - _ / ." value="' . htmlspecialchars($custom_no_value) . '"></div>';
 $form_items = $form['items'] ?? [];
 
 $customers = mysqli_query($conn, "SELECT id, customer_name, phone, address FROM customers WHERE user_id={$user_id} AND status='active' ORDER BY customer_name");
@@ -201,13 +212,14 @@ require_once '../includes/sidebar.php';
                     <label>Valid Till</label>
                     <input type="date" name="valid_until" class="form-control" value="<?= htmlspecialchars((string)($form['valid_until'] ?? date('Y-m-d', strtotime('+7 days')))); ?>">
                 </div>
-                <div class="col-md-6 form-group">
+                <div class="col-md-<?= $custom_no_on ? '3' : '6'; ?> form-group">
                     <label>Scan</label>
                     <div class="input-group">
                         <div class="input-group-prepend"><span class="input-group-text"><i class="fas fa-barcode"></i></span></div>
                         <input type="text" id="sd-scan" class="form-control" placeholder="Scan barcode or type code and press Enter">
                     </div>
                 </div>
+                <?= $custom_no_on ? $custom_no_box : ''; ?>
             </div>
                 <?php } else { // Challan: Company, Company Name, Company Address, PO Name, PO No, PR No; then Delivery Address, Name, Phone, SCM Name, Date, Scan. ?>
                 <div class="col-md-4 form-group">
@@ -240,7 +252,7 @@ require_once '../includes/sidebar.php';
                     <label>Phone</label>
                     <input type="text" name="customer_phone" id="sd-phone" class="form-control" value="<?= htmlspecialchars((string)($form['customer_phone'] ?? '')); ?>">
                 </div>
-                <div class="col-md-2 form-group">
+                <div class="col-md-<?= $custom_no_on ? '1' : '2'; ?> form-group">
                     <label>SCM Name</label>
                     <input type="text" name="vehicle" class="form-control" value="<?= htmlspecialchars((string)($form['vehicle'] ?? '')); ?>" placeholder="Optional">
                 </div>
@@ -248,13 +260,14 @@ require_once '../includes/sidebar.php';
                     <label>Date</label>
                     <input type="date" name="doc_date" class="form-control" value="<?= htmlspecialchars((string)($form['doc_date'] ?? date('Y-m-d'))); ?>" required>
                 </div>
-                <div class="col-md-2 form-group">
+                <div class="col-md-<?= $custom_no_on ? '1' : '2'; ?> form-group">
                     <label>Scan</label>
                     <div class="input-group">
                         <div class="input-group-prepend"><span class="input-group-text"><i class="fas fa-barcode"></i></span></div>
                         <input type="text" id="sd-scan" class="form-control" placeholder="Scan barcode or type code and press Enter">
                     </div>
                 </div>
+                <?= $custom_no_on ? $custom_no_box : ''; ?>
             </div>
                 <?php } ?>
 

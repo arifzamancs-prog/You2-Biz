@@ -30,6 +30,9 @@ ensure_branch_accounting_columns($conn, $user_id);
 // PO No. (optional): its column is made before the transaction (ALTER TABLE would end it).
 require_once '../includes/invoice_po_helper.php';
 invoice_po_schema($conn);
+// Its column is added here, before the transaction (an ALTER TABLE would commit it).
+require_once '../includes/custom_doc_no_helper.php';
+custom_doc_no_schema($conn);
 $branch_id = selected_branch_id($conn, true);
 // Exchange: this invoice is paid partly with products returned from an earlier invoice.
 $exchange_source_id = (int)($_POST['exchange_invoice_id'] ?? 0);
@@ -612,6 +615,24 @@ try{
     */
 
     $invoice_no = sales_generate_unique_invoice_no($conn);
+    // "Use customized Bill No." Active: a Bill No. written on Create Invoice is the invoice number.
+    require_once '../includes/custom_doc_no_helper.php';
+    $custom_bill_no = custom_doc_no_clean($_POST['bill_no'] ?? '');
+    $custom_bill_on = custom_doc_no_enabled($conn, (int)$user_id);
+    if($custom_bill_no !== '' && $custom_bill_on){
+        $bill_problem = custom_doc_no_problem($custom_bill_no, 45, 'Bill No.');
+        if($bill_problem !== '') throw new Exception($bill_problem);
+        // Saved and shown as "Bill-101" (a "Bill-" already written is not doubled).
+        $custom_bill_no = 'Bill-' . preg_replace('/^BILL-/', '', $custom_bill_no);
+        if(strlen($custom_bill_no) > 50) throw new Exception('Bill No. is too long.');
+        // Invoice numbers are also payment numbers, which are unique across the system.
+        $bill_check = mysqli_prepare($conn, 'SELECT (SELECT COUNT(*) FROM invoices WHERE invoice_no=?) + (SELECT COUNT(*) FROM transactions WHERE txn_no=?)');
+        mysqli_stmt_bind_param($bill_check, 'ss', $custom_bill_no, $custom_bill_no);
+        mysqli_stmt_execute($bill_check);
+        if((int)(mysqli_fetch_row(mysqli_stmt_get_result($bill_check))[0] ?? 0) > 0) throw new Exception('Bill No. ' . $custom_bill_no . ' is already used. Please write another Bill No.');
+        $invoice_no = $custom_bill_no;
+        $invoice_no_is_custom = true;
+    }
 
     foreach($positive_qty_totals as $product_id => $variant_qty_totals){
         foreach($variant_qty_totals as $variant_name => $requested_qty){
@@ -755,6 +776,7 @@ try{
         mysqli_insert_id($conn);
 
     // PO No. (optional) from the box right of Scan barcode.
+    if(!empty($invoice_no_is_custom)) mysqli_query($conn, 'UPDATE invoices SET custom_bill_no=1 WHERE id=' . (int)$invoice_id . ' AND user_id=' . (int)$user_id);
     if(invoice_po_clean($_POST['po_no'] ?? '') !== '') invoice_po_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_no']);
 
     // Made from a Delivery Challan or a Quotation: it is linked to this invoice (its no is the Ref).

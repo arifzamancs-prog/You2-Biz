@@ -371,7 +371,7 @@ require_once '../includes/sidebar.php';
 
             <?php // PO No. (optional); printed under Phone when filled. ?>
             <?php require_once '../includes/invoice_po_helper.php'; ?>
-            <div class="d-flex flex-wrap align-items-center"><?= invoice_po_input_html(invoice_po_get($conn, $user_id, $invoice_id)); ?></div>
+            <div class="d-flex flex-wrap align-items-center mb-2"><?= invoice_po_input_html(invoice_po_get($conn, $user_id, $invoice_id)); ?></div>
 
             <div class="table-responsive">
             <table id="edit-invoice-items"

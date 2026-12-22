@@ -93,6 +93,7 @@ body{margin:0;background:#eef1f5;color:#1f2933;font-family:Arial,Helvetica,sans-
 .header-image{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:30mm}
 .header-image img{max-width:100%;max-height:100%;object-fit:contain;object-position:left center;display:block}
 .title{text-align:right;margin-left:auto;flex:0 0 auto}
+.doc-barcode-wrap{margin-top:6px}.doc-barcode-wrap svg{margin-left:auto;display:block}
 .title h2{margin:0 0 8px;font-size:24px;color:#111827;text-transform:uppercase;letter-spacing:.5px}
 .vat{display:inline-block;margin-top:6px;padding:2px 8px;border:1px solid #1f2933;border-radius:4px;font-size:12px}
 .boxes{display:flex;gap:12px;margin:14px 0 10px}
@@ -154,6 +155,9 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
             <h2<?= invoice_pad_ui_heading_attr($pad_ui); ?>><?= htmlspecialchars($title); ?></h2>
             <div class="muted" data-heading-part><?= $is_quotation ? 'Quotation No' : 'Challan No'; ?></div>
             <strong data-heading-part><?= htmlspecialchars($doc['doc_no']); ?></strong>
+            <?php // The number as a barcode: with the invoice barcode on, or "Use customized Bill No." Active.
+            require_once '../includes/custom_doc_no_helper.php';
+            if (should_print_invoice_barcode($conn) || custom_doc_no_enabled($conn, (int)$doc['user_id'])) { ?><div class="doc-barcode-wrap"><?= printing_invoice_barcode_html($doc['doc_no'], 0.9, 36); ?></div><?php } ?>
             <div class="muted">Date: <?= htmlspecialchars(app_date($doc['doc_date'])); ?></div>
             <?php if ($is_quotation && $doc['valid_until']) { ?><div class="muted">Valid till: <?= htmlspecialchars(app_date($doc['valid_until'])); ?></div><?php } ?>
         </div>

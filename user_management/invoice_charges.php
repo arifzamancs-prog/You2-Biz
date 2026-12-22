@@ -4,6 +4,7 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/invoice_charge_helper.php';
 require_once '../includes/sale_by_model_helper.php';
+require_once '../includes/custom_doc_no_helper.php';
 
 require_admin_module_access();
 ensure_invoice_charge_columns($conn);
@@ -28,6 +29,20 @@ if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sale_b
 $sale_by_model_message = $_SESSION['sale_by_model_message'] ?? '';
 unset($_SESSION['sale_by_model_message']);
 $sale_by_model_is_on = $sale_by_model_available && sale_by_model_saved($conn, $user_id);
+
+// Use customized Bill No. as auto Invoice No. (also Quotation No. / Challan No.).
+if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'custom_doc_no'){
+    if(hash_equals($_SESSION['sale_by_model_csrf'], (string)($_POST['csrf'] ?? '')) && custom_doc_no_save($conn, $user_id, ($_POST['custom_doc_no'] ?? '') === '1')){
+        $_SESSION['custom_doc_no_message'] = 'Customized Bill No. setting saved.';
+    }else{
+        $_SESSION['custom_doc_no_message'] = 'Customized Bill No. setting could not be saved.';
+    }
+    header('Location: invoice_charges.php');
+    exit;
+}
+$custom_doc_no_message = $_SESSION['custom_doc_no_message'] ?? '';
+unset($_SESSION['custom_doc_no_message']);
+$custom_doc_no_is_on = custom_doc_no_enabled($conn, $user_id);
 
 if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajax_action'){
     header('Content-Type: application/json');
@@ -358,6 +373,28 @@ require_once '../includes/sidebar.php';
         </div>
     </div>
     <?php } ?>
+    <div class="col-12">
+        <div class="card">
+            <div class="card-body py-2">
+                <?php if($custom_doc_no_message !== ''){ ?><div class="alert alert-<?= strpos($custom_doc_no_message, 'not') === false ? 'success' : 'danger'; ?> py-2"><?= htmlspecialchars($custom_doc_no_message); ?></div><?php } ?>
+                <form method="post" class="d-flex flex-wrap align-items-center" style="gap:14px">
+                    <input type="hidden" name="action" value="custom_doc_no">
+                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['sale_by_model_csrf']); ?>">
+                    <strong>Use customized Bill No. as auto Invoice No.</strong>
+                    <div class="custom-control custom-radio custom-control-inline mr-0">
+                        <input type="radio" class="custom-control-input" id="cdn_on" name="custom_doc_no" value="1" <?= $custom_doc_no_is_on ? 'checked' : ''; ?>>
+                        <label class="custom-control-label" for="cdn_on">Active</label>
+                    </div>
+                    <div class="custom-control custom-radio custom-control-inline">
+                        <input type="radio" class="custom-control-input" id="cdn_off" name="custom_doc_no" value="0" <?= $custom_doc_no_is_on ? '' : 'checked'; ?>>
+                        <label class="custom-control-label" for="cdn_off">Inactive</label>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save mr-1"></i>Save</button>
+                    <small class="text-muted">Active: Create Invoice gets a Bill No. box (Quotation / Challan get Quotation No. / Challan No.); a number written there is used instead of the auto number, and its barcode is printed. Empty: auto number.</small>
+                </form>
+            </div>
+        </div>
+    </div>
     <?php // The list, with the Add / Edit Invoice Charge boxes (small) between "Show entries" and Search. ?>
     <div class="col-12">
         <div class="card">

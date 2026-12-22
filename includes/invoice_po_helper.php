@@ -22,7 +22,7 @@ function invoice_po_clean($value)
 
 function invoice_po_input_html($value = '')
 {
-    return '<div class="input-group mb-2 ml-md-2" style="max-width:260px">
+    return '<div class="input-group ml-md-2" style="max-width:260px">
             <div class="input-group-prepend"><span class="input-group-text">PO No.</span></div>
             <input type="text" name="po_no" maxlength="100" class="form-control" placeholder="Optional" autocomplete="off" value="' . htmlspecialchars((string)$value) . '">
         </div>';
