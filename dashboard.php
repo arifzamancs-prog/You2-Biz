@@ -288,6 +288,16 @@ $supplier_due = dashboard_value(
     "i",
     [$user_id]
 );
+// Vendors' Previous Due (Vendors → Previous Due) is owed too.
+require_once __DIR__ . '/includes/supplier_opening_due_helper.php';
+if(supplier_opening_due_table_exists($conn)){
+    $supplier_due += dashboard_value(
+        $conn,
+        "SELECT COALESCE(SUM(due_amount),0) FROM supplier_opening_dues WHERE user_id=? AND due_amount > 0 {$purchase_scope}",
+        "i",
+        [$user_id]
+    );
+}
 
 $month_sales = dashboard_value(
     $conn,

@@ -1,6 +1,6 @@
 <?php
 
-// Invoice List → WhatsApp: the invoice's private PDF link, the customer's WhatsApp number (when the
+// Invoice List → WhatsApp: the invoice's private short link, the customer's WhatsApp number (when the
 // customer is saved with a phone) and the message to send. JSON for the list's button.
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
@@ -32,13 +32,13 @@ if ($invoice['accounting_status'] === 'pending') {
     exit;
 }
 
-$token = invoice_share_token($conn, $user_id, $invoice_id);
-if ($token === '') {
+// The short link (/l/CODE) to the invoice as its Print page shows it.
+$url = invoice_share_short_url($conn, $user_id, $invoice_id);
+if ($url === '') {
     echo json_encode(['ok' => false, 'error' => 'Could not make the invoice link.']);
     exit;
 }
 
-$url = invoice_share_url($token);
 $is_customer = (int)$invoice['customer_id'] > 0;
 $name = $is_customer ? trim((string)$invoice['customer_name']) : '';
 $company = trim((string)($_SESSION['user_name'] ?? ''));
@@ -47,7 +47,7 @@ $lines = [
     ($name !== '' ? 'Dear ' . $name . ',' : 'Dear Customer,'),
     'Your invoice ' . $invoice['invoice_no'] . ' (' . date('d-m-Y', strtotime((string)$invoice['invoice_date'])) . ')' . ($company !== '' ? ' from ' . $company : '') . ':',
     'Total: ' . $money($invoice['total_amount']) . ((float)$invoice['due_amount'] > 0.009 ? ' | Due: ' . $money($invoice['due_amount']) : ''),
-    'Invoice PDF: ' . $url,
+    'Invoice: ' . $url,
     'Thank you.',
 ];
 

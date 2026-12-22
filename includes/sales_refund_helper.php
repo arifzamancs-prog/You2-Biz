@@ -107,6 +107,8 @@ function sales_issue_refund($conn,$cid,$branch,$invoiceId,$actor,$walletId,$amou
             if (!$restock) continue;
             $cost=round((float)($line['cost_amount']??0)/(int)$line['quantity'],4);
             sales_refund_query($conn,"INSERT INTO stock_batches(user_id,branch_id,product_id,variant_name,source_type,source_id,source_no,quantity,remaining_quantity,unit_cost,batch_date) VALUES(?,?,?,?,'sales_refund',?,?,?,?,?,CURDATE())",'iiisisddd',[$cid,$branch,(int)$line['product_id'],$line['variant_name']??'',$refundId,$number,$qty,$qty,$cost]);
+            require_once __DIR__ . '/negative_stock_helper.php';
+            negative_stock_settle($conn,$cid,$branch,(int)$line['product_id'],(string)($line['variant_name']??'')); // zero-stock sales are filled first
             sales_refund_query($conn,'UPDATE products SET current_stock=current_stock+? WHERE id=? AND user_id=?','iii',[$qty,(int)$line['product_id'],$cid]);
             sales_refund_query($conn,"INSERT INTO stock_transactions(user_id,product_id,transaction_type,quantity,note,txn_date,reference_no) VALUES(?,?,'stock_in',?,?,CURDATE(),?)",'iiiss',[$cid,(int)$line['product_id'],$qty,$note,$number]);
         }

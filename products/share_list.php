@@ -14,6 +14,17 @@ header('Referrer-Policy: no-referrer');
 
 // Each link has its own choice of the Price column.
 $share_link = product_share_resolve($conn, (string)($_GET['t'] ?? ''));
+
+// /l/CODE is also the short link of an invoice sent on WhatsApp (Invoice List): a code that is
+// not a product list opens that invoice.
+if (!$share_link && preg_match('/\A[A-Za-z0-9]{8}\z/', (string)($_GET['t'] ?? ''))) {
+    require_once __DIR__ . '/../includes/invoice_share_helper.php';
+    if (invoice_share_find_code($conn, (string)$_GET['t'])) {
+        $_GET = ['c' => (string)$_GET['t']];
+        require __DIR__ . '/../share_invoice.php';
+        exit;
+    }
+}
 $user_id = (int)($share_link['user_id'] ?? 0);
 $show_price = !empty($share_link['show_price']);
 $company = $user_id > 0

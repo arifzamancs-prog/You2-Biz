@@ -171,13 +171,33 @@ function product_barcode_lookup_map($conn, $user_id, $products, $variant_map)
 }
 
 // The scan box shown above the product lines of the sales screen.
-function barcode_scan_input_html()
+// "+ Add New" beside the Product heading (Create Invoice, Purchase): opens the Add Product form in a
+// popup; '' without the Products permission.
+function quick_add_product_button_html($class = 'ml-2')
+{
+    if (function_exists('manager_has_permission') && !manager_has_permission('products')) return '';
+    return '<a href="' . htmlspecialchars(app_path('products/create.php')) . '" class="btn btn-outline-success btn-xs py-0 px-1 font-weight-normal quick-add-product ' . $class . '" title="Add a new product without leaving this page"><i class="fas fa-plus mr-1"></i>Add New</a>';
+}
+
+// Its popup and what happens after the save (assets/js/quick_add_product.js); $table: the lines table.
+function quick_add_product_script($table)
+{
+    if (function_exists('manager_has_permission') && !manager_has_permission('products')) return '';
+    require_once __DIR__ . '/quick_add_helper.php';
+    $v = static fn($file) => htmlspecialchars(app_path('assets/js/' . $file) . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/' . $file));
+    return modal_create_script_tag() . '<script src="' . $v('quick_add_product.js') . '"></script>'
+        . '<script>jQuery(function(){ if(window.QuickAddProduct) QuickAddProduct.init({button: ".quick-add-product", table: ' . json_encode((string)$table) . ', url: ' . json_encode(app_path('products/create.php')) . '}); });</script>';
+}
+
+// $after: shown right of the box (Create Invoice: the Add New Product button).
+function barcode_scan_input_html($after = '')
 {
     return '<div class="d-flex flex-wrap align-items-center mb-2">
         <div class="input-group" style="max-width:420px">
             <div class="input-group-prepend"><span class="input-group-text"><i class="fas fa-barcode"></i></span></div>
             <input type="text" id="barcode-scan" class="form-control" placeholder="Scan barcode or type code and press Enter" autocomplete="off">
         </div>
+        ' . $after . '
         <small id="barcode-scan-message" class="ml-2"></small>
     </div>';
 }

@@ -214,7 +214,8 @@ $profile = mysqli_fetch_assoc($profile_result);
 $sql = "SELECT
             ii.*,
             p.product_name,
-            p.sku
+            p.sku,
+            p.sub_category
         FROM invoice_items ii
         LEFT JOIN products p
             ON p.id = ii.product_id
@@ -284,6 +285,10 @@ foreach($items as $item){
     if($variant !== '') $print_items[$key]['print_variants'][$variant] = ($print_items[$key]['print_variants'][$variant] ?? 0) + (float)$item['quantity'];
 }
 $print_items = array_values($print_items);
+// Sale by Model on (the Model column on Create Invoice): the lines also show the Brand (the
+// product's Sub Cat.) and the Code, right of Product.
+require_once '../includes/sale_by_model_helper.php';
+$print_brand_code = sale_by_model_enabled($conn, (int)$user_id);
 
 // "V1[2], V2[4]" under a joined product with variants ('' otherwise); the Code is not printed.
 function invoice_print_variant_line($item)
@@ -1529,6 +1534,7 @@ window.addEventListener('load', function () {
         <tr>
             <th style="width:7%;">SL</th>
             <th>Product</th>
+            <?php if($print_brand_code){ ?><th style="width:14%;">Brand</th><th style="width:12%;">Code</th><?php } ?>
             <th class="text-right" style="width:15%;">Qty</th>
             <th class="text-right" style="width:18%;">Unit Price</th>
             <th class="text-right" style="width:18%;">Total</th>
@@ -1537,7 +1543,7 @@ window.addEventListener('load', function () {
         <tbody>
         <?php if(empty($items)){ ?>
         <tr>
-            <td colspan="5" class="text-center muted">No invoice items found.</td>
+            <td colspan="<?= $print_brand_code ? 7 : 5; ?>" class="text-center muted">No invoice items found.</td>
         </tr>
         <?php } ?>
 
@@ -1549,6 +1555,7 @@ window.addEventListener('load', function () {
                 <?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><div style="font-size:85%;color:#000"><?= htmlspecialchars($iv_line); ?></div><?php } ?>
                 <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
             </td>
+            <?php if($print_brand_code){ ?><td><?= htmlspecialchars(trim((string)($item['sub_category'] ?? ''))); ?></td><td><?= htmlspecialchars(trim((string)($item['sku'] ?? ''))); ?></td><?php } ?>
             <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
             <td class="text-right">BDT <?= number_format($item['unit_price'],2); ?></td>
             <td class="text-right">BDT <?= number_format($item['total_price'],2); ?></td>

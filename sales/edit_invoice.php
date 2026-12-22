@@ -1101,8 +1101,8 @@ function renderEditVariantChoices(row, variants, selected, variantStock){
     const group='edit_invoice_variant_'+(++editInvoiceVariantSequence);
     variantStock=variantStock || {};
     variants.forEach(function(name){
-        // A variant with no stock is not offered, except the one already on this line.
-        if(name!==selected && Object.prototype.hasOwnProperty.call(variantStock,name) && (parseFloat(variantStock[name]) || 0) <= 0) return;
+        // A variant with no stock is not offered, except the one already on this line (or with Sell at Zero Stock on).
+        if(name!==selected && !row.data('negative-ok') && Object.prototype.hasOwnProperty.call(variantStock,name) && (parseFloat(variantStock[name]) || 0) <= 0) return;
         const id=group+'_'+name.replace(/[^a-z0-9]/gi,'_');
         const label=$('<label>').addClass('variant-choice mb-1').attr('for',id);
         const input=$('<input>',{type:'checkbox',id:id,value:name}).addClass('variant-choice-input').prop('checked',name===selected);
@@ -1165,6 +1165,7 @@ function loadProduct(row, keepPrice){
                 row.data("has-variants", variants.length > 0);
                 updateEditVariantColumn();
                 if(variants.length){
+                    row.data('negative-ok', !!res.product.negative_stock_allowed);
                     renderEditVariantChoices(row,variants,variant_name,res.product.variant_stock);
                     // Until a variant is ticked, the Stock box shows the stock of all variants.
                     if(!variant_name){

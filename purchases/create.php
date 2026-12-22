@@ -197,14 +197,17 @@ require_once '../includes/sidebar.php';
 
 <form method="post" action="save_purchase.php" enctype="multipart/form-data">
 
+<?php require_once __DIR__ . '/../includes/quick_add_helper.php'; $purchase_quick_vendor = quick_add_contact_button_html('vendor'); ?>
 <div class="row pc-vendor-row">
-    <div class="col-md-12">
+    <div class="col-md-7 col-lg-6">
         <label><?= supplier_display_text('Supplier'); ?></label>
+        <?php // "+ Add New Vendor" right of the list (a popup); the list itself has no Add New entry. ?>
+        <div class="d-flex align-items-start"><div style="flex:1 1 0;min-width:0">
         <select name="supplier_id" class="form-control supplier-select" required>
             <option value="">Select <?= supplier_display_text('Supplier'); ?></option>
             <?= $supplier_options_html; ?>
-            <option value="__new__">+ Add New <?= supplier_display_text('Supplier'); ?></option>
         </select>
+        </div><?= $purchase_quick_vendor; ?></div>
         <?= partner_shop_choice_note_html('partner_vendor_note'); ?>
         <?= partner_shop_choice_note_script('select.supplier-select', 'partner_vendor_note', 'purchase'); ?>
     </div>
@@ -229,6 +232,9 @@ require_once '../includes/sidebar.php';
 
 <hr>
 
+<?php // Inventory & Sales / Fashion Retail: "+ Add New" beside Product adds a product in a popup, without leaving the purchase. ?>
+<?php if($hide_new_product_option) require_once __DIR__ . '/../includes/barcode_helper.php'; ?>
+
 <table class="table table-bordered" id="purchaseTable">
 <style>
     #purchaseTable .purchase-product-column{width:18%}
@@ -239,7 +245,7 @@ require_once '../includes/sidebar.php';
 <?php // Sale by Model (Invoice Settings): a Model box left of Product narrows the Product list. ?>
 <?php require_once __DIR__ . '/../includes/sale_by_model_helper.php'; $sale_by_model_on = sale_by_model_enabled($conn, (int)$user_id); $sale_by_model_map = $sale_by_model_on ? sale_by_model_map($conn, (int)$user_id) : []; ?>
 <?= $sale_by_model_on ? sale_by_model_th() : ''; ?>
-<th class="purchase-product-column">Product</th>
+<th class="purchase-product-column text-nowrap">Product<?= $hide_new_product_option ? quick_add_product_button_html() : ''; ?></th>
 <th width="13%" class="variant-column">Variant</th>
 <?php if(!$housing_purchase){ ?><th width="12%">Stock</th><?php } ?>
 <th width="17%"><?= $housing_purchase ? 'Price' : 'Purchase Price'; ?></th>
@@ -788,6 +794,8 @@ $(function(){
 }
 
 if(!empty($sale_by_model_on)) $page_script .= sale_by_model_script('#purchaseTable', $sale_by_model_map);
+if($hide_new_product_option) $page_script = ($page_script ?? '') . quick_add_product_script('#purchaseTable');
+if($purchase_quick_vendor !== '') $page_script = ($page_script ?? '') . quick_add_contact_script('vendor', 'select.supplier-select');
 require_once "../includes/footer.php";
 
 ?>

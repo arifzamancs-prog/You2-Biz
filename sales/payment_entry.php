@@ -13,9 +13,13 @@ if ((int)($_GET['id'] ?? 0) > 0) {
     $partner_invoice = mysqli_fetch_row(mysqli_query($conn, 'SELECT customer_id FROM invoices WHERE id=' . (int)$_GET['id'] . ' AND user_id=' . (int)$_SESSION['user_id'] . ' LIMIT 1'));
     partner_shop_redirect_to_ledger($conn, (int)$_SESSION['user_id'], 'customer', (int)($partner_invoice[0] ?? 0));
 }
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+// ?modal=1: only the form, loaded into a popup (Previous Due Entry → Pay); it saves by AJAX.
+$payment_modal = ($_GET['modal'] ?? '') === '1';
+if(!$payment_modal){
+    require_once '../includes/header.php';
+    require_once '../includes/navbar.php';
+    require_once '../includes/sidebar.php';
+}
 
 $user_id = (int)$_SESSION['user_id'];
 $stock_due_scope = stock_customer_scope($conn);
@@ -156,11 +160,13 @@ $wallets = active_wallets_result($conn, $user_id);
 
 ?>
 
+<?php if(!$payment_modal){ ?>
 <section class="content pt-3">
 <div class="container-fluid">
 <div class="card">
 <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-hand-holding-usd mr-2"></i>Receive Due Payment</h3></div>
 <div class="card-body py-3">
+<?php } ?>
 <style>
     .due-pay-form .form-group{margin-bottom:.6rem}
     .due-pay-form label{margin-bottom:.2rem}
@@ -171,6 +177,7 @@ $wallets = active_wallets_result($conn, $user_id);
 <input type="hidden" name="payment_mode" value="<?= htmlspecialchars($mode); ?>">
 <?php $return_to_list = ($_GET['return'] ?? '') === 'invoice_list'; ?>
 <?php if($return_to_list){ ?><input type="hidden" name="return_to" value="invoice_list"><?php } ?>
+<?php if($payment_modal){ ?><input type="hidden" name="return_to" value="modal"><?php } ?>
 <?php if($mode === 'customer'){ ?>
 <input type="hidden" name="customer_id" value="<?= (int)$customer_id; ?>">
 <?php }else{ ?>
@@ -224,9 +231,10 @@ $wallets = active_wallets_result($conn, $user_id);
 
 <button type="submit" class="btn btn-success">Save Payment</button>
 <button type="submit" name="print_receipt" value="1" class="btn btn-primary"><i class="fas fa-print"></i> Save &amp; Print Receipt</button>
-<a href="<?= $return_to_list ? 'invoice_list.php' : 'receive_payment.php' ?>" class="btn btn-secondary">Back</a>
+<?php if($payment_modal){ ?><button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button><?php }else{ ?><a href="<?= $return_to_list ? 'invoice_list.php' : 'receive_payment.php' ?>" class="btn btn-secondary">Back</a><?php } ?>
 
 </form>
+<?php if(!$payment_modal){ ?>
 </div>
 </div>
 </div>
@@ -236,4 +244,5 @@ $wallets = active_wallets_result($conn, $user_id);
 
 <?php
 require_once '../includes/footer.php';
+}
 ?>

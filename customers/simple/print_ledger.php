@@ -403,9 +403,13 @@ $returnable_products =
 $show_returnable_products = mysqli_num_rows($returnable_products) > 0
     || !in_array(project_package_company_type($conn, (int)$user_id), ['Stock Product', 'Fashion house'], true);
 
-/* Purchased Products: every product line on the customer's posted invoices */
+/* Purchased Products: every product line on the customer's posted invoices. The ledger print
+   shows the statement only; the Purchased Products' own Print button (?products=1) prints only
+   this list. */
 
-$show_purchase_history = in_array(project_package_company_type($conn, (int)$user_id), ['Stock Product', 'Fashion house'], true);
+$products_print = !empty($_GET['products']);
+$show_purchase_history = $products_print && in_array(project_package_company_type($conn, (int)$user_id), ['Stock Product', 'Fashion house'], true);
+if($products_print) $show_returnable_products = false;
 $show_purchase_branch = $show_purchase_history && company_multi_branch_enabled($conn, (int)$user_id);
 $purchase_history = [];
 $purchase_total_qty = 0;
@@ -592,7 +596,7 @@ th{
         <?php } ?>
     </div>
 
-    <h3>Customer Ledger</h3>
+    <h3><?= $products_print ? 'Purchased Products' : 'Customer Ledger'; ?></h3>
 
     <div class="line">
         <span>Customer</span>
@@ -603,6 +607,7 @@ th{
         <span><?= htmlspecialchars($customer['phone']); ?></span>
     </div>
 
+<?php if(!$products_print){ ?>
     <table class="summary">
         <tr>
             <td>Total Sales</td>
@@ -643,9 +648,9 @@ th{
         <?php } ?>
         </tbody>
     </table>
+<?php } ?>
 
 <?php if($show_purchase_history){ ?>
-    <h3>Purchased Products</h3>
 
     <table>
         <thead>
@@ -897,7 +902,7 @@ h3{
     </div>
 
     <h3>
-        Customer Ledger Statement
+        <?= $products_print ? 'Purchased Products' : 'Customer Ledger Statement'; ?>
     </h3>
 
 </div>
@@ -942,6 +947,7 @@ echo htmlspecialchars(
 
 </table>
 
+<?php if(!$products_print){ ?>
 <br>
 
 <table>
@@ -1051,11 +1057,10 @@ foreach($ledger as $row){
 </tbody>
 
 </table>
+<?php } ?>
 
 <?php if($show_purchase_history){ ?>
-<h3>
-Purchased Products
-</h3>
+<br>
 
 <table>
 

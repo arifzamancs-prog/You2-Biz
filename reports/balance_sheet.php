@@ -131,6 +131,7 @@ require_once '../includes/sidebar.php';
             <tr><td class="pl-4">Capital Money In <?= $d['start_date'] !== '' ? 'up to ' . $h(app_date($d['start_date'])) : '<small class="text-muted">(set the start date)</small>' ?></td><td class="text-right"><?= $money($e['capital_at_start']) ?></td></tr>
             <?php if ($d['mode'] === 'stock') { ?><tr><td class="pl-4">Opening Stock of products</td><td class="text-right"><?= $money($e['opening_stock']) ?></td></tr><?php } ?>
             <tr><td class="pl-4">Opening Customer Dues</td><td class="text-right"><?= $money($e['opening_customer_dues']) ?></td></tr>
+            <?php if (abs((float)($e['opening_vendor_dues'] ?? 0)) > 0.009) { ?><tr><td class="pl-4">Less: Opening <?= $h(supplier_display_text('Supplier')) ?> Dues</td><td class="text-right">-<?= $money($e['opening_vendor_dues']) ?></td></tr><?php } ?>
             <tr><td class="pl-4">Fixed Assets already owned</td><td class="text-right"><?= $money($e['opening_assets']) ?></td></tr>
             <tr class="bs-sub"><td>Starting Capital</td><td class="text-right"><?= $money($e['starting_capital']) ?></td></tr>
             <tr><td>Add: Capital Added Later</td><td class="text-right"><?= $money($e['capital_added']) ?></td></tr>

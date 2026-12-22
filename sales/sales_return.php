@@ -15,8 +15,11 @@ sales_return_schema($conn);
 $branch_scope = selected_branch_id($conn, false);
 $find = trim((string)($_GET['invoice_no'] ?? ''));
 $find_error = '';
+$find_matches = [];
 
-// Find an invoice by number and open its return or exchange form.
+// Find an invoice by number and open its return or exchange form. Not a number: the invoices
+// of that customer name, mobile number or amount; one opens at once,
+// several are listed to pick from.
 if($find !== ''){
     $found = sales_refund_query(
         $conn,
@@ -30,7 +33,41 @@ if($find !== ''){
         exit;
     }
 
-    $find_error = 'Invoice Not Found';
+    $where = [];
+    $types = 'i';
+    $values = [$cid];
+    $like = '%' . $find . '%';
+    $where[] = 'i.invoice_no LIKE ?'; $types .= 's'; $values[] = $like;
+    $where[] = 'i.customer_name LIKE ?'; $types .= 's'; $values[] = $like;
+    $digits = preg_replace('/\D+/', '', $find);
+    if(strlen($digits) >= 5 && preg_match('/^[\d\s+()-]+$/', $find)){
+        // Mobile number in any form (01XXXXXXXXX, +880 1X XXXX XXXX …): compare the digits.
+        $core = preg_replace('/^(?:880|0)/', '', $digits);
+        $where[] = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(c.phone,''),' ',''),'-',''),'+',''),'(',''),')','') LIKE ?";
+        $types .= 's'; $values[] = '%' . $core . '%';
+    }
+    $amount = str_replace(',', '', $find);
+    if(is_numeric($amount)){
+        $where[] = 'ABS(i.total_amount-?)<0.005'; $types .= 'd'; $values[] = (float)$amount;
+    }
+    $find_matches = sales_refund_query(
+        $conn,
+        "SELECT i.id, i.invoice_no, i.invoice_date, i.customer_name, i.total_amount, c.phone, c.customer_code
+         FROM invoices i LEFT JOIN customers c ON c.id=i.customer_id AND c.user_id=i.user_id
+         WHERE i.user_id=? AND i.accounting_status='posted' AND i.total_amount>0 AND (i.created_by_type IS NULL OR i.created_by_type<>'sales_refund')
+" . ($branch_scope > 0 ? ' AND i.branch_id=' . (int)$branch_scope : '') . '
+         AND (' . implode(' OR ', $where) . ')
+         ORDER BY i.id DESC LIMIT 50',
+        $types,
+        $values
+    )->get_result()->fetch_all(MYSQLI_ASSOC);
+
+    if(count($find_matches) === 1){
+        header('Location: ' . (($_GET['mode'] ?? '') === 'exchange' ? 'create_invoice.php?exchange=' : 'sales_return_create.php?invoice_id=') . (int)$find_matches[0]['id']);
+        exit;
+    }
+
+    if(!$find_matches) $find_error = 'No invoice found for "' . $find . '".';
 }
 
 $returns = sales_refund_query(
@@ -51,10 +88,11 @@ $show_due_column = (bool)array_filter($returns, fn($row) => (float)$row['due_adj
 $show_advance_column = (bool)array_filter($returns, fn($row) => (float)$row['advance_amount'] > 0.009);
 $recent = sales_refund_query(
     $conn,
-    "SELECT invoice_no, customer_name, total_amount FROM invoices
-     WHERE user_id=? AND accounting_status='posted' AND total_amount>0 AND (created_by_type IS NULL OR created_by_type<>'sales_refund')
-     AND invoice_date >= DATE_SUB(CURDATE(), INTERVAL " . SALES_RETURN_DAYS . " DAY)" . ($branch_scope > 0 ? ' AND branch_id=' . (int)$branch_scope : '') . '
-     ORDER BY id DESC LIMIT 300',
+    "SELECT i.invoice_no, i.customer_name, i.total_amount, c.phone FROM invoices i
+     LEFT JOIN customers c ON c.id=i.customer_id AND c.user_id=i.user_id
+     WHERE i.user_id=? AND i.accounting_status='posted' AND i.total_amount>0 AND (i.created_by_type IS NULL OR i.created_by_type<>'sales_refund')
+" . ($branch_scope > 0 ? ' AND i.branch_id=' . (int)$branch_scope : '') . '
+     ORDER BY i.id DESC LIMIT 300',
     'i',
     [$cid]
 )->get_result()->fetch_all(MYSQLI_ASSOC);
@@ -88,13 +126,12 @@ require_once '../includes/sidebar.php';
 <?php } ?>
 
 <form method="get" class="mb-3">
-    <label>Invoice No</label>
     <div class="input-group" style="max-width:720px;">
-        <input type="text" name="invoice_no" class="form-control" list="returnInvoices" required
-               placeholder="Invoice no" value="<?= sales_return_list_h($find); ?>">
+        <input type="text" id="return_invoice_find" name="invoice_no" aria-label="Invoice no, customer name, mobile no or amount" class="form-control" list="returnInvoices" required
+               placeholder="Type invoice no, customer name, mobile no or amount" value="<?= sales_return_list_h($find); ?>">
         <datalist id="returnInvoices">
             <?php foreach($recent as $row){ ?>
-                <option value="<?= sales_return_list_h($row['invoice_no']); ?>"><?= sales_return_list_h($row['customer_name'] . ' - ' . number_format((float)$row['total_amount'], 2)); ?></option>
+                <option value="<?= sales_return_list_h($row['invoice_no']); ?>"><?= sales_return_list_h($row['customer_name'] . (trim((string)($row['phone'] ?? '')) !== '' ? ' - ' . $row['phone'] : '') . ' - ' . number_format((float)$row['total_amount'], 2)); ?></option>
             <?php } ?>
         </datalist>
         <div class="input-group-append">
@@ -102,8 +139,30 @@ require_once '../includes/sidebar.php';
             <button type="submit" name="mode" value="exchange" class="btn btn-outline-primary"><i class="fas fa-exchange-alt"></i> Exchange</button>
         </div>
     </div>
-    <small class="text-muted">Return is allowed within <?= SALES_RETURN_DAYS; ?> days of the invoice date.</small>
 </form>
+
+<?php if(count($find_matches) > 1){ ?>
+<div class="card card-outline card-primary mb-3" style="max-width:720px;">
+    <div class="card-header py-2"><strong><?= count($find_matches); ?> invoices found for "<?= sales_return_list_h($find); ?>"</strong> <small class="text-muted">- pick one</small></div>
+    <div class="card-body p-0"><div class="table-responsive"><table class="table table-sm table-hover mb-0">
+        <thead><tr><th>Invoice No</th><th>Date</th><th>Customer</th><th class="text-right">Total</th><th></th></tr></thead>
+        <tbody>
+        <?php foreach($find_matches as $match){ ?>
+            <tr>
+                <td><?= sales_return_list_h($match['invoice_no']); ?></td>
+                <td><?= sales_return_list_h(date('d-m-Y', strtotime((string)$match['invoice_date']))); ?></td>
+                <td><?= sales_return_list_h($match['customer_name']); ?><?php if(trim((string)$match['phone']) !== ''){ ?><br><small class="text-muted"><?= sales_return_list_h($match['phone']); ?></small><?php } ?></td>
+                <td class="text-right"><?= number_format((float)$match['total_amount'], 2); ?></td>
+                <td class="text-right text-nowrap">
+                    <a class="btn btn-primary btn-xs" href="sales_return_create.php?invoice_id=<?= (int)$match['id']; ?>"><i class="fas fa-undo"></i> Return</a>
+                    <a class="btn btn-outline-primary btn-xs" href="create_invoice.php?exchange=<?= (int)$match['id']; ?>"><i class="fas fa-exchange-alt"></i> Exchange</a>
+                </td>
+            </tr>
+        <?php } ?>
+        </tbody>
+    </table></div></div>
+</div>
+<?php } ?>
 
 <div class="table-responsive">
 <table id="example1" data-desktop-table="true" class="table table-bordered table-striped">

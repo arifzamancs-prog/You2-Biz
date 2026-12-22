@@ -102,6 +102,12 @@ try{
         if($wallet_exists){
             credit_wallet($conn, (int)$payment['wallet_id'], $user_id, (float)$payment['amount']);
         }
+
+        // A Previous Due payment gives its amount back to the due entry it paid.
+        if((int)($payment['opening_due_id'] ?? 0) > 0){
+            require_once '../includes/supplier_opening_due_helper.php';
+            supplier_opening_due_unpay($conn, $user_id, $payment);
+        }
     
         if($purchase){
             $updated_paid = max(0, (float)$purchase['paid_amount'] - (float)$payment['amount']);

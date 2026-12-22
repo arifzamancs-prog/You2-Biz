@@ -1,0 +1,149 @@
+<?php
+
+/*
+ * Vendor Previous Due (Inventory & Sales / Fashion Retail; Vendors → Previous Due).
+ *
+ * What the company already owed a vendor before using the software (or any old bill), entered
+ * as a supplier_opening_dues row. A negative amount is an advance: the vendor owes the company.
+ * Paying it (Pay on the page, a popup) takes the money from a wallet and records it as a
+ * supplier_payments row with opening_due_id set and purchase_id 0, oldest entry first.
+ *
+ * It settles an old debt, not a cost of this period, so no expense row is made for it (the
+ * Profit report and the Balance Sheet would otherwise count it twice): the wallet goes down and
+ * so does the amount owed. The vendor's ledger, the Vendor Due card and the Balance Sheet's
+ * payables include these entries.
+ */
+
+require_once __DIR__ . '/schema_cache_helper.php';
+
+function ensure_supplier_opening_due_tables($conn)
+{
+    if (!schema_once('ensure_supplier_opening_due_tables')) return;
+    mysqli_query($conn, "CREATE TABLE IF NOT EXISTS supplier_opening_dues (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        branch_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+        supplier_id INT NOT NULL,
+        due_no VARCHAR(50) NOT NULL,
+        entry_date DATE NOT NULL,
+        amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+        paid_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+        due_amount DECIMAL(15,2) NOT NULL DEFAULT 0.00,
+        status VARCHAR(20) NOT NULL DEFAULT 'due',
+        notes TEXT NULL,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uniq_user_vendor_due_no (user_id, due_no),
+        KEY idx_user_supplier_due (user_id, supplier_id, due_amount),
+        KEY idx_user_entry_date (user_id, entry_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    $column = mysqli_query($conn, "SHOW COLUMNS FROM supplier_payments LIKE 'opening_due_id'");
+    if ($column && mysqli_num_rows($column) === 0) {
+        mysqli_query($conn, "ALTER TABLE supplier_payments ADD COLUMN opening_due_id INT NULL AFTER purchase_id, ADD KEY idx_supplier_payment_opening_due (opening_due_id)");
+    }
+}
+
+// True when the table exists (reports and totals stay quiet before the first entry).
+function supplier_opening_due_table_exists($conn)
+{
+    static $exists = null;
+    if ($exists === null) {
+        $result = mysqli_query($conn, "SHOW TABLES LIKE 'supplier_opening_dues'");
+        $exists = $result && mysqli_num_rows($result) > 0;
+    }
+    return $exists;
+}
+
+function generate_supplier_opening_due_no($conn, $user_id)
+{
+    for ($attempt = 0; $attempt < 10; $attempt++) {
+        $due_no = 'VD-' . date('ymdHis') . random_int(10, 99);
+        $stmt = mysqli_prepare($conn, 'SELECT COUNT(*) FROM supplier_opening_dues WHERE user_id=? AND due_no=?');
+        mysqli_stmt_bind_param($stmt, 'is', $user_id, $due_no);
+        mysqli_stmt_execute($stmt);
+        if ((int)(mysqli_fetch_row(mysqli_stmt_get_result($stmt))[0] ?? 0) === 0) return $due_no;
+    }
+    return 'VD-' . date('ymdHis') . random_int(100, 999);
+}
+
+// A vendor's open previous due entries, oldest first.
+function supplier_opening_due_open_entries($conn, $user_id, $supplier_id)
+{
+    $stmt = mysqli_prepare($conn, 'SELECT * FROM supplier_opening_dues WHERE user_id=? AND supplier_id=? AND due_amount > 0.009 ORDER BY entry_date ASC, id ASC');
+    mysqli_stmt_bind_param($stmt, 'ii', $user_id, $supplier_id);
+    mysqli_stmt_execute($stmt);
+    return mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
+}
+
+/*
+ * Pays a vendor's previous due from one wallet, oldest entry first. Call inside a transaction.
+ * Returns the supplier_payments ids made (one per entry paid).
+ */
+function supplier_opening_due_pay($conn, $user_id, $supplier_id, $amount, $wallet_id, $note = '')
+{
+    require_once __DIR__ . '/wallet_helper.php';
+    require_once __DIR__ . '/transaction_helper.php';
+    $user_id = (int)$user_id;
+    $supplier_id = (int)$supplier_id;
+    $wallet_id = (int)$wallet_id;
+    $amount = round((float)$amount, 2);
+    if (!is_finite($amount) || $amount <= 0) throw new Exception('Invalid amount.');
+
+    $entries = [];
+    $stmt = mysqli_prepare($conn, 'SELECT * FROM supplier_opening_dues WHERE user_id=? AND supplier_id=? AND due_amount > 0.009 ORDER BY entry_date ASC, id ASC FOR UPDATE');
+    mysqli_stmt_bind_param($stmt, 'ii', $user_id, $supplier_id);
+    mysqli_stmt_execute($stmt);
+    $entries = mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC);
+    $open = array_sum(array_map(fn($row) => (float)$row['due_amount'], $entries));
+    if (!$entries) throw new Exception('This vendor has no previous due.');
+    if ($amount > $open + 0.009) throw new Exception('Amount is more than the previous due (' . number_format($open, 2) . ').');
+
+    $branch_id = (int)stock_customer_branch($conn);
+    $stmt = mysqli_prepare($conn, "SELECT balance FROM wallets WHERE id=? AND user_id=? AND status='active' FOR UPDATE");
+    mysqli_stmt_bind_param($stmt, 'ii', $wallet_id, $user_id);
+    mysqli_stmt_execute($stmt);
+    $wallet = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+    if (!$wallet) throw new Exception('Wallet not found.');
+    stock_require_wallet($conn, $wallet_id, $user_id, $branch_id);
+    if ($amount > (float)$wallet['balance'] + 0.009) throw new Exception('Insufficient wallet balance.');
+
+    $vendor = mysqli_fetch_row(mysqli_query($conn, 'SELECT supplier_name FROM suppliers WHERE id=' . $supplier_id . ' AND user_id=' . $user_id . ' LIMIT 1'));
+    $txn_no = generate_short_unique_txn_no($conn, 'SPAY');
+    $left = $amount;
+    $ids = [];
+    $line = 0;
+    foreach ($entries as $entry) {
+        if ($left <= 0.009) break;
+        $part = round(min($left, (float)$entry['due_amount']), 2);
+        $entry_id = (int)$entry['id'];
+        $paid = round((float)$entry['paid_amount'] + $part, 2);
+        $due = round((float)$entry['due_amount'] - $part, 2);
+        $status = $due <= 0.009 ? 'paid' : 'partial';
+        mysqli_query($conn, "UPDATE supplier_opening_dues SET paid_amount={$paid}, due_amount={$due}, status='{$status}' WHERE id={$entry_id} AND user_id={$user_id}");
+
+        $line_note = trim('Previous Due Payment - ' . $entry['due_no'] . ($note !== '' ? ' - ' . $note : ''));
+        $zero = 0;
+        $date = date('Y-m-d');
+        $ins = mysqli_prepare($conn, 'INSERT INTO supplier_payments (branch_id, user_id, supplier_id, purchase_id, opening_due_id, wallet_id, amount, payment_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        mysqli_stmt_bind_param($ins, 'iiiiiidss', $branch_id, $user_id, $supplier_id, $zero, $entry_id, $wallet_id, $part, $date, $line_note);
+        if (!mysqli_stmt_execute($ins)) throw new Exception('Could not save the payment.');
+        $payment_id = (int)mysqli_insert_id($conn);
+
+        debit_wallet($conn, $wallet_id, $user_id, $part);
+        $line++;
+        record_wallet_transaction($conn, $line === 1 ? $txn_no : $txn_no . '-' . $line, $user_id, $wallet_id, 'supplier_payment', $payment_id, $part,
+            supplier_display_text('Supplier') . ' Previous Due Payment - ' . $entry['due_no'] . ' - ' . (string)($vendor[0] ?? ''), $date);
+        $ids[] = $payment_id;
+        $left = round($left - $part, 2);
+    }
+    return $ids;
+}
+
+// A deleted previous-due payment gives its amount back to the entry it paid.
+function supplier_opening_due_unpay($conn, $user_id, array $payment)
+{
+    $entry_id = (int)($payment['opening_due_id'] ?? 0);
+    if ($entry_id <= 0) return;
+    $amount = round((float)$payment['amount'], 2);
+    mysqli_query($conn, "UPDATE supplier_opening_dues SET paid_amount=GREATEST(0, paid_amount-{$amount}), due_amount=due_amount+{$amount},
+        status=CASE WHEN GREATEST(0, paid_amount) <= 0.009 THEN 'due' ELSE 'partial' END WHERE id={$entry_id} AND user_id=" . (int)$user_id);
+}

@@ -22,6 +22,8 @@ $extra_note = trim(mb_substr((string)($_POST['note'] ?? ''), 0, 255));
 $print_receipt = !empty($_POST['print_receipt']);
 // E-shop "Received" opens this from the invoice list and returns there.
 $return_to_list = ($_POST['return_to'] ?? '') === 'invoice_list';
+// Popup (Previous Due Entry → Pay): saved by AJAX, answered with JSON.
+$return_modal = ($_POST['return_to'] ?? '') === 'modal';
 // Partner Ledger "Receive from Partner" returns to that ledger.
 $return_partner_id = ($_POST['return_to'] ?? '') === 'partner' ? (int)($_POST['partner_id'] ?? 0) : 0;
 $received_invoice_no = '';
@@ -494,6 +496,12 @@ try{
 
     mysqli_commit($conn);
 
+    if($return_modal){
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => true, 'receipt_no' => $receipt_no, 'print_url' => $print_receipt ? 'print_money_receipt.php?no=' . urlencode($receipt_no) : '']);
+        exit;
+    }
+
     if($return_partner_id > 0){
         header('Location: ' . ($print_receipt
             ? 'print_money_receipt.php?no=' . urlencode($receipt_no) . '&style=voucher'
@@ -514,6 +522,12 @@ try{
 }catch(Throwable $e){
 
     mysqli_rollback($conn);
+
+    if($return_modal){
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'message' => $e->getMessage()]);
+        exit;
+    }
 
     if($return_partner_id > 0){
         header('Location: partner_ledger.php?id=' . $return_partner_id . '&receive_error=' . urlencode($e->getMessage()));

@@ -29,7 +29,8 @@ function invoice_pad_ui($conn, $company_id, $kind, $allowed, array $plain_box, a
             if (isset($pad['stamps'][$key])) $layer_stamps[$key] = $url;
         }
     }
-    $editable = $allowed && invoice_pad_can_edit();
+    // A customer's public invoice link (share_invoice.php) only shows the invoice.
+    $editable = $allowed && !defined('INVOICE_PUBLIC_VIEW') && invoice_pad_can_edit();
     if ($editable && empty($_SESSION['invoice_pad_csrf'])) $_SESSION['invoice_pad_csrf'] = bin2hex(random_bytes(32));
     return [
         'kind' => $kind,

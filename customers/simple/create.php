@@ -82,6 +82,13 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
 
     if(mysqli_stmt_execute($stmt)){
 
+        // "+ Add New Customer" on Create Invoice: the new customer goes straight into its list.
+        if(($_POST['modal_return'] ?? '') === 'json'){
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['ok' => true, 'contact' => ['id' => (int)mysqli_insert_id($conn), 'name' => $customer_name, 'phone' => $phone, 'code' => $customer_code]]);
+            exit;
+        }
+
         header("Location: index.php");
         exit;
 

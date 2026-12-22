@@ -10,6 +10,7 @@ require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/pending_invoice_stock_helper.php';
+require_once '../includes/negative_stock_helper.php';
 require_once '../includes/input_validation_helper.php';
 require_once '../includes/staff_helper.php';
 require_once '../includes/restaurant_table_helper.php';
@@ -627,7 +628,8 @@ try{
                 continue;
             }
 
-            if($requested_qty > ((float)$product_snapshot['available_stock'] + 0.0001)){
+            // Sell at Zero Stock (Super Admin setting): the line may take the stock below zero.
+            if($requested_qty > ((float)$product_snapshot['available_stock'] + 0.0001) && !negative_stock_product_allowed($conn, $user_id, (int)$product_id)){
                 $variant_label = ($variant_name !== '') ? " ({$variant_name})" : '';
                 $message = "Not enough available stock for selected product{$variant_label}. "
                     . "Available: " . (float)$product_snapshot['available_stock']
@@ -1008,7 +1010,8 @@ foreach($product_ids as $key => $product_id){
             $invoice_item_id,
             $product_id,
             $qty,
-            $variant_name
+            $variant_name,
+            true // Sell at Zero Stock, when on
         );
 
         if(!$allocation['success']){

@@ -227,7 +227,7 @@ function recycle_bin_describe($conn, $user_id, $type, $id)
                     ['expenses', "user_id={$u} AND source_type='supplier_payment' AND source_id={$id}"],
                     ['transactions', "user_id={$u} AND transaction_type='supplier_payment' AND reference_id={$id}"],
                     ['wallets', "user_id={$u} AND id=" . (int)$row['wallet_id']],
-                ],
+                ] + ((int)($row['opening_due_id'] ?? 0) > 0 ? [5 => ['supplier_opening_dues', "user_id={$u} AND id=" . (int)$row['opening_due_id']]] : []),
                 'meta' => [
                     'ref_no' => (string)($purchase['purchase_no'] ?? ('Payment #' . $id)), 'amount' => (float)$row['amount'], 'date' => $row['payment_date'],
                     'branch_id' => (int)($row['branch_id'] ?? 0),

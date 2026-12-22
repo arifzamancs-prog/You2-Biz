@@ -182,7 +182,7 @@ function fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, 
             if (!fifo_inventory_create_batch($conn, $user_id, (int)$distribution['product_id'], $received, (float)$item['unit_cost'], 'distribution', $distribution_id, (string)$distribution['reference_no'], date('Y-m-d'), $branch_id, (string)($distribution['variant_name'] ?? ''))) {
                 throw new RuntimeException('Received stock could not be added.');
             }
-            $destination_batch_id = (int)mysqli_insert_id($conn);
+            $destination_batch_id = fifo_inventory_last_batch_id();
             $update = mysqli_prepare($conn, 'UPDATE stock_distribution_items SET destination_batch_id=? WHERE id=?');
             mysqli_stmt_bind_param($update, 'ii', $destination_batch_id, $item['id']);
             mysqli_stmt_execute($update);
@@ -587,7 +587,26 @@ function fifo_inventory_create_batch($conn, $user_id, $product_id, $quantity, $u
         $batch_date
     );
 
-    return mysqli_stmt_execute($stmt);
+    if(!mysqli_stmt_execute($stmt)){
+        return false;
+    }
+    // The new batch's id: read it from here (fifo_inventory_last_batch_id()), as the queries below
+    // reset mysqli_insert_id().
+    $GLOBALS['fifo_inventory_last_batch_id'] = (int)mysqli_insert_id($conn);
+
+    // Stock sold at zero stock (negative) is filled first from what comes in.
+    if($source_type !== 'stock_shortage'){
+        require_once __DIR__ . '/negative_stock_helper.php';
+        negative_stock_settle($conn, $user_id, $branch_id, $product_id, $variant_name);
+    }
+
+    return true;
+}
+
+// Id of the batch the last fifo_inventory_create_batch() call made.
+function fifo_inventory_last_batch_id()
+{
+    return (int)($GLOBALS['fifo_inventory_last_batch_id'] ?? 0);
 }
 
 function fifo_inventory_get_available_stock($conn, $user_id, $product_id, $branch_id = null, $variant_name = '')
@@ -620,7 +639,9 @@ function fifo_inventory_get_available_stock($conn, $user_id, $product_id, $branc
     return (float)($row['available_stock'] ?? 0);
 }
 
-function fifo_inventory_allocate_sale($conn, $user_id, $invoice_item_id, $product_id, $quantity, $variant_name = '')
+// $allow_negative (sales invoices only): with Sell at Zero Stock on (negative_stock_helper.php),
+// the part beyond the branch's stock is recorded as a shortage instead of failing.
+function fifo_inventory_allocate_sale($conn, $user_id, $invoice_item_id, $product_id, $quantity, $variant_name = '', $allow_negative = false)
 {
     if(!fifo_inventory_is_enabled()){
         return ['success' => true, 'cost_amount' => 0];
@@ -640,7 +661,12 @@ function fifo_inventory_allocate_sale($conn, $user_id, $invoice_item_id, $produc
     $variant_name = trim((string)$variant_name);
     $available_stock = fifo_inventory_get_available_stock($conn, $user_id, $product_id, $branch_id, $variant_name);
 
-    if($available_stock + 0.0001 < $quantity){
+    if($allow_negative && $available_stock + 0.0001 < $quantity){
+        require_once __DIR__ . '/negative_stock_helper.php';
+        $allow_negative = negative_stock_product_allowed($conn, $user_id, $product_id);
+    }
+
+    if(!$allow_negative && $available_stock + 0.0001 < $quantity){
         return [
             'success' => false,
             'error' => 'Insufficient FIFO stock.',
@@ -737,6 +763,12 @@ function fifo_inventory_allocate_sale($conn, $user_id, $invoice_item_id, $produc
         $needed -= $used_quantity;
     }
 
+    if($needed > 0.0001 && $allow_negative){
+        // Sold without stock: the rest becomes a shortage, filled when stock comes in.
+        $cost_amount += negative_stock_record_shortage($conn, $user_id, $invoice_item_id, $product_id, $branch_id, $variant_name, $needed);
+        $needed = 0;
+    }
+
     if($needed > 0.0001){
         return [
             'success' => false,
@@ -819,6 +851,13 @@ function fifo_inventory_restore_invoice_item($conn, $invoice_item_id)
     $used_return = mysqli_query($conn, "SELECT id FROM stock_batches WHERE source_type='sales_return' AND source_id={$invoice_item_id} AND ABS(quantity-remaining_quantity)>0.0001 FOR UPDATE");
     if (mysqli_num_rows($used_return) > 0) throw new RuntimeException('Returned stock has already been used; this invoice cannot be edited or deleted.');
 
+    // Product / branch / variant of this line's stock, to fill open shortages from what is put back.
+    $settle_keys = [];
+    $key_result = mysqli_query($conn, "SELECT DISTINCT sb.user_id, sb.branch_id, sb.product_id, sb.variant_name FROM invoice_item_allocations a JOIN stock_batches sb ON sb.id=a.stock_batch_id WHERE a.invoice_item_id={$invoice_item_id}");
+    while($key_result && ($key_row = mysqli_fetch_assoc($key_result))){
+        $settle_keys[] = $key_row;
+    }
+
     $sql = "SELECT stock_batch_id, quantity
             FROM invoice_item_allocations
             WHERE invoice_item_id=? FOR UPDATE";
@@ -850,6 +889,14 @@ function fifo_inventory_restore_invoice_item($conn, $invoice_item_id)
     mysqli_query($conn, "DELETE FROM invoice_item_allocations WHERE invoice_item_id=" . $invoice_item_id);
     mysqli_query($conn, "DELETE FROM stock_batches WHERE source_type='sales_return' AND source_id=" . $invoice_item_id);
     mysqli_query($conn, "UPDATE invoice_items SET cost_amount=0 WHERE id=" . $invoice_item_id);
+    // Its zero-stock shortage is undone with it (back to 0 by the restore above).
+    mysqli_query($conn, "DELETE FROM stock_batches WHERE source_type='stock_shortage' AND source_id=" . $invoice_item_id . " AND ABS(remaining_quantity) <= 0.0001");
+    if($settle_keys){
+        require_once __DIR__ . '/negative_stock_helper.php';
+        foreach($settle_keys as $key_row){
+            negative_stock_settle($conn, (int)$key_row['user_id'], (int)$key_row['branch_id'], (int)$key_row['product_id'], (string)$key_row['variant_name']);
+        }
+    }
 
     return true;
 }

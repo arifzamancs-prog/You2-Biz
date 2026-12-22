@@ -17,6 +17,10 @@ function online_presence_schema($conn)
         if ($column && mysqli_num_rows($column) === 0) {
             mysqli_query($conn, 'ALTER TABLE users ADD COLUMN last_seen_at DATETIME NULL DEFAULT NULL');
         }
+        // One row per company per day it used the software (Super Admin → Active companies chart).
+        mysqli_query($conn, 'CREATE TABLE IF NOT EXISTS company_daily_activity (company_id INT NOT NULL, activity_date DATE NOT NULL, PRIMARY KEY (company_id, activity_date), KEY idx_activity_date (activity_date)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+        // Most companies online at the same time, per day (Super Admin → Growth chart, Online).
+        mysqli_query($conn, online_presence_peak_table_sql());
         $ready = true;
     } catch (Throwable $e) {
         $ready = false;
@@ -40,9 +44,37 @@ function online_presence_touch($conn)
     }
     try {
         mysqli_query($conn, 'UPDATE users SET last_seen_at=NOW() WHERE id IN (' . $company_id . ',' . max(0, $login_id) . ')');
+        // Today's peak: the most companies online at once.
+        online_presence_record_peak($conn);
+        // The day this company was active (once a day per session).
+        if (($_SESSION['online_presence_day'] ?? '') !== date('Y-m-d')) {
+            mysqli_query($conn, 'INSERT IGNORE INTO company_daily_activity (company_id, activity_date) VALUES (' . $company_id . ", CURDATE())");
+            $_SESSION['online_presence_day'] = date('Y-m-d');
+        }
     } catch (Throwable $e) {
         // Presence is informational only.
     }
+}
+
+function online_presence_peak_table_sql()
+{
+    return 'CREATE TABLE IF NOT EXISTS company_online_peak (peak_date DATE NOT NULL PRIMARY KEY, peak INT NOT NULL DEFAULT 0, peak_at DATETIME NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4';
+}
+
+// Companies online right now (any of their logins used the software in the last few minutes).
+function online_presence_company_count($conn)
+{
+    $row = mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM users WHERE role='admin' AND " . online_presence_sql('users')));
+    return (int)($row[0] ?? 0);
+}
+
+// Keeps today's highest number of companies online at once.
+function online_presence_record_peak($conn)
+{
+    $now = online_presence_company_count($conn);
+    if ($now <= 0) return;
+    mysqli_query($conn, 'INSERT INTO company_online_peak (peak_date, peak, peak_at) VALUES (CURDATE(), ' . $now . ', NOW())
+        ON DUPLICATE KEY UPDATE peak_at=IF(VALUES(peak) > peak, VALUES(peak_at), peak_at), peak=GREATEST(peak, VALUES(peak))');
 }
 
 // SQL condition "this users row was active recently" (alias of the users table).

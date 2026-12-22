@@ -53,16 +53,19 @@ function supplier_ledger_data($conn, $user_id, $supplier_id)
         return null;
     }
 
-    /* Payments made after the purchase, per purchase */
+    /* Payments made after the purchase, per purchase (a Previous Due payment has purchase_id 0) */
 
     $payments = [];
     $later_paid = [];
+    require_once __DIR__ . '/supplier_opening_due_helper.php';
+    $opening_dues_on = supplier_opening_due_table_exists($conn);
 
     $stmt = mysqli_prepare(
         $conn,
-        "SELECT sp.id, sp.purchase_id, sp.payment_date, sp.amount, sp.note, p.purchase_no
+        "SELECT sp.id, sp.purchase_id, sp.payment_date, sp.amount, sp.note, p.purchase_no" . ($opening_dues_on ? ", od.due_no AS opening_due_no" : ", NULL AS opening_due_no") . "
          FROM supplier_payments sp
-         LEFT JOIN purchases p ON p.id = sp.purchase_id
+         LEFT JOIN purchases p ON p.id = sp.purchase_id" . ($opening_dues_on ? "
+         LEFT JOIN supplier_opening_dues od ON od.id = sp.opening_due_id" : '') . "
          WHERE sp.supplier_id=? AND sp.user_id=?"
     );
     mysqli_stmt_bind_param($stmt, "ii", $supplier_id, $user_id);
@@ -115,6 +118,9 @@ function supplier_ledger_data($conn, $user_id, $supplier_id)
         }
 
         $reference = trim((string)($row['purchase_no'] ?? ''));
+        if($reference === '' && trim((string)($row['opening_due_no'] ?? '')) !== ''){
+            $reference = 'Previous Due ' . $row['opening_due_no'];
+        }
 
         if($reference === ''){
             $reference = trim((string)$row['note']) !== '' ? trim((string)$row['note']) : 'Payment';
@@ -129,6 +135,26 @@ function supplier_ledger_data($conn, $user_id, $supplier_id)
             'debit' => 0,
             'credit' => (float)$row['amount'],
         ];
+    }
+
+    /* Previous Due (Vendors → Previous Due): what was owed before; a negative one is an advance paid */
+
+    if($opening_dues_on){
+        $stmt = mysqli_prepare($conn, "SELECT id, entry_date, due_no, amount, notes FROM supplier_opening_dues WHERE supplier_id=? AND user_id=?");
+        mysqli_stmt_bind_param($stmt, "ii", $supplier_id, $user_id);
+        mysqli_stmt_execute($stmt);
+        $result = mysqli_stmt_get_result($stmt);
+        while($row = mysqli_fetch_assoc($result)){
+            $ledger[] = [
+                'trx_date' => $row['entry_date'],
+                'type' => 'Previous Due',
+                'reference' => $row['due_no'] . (trim((string)$row['notes']) !== '' ? ' - ' . trim((string)$row['notes']) : ''),
+                'sort_order' => 0,
+                'reference_id' => (int)$row['id'],
+                'debit' => max(0, (float)$row['amount']),
+                'credit' => max(0, -(float)$row['amount']),
+            ];
+        }
     }
 
     /* Purchase returns: the returned goods lower what we owe; cash the vendor refunded raises it back */

@@ -59,7 +59,7 @@ if (!$vendor_modal) {
 
         <form
             method="post"
-            action="save.php"
+            action="<?= $vendor_modal ? htmlspecialchars(app_path('suppliers/save.php')) : 'save.php'; ?>"
             id="vendor-create-form"
             class="vendor-form">
 
@@ -156,8 +156,14 @@ require_once '../includes/footer.php';
             message.innerHTML = '<div class="alert alert-' + (result.success ? 'success' : 'danger') + '"></div>';
             message.firstChild.textContent = result.message || 'Unable to save vendor.';
             if (result.success) {
-                // In the popup on the vendor list: the list reloads with the new vendor.
+                // In the popup on the vendor list: the list reloads with the new vendor. From Purchase
+                // ("+ Add New Vendor"): the vendor is chosen there, nothing reloads.
                 if (form.closest('.modal')) {
+                    if (typeof window.onModalVendorCreated === 'function') {
+                        const vendor = result.supplier || {};
+                        window.setTimeout(function(){ if (window.jQuery) jQuery(form.closest('.modal')).modal('hide'); window.onModalVendorCreated(vendor); }, 500);
+                        return;
+                    }
                     window.setTimeout(function(){ window.location.reload(); }, 700);
                     return;
                 }

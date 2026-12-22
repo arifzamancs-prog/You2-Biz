@@ -161,6 +161,12 @@ if (is_agent_user()) {
 }
 mysqli_stmt_execute($recent_stmt);
 $recent_invoices = mysqli_stmt_get_result($recent_stmt);
+// Customer Type starts as on the last invoice made here (Existing or Instant Customer).
+$default_customer_type = 'instant';
+if($recent_invoices && ($last_recent_invoice = mysqli_fetch_assoc($recent_invoices))){
+    $default_customer_type = (int)($last_recent_invoice['customer_id'] ?? 0) > 0 ? 'existing' : 'instant';
+    mysqli_data_seek($recent_invoices, 0);
+}
 // Recent invoices: Edit (as on the Invoice List) for those who may change invoices; an invoice that
 // may not be edited (an older one of an existing customer, or one tied to a return) keeps View.
 $recent_can_edit = manager_can_modify() && !is_agent_user();
@@ -227,6 +233,8 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
     .cashbox-compact .cashbox-products-head .input-group{width:420px;max-width:100%}
     @media (min-width:768px){
         .cashbox-compact .cashbox-customer-row > [class*="col-md-"]{flex:0 0 25%;max-width:25%}
+        /* Existing customer: the list and its "+ Add New Customer" button take two columns. */
+        .cashbox-compact .cashbox-customer-row > #existing_customer_div{flex:0 0 50%;max-width:50%}
     }
     /* Summary in the middle; Notes and the buttons to its right. */
     @media (min-width:992px){
@@ -317,13 +325,13 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                         id="customer_type"
                         class="form-control">
 
-                        <option value="existing">
+                        <option value="existing" <?= $default_customer_type === 'existing' ? 'selected' : '' ?>>
 
                             Existing Customer
 
                         </option>
 
-                        <option value="instant" selected>
+                        <option value="instant" <?= $default_customer_type === 'instant' ? 'selected' : '' ?>>
 
                             Instant Customer
 
@@ -334,7 +342,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                 </div>
 
                 <div
-                    class="col-md-4"
+                    class="col-md-6"
                     id="existing_customer_div"
                     style="display:none;">
 
@@ -344,6 +352,9 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
 
                     </label>
 
+                    <?php // "+ Add New Customer" right of the list: the new customer is added and chosen here. ?>
+                    <?php require_once '../includes/quick_add_helper.php'; $invoice_quick_customer = empty($exchange_invoice) ? quick_add_contact_button_html('customer') : ''; ?>
+                    <div class="d-flex align-items-start"><div style="flex:1 1 0;min-width:0">
                     <select
                         name="customer_id"
                         class="form-control customer-select">
@@ -389,6 +400,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                         <?php } ?>
 
                     </select>
+                    </div><?= $invoice_quick_customer; ?></div>
                     <?= partner_shop_choice_note_html('partner_customer_note'); ?>
                     <?= partner_shop_choice_note_script('select.customer-select', 'partner_customer_note', 'sale'); ?>
 
@@ -591,7 +603,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
 
                     <th width="30%">
 
-                        Product
+                        Product<?= $barcode_scan_enabled ? quick_add_product_button_html() : ''; ?>
 
                     </th>
 
@@ -1255,6 +1267,8 @@ if($(this).val()=="instant"){
 }
 
     });
+    // Customer Type starts as on the last invoice: show its fields.
+    if($("#customer_type").val() === "existing") $("#customer_type").trigger("change");
 
     $(document).on("change", ".customer-select", function(){
         paidAmountManuallyChanged = false;
@@ -1491,8 +1505,8 @@ if($(this).val()=="instant"){
         variantStock = variantStock || {};
         row.data("variant-stock", variantStock);
         variants.forEach(function(name){
-            // A variant with no stock is not offered for sale.
-            if(Object.prototype.hasOwnProperty.call(variantStock, name) && (parseFloat(variantStock[name]) || 0) <= 0) return;
+            // A variant with no stock is not offered for sale (unless Sell at Zero Stock is on).
+            if(!row.data("negative-ok") && Object.prototype.hasOwnProperty.call(variantStock, name) && (parseFloat(variantStock[name]) || 0) <= 0) return;
             const id = group + "_" + invoiceVariantSequence + "_" + name.replace(/[^a-z0-9]/gi, "_");
             const label = $("<label>").addClass("variant-choice mb-1").attr("for", id);
             const input = $("<input>", {type:"checkbox", id:id, value:name}).addClass("variant-choice-input");
@@ -1578,6 +1592,7 @@ if($(this).val()=="instant"){
                 variant.append("<option value=\"\">Select variant</option>");
                 res.product.variants.forEach(function(name){ variant.append($("<option>").val(name).text(name)); });
                 row.data("is-stock-product", !!res.product.is_stock_product);
+                row.data("negative-ok", !!res.product.negative_stock_allowed);
                 renderVariantChoices(row, res.product.variants, res.product.variant_stock);
                 variant.prop("disabled", false).prop("required", false).addClass("d-none");
                 // Until a variant is ticked, the Stock box shows the stock of all variants.
@@ -2183,10 +2198,11 @@ document.addEventListener("DOMContentLoaded", function(){
 });
 </script>
 
-' . ($barcode_scan_enabled ? barcode_scan_script($barcode_lookup) : '')
+' . ($barcode_scan_enabled ? barcode_scan_script($barcode_lookup) . quick_add_product_script('#productTable') : '')
     . ($partner_shop_on ? partner_bring_invoice_script() : '');
 ?>
 <?= invoice_warranty_script($conn, (int)$user_id); ?>
+<?php if($invoice_quick_customer !== '') $page_script = ($page_script ?? '') . quick_add_contact_script('customer', 'select.customer-select', ['data-customer-balance' => '0.00', 'data-customer-previous-due' => '0.00']); ?>
 
 <?php
 if($invoice_cash_box_mode){

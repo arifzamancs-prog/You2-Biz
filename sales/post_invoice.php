@@ -8,6 +8,7 @@ require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/pending_invoice_stock_helper.php';
+require_once '../includes/negative_stock_helper.php';
 require_once '../includes/branch_context_helper.php';
 require_once '../includes/wallet_split_helper.php';
 
@@ -97,7 +98,8 @@ try{
         }
 
         $snapshot = product_stock_snapshot_for_invoice($conn, $user_id, $product_id, $invoice_id, $variant_name);
-        if($qty > (float)$snapshot['available_stock']){
+        // Sell at Zero Stock (Super Admin setting): the line may take the stock below zero.
+        if($qty > (float)$snapshot['available_stock'] && !negative_stock_product_allowed($conn, $user_id, $product_id)){
             throw new Exception("Insufficient Stock.");
         }
 
@@ -155,7 +157,8 @@ try{
                 $invoice_item_id,
                 $product_id,
                 $qty,
-                $variant_name
+                $variant_name,
+                true // Sell at Zero Stock, when on
             );
 
             if(!$allocation['success']){

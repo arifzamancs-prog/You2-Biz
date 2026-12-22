@@ -4,6 +4,7 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/pending_invoice_stock_helper.php';
 require_once '../includes/product_category_helper.php';
+require_once '../includes/negative_stock_helper.php';
 
 header('Content-Type: application/json');
 
@@ -31,6 +32,13 @@ if($product){
         ? (float)$product['available_stock']
         : null;
     $product['variants'] = product_variant_names($conn, $product_id, $user_id);
+    // Sell at Zero Stock (Super Admin setting): the line may go beyond the stock, and the stock
+    // shown includes what was already sold without stock (below zero).
+    $product['negative_stock_allowed'] = $product['is_stock_product'] && negative_stock_product_allowed($conn, $user_id, $product_id);
+    $stock_branch_id = $exclude_invoice_id > 0 ? stock_invoice_branch($conn, $user_id, $exclude_invoice_id) : (int)($GLOBALS['stock_wallet_branch_id'] ?? selected_branch_id($conn, true));
+    if($product['negative_stock_allowed']){
+        $product['available_stock'] -= negative_stock_outstanding($conn, $user_id, $product_id, $stock_branch_id, $variant_name);
+    }
 
     // Each variant's available stock (same branch and pending-invoice rules), so an invoice line can
     // show the stock of all variants and of the ticked one.
@@ -38,7 +46,8 @@ if($product){
     if($product['is_stock_product']){
         foreach($product['variants'] as $variant_option){
             $variant_snapshot = product_stock_snapshot_for_invoice($conn, $user_id, $product_id, $exclude_invoice_id, $variant_option);
-            $product['variant_stock'][(string)$variant_option] = (float)($variant_snapshot['available_stock'] ?? 0);
+            $product['variant_stock'][(string)$variant_option] = (float)($variant_snapshot['available_stock'] ?? 0)
+                - ($product['negative_stock_allowed'] ? negative_stock_outstanding($conn, $user_id, $product_id, $stock_branch_id, (string)$variant_option) : 0);
         }
     }
     $product['variant_stock'] = (object)$product['variant_stock'];

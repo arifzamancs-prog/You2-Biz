@@ -237,6 +237,12 @@ function balance_sheet_data($conn, $company_id)
 
     // ---- Liabilities
     $supplier_payable = balance_sheet_scalar($conn, "SELECT COALESCE(SUM(GREATEST(due_amount,0)),0) FROM purchases WHERE user_id={$uid}");
+    // Vendors' Previous Due: still owed (an advance paid to a vendor lowers it).
+    $opening_vendor_dues = 0.0;
+    if (balance_sheet_table_exists($conn, 'supplier_opening_dues')) {
+        $supplier_payable += balance_sheet_scalar($conn, "SELECT COALESCE(SUM(due_amount),0) FROM supplier_opening_dues WHERE user_id={$uid}");
+        $opening_vendor_dues = balance_sheet_scalar($conn, "SELECT COALESCE(SUM(amount),0) FROM supplier_opening_dues WHERE user_id={$uid}");
+    }
     $loans_taken = balance_sheet_scalar($conn, "SELECT COALESCE(SUM(amount),0) FROM company_loans WHERE user_id={$uid}");
     $loans_repaid = balance_sheet_scalar($conn, "SELECT COALESCE(SUM(amount),0) FROM company_loan_payments WHERE user_id={$uid}");
     $loans_owed = $loans_taken - $loans_repaid;
@@ -256,7 +262,8 @@ function balance_sheet_data($conn, $company_id)
     $capital_added = $capital_total - $capital_at_start;
     // Fixed assets the business already owned (not bought from a wallet) were brought in too.
     $opening_assets = balance_sheet_scalar($conn, "SELECT COALESCE(SUM(cost),0) FROM company_fixed_assets WHERE user_id={$uid} AND (wallet_id IS NULL OR wallet_id=0)");
-    $starting_capital = $opening_stock + $opening_customer_dues + $opening_assets + $capital_at_start;
+    // What was owed to vendors at the start (their Previous Due) came in as a debt, not capital.
+    $starting_capital = $opening_stock + $opening_customer_dues + $opening_assets + $capital_at_start - $opening_vendor_dues;
     // Wallet Cash In/Out: the owner's net withdrawals (cash out less cash in); never profit or expense.
     $withdrawals = 0.0;
     if (balance_sheet_table_exists($conn, 'profit_cash_outs')) {
@@ -332,7 +339,7 @@ function balance_sheet_data($conn, $company_id)
             'total' => $total_liabilities,
         ],
         'equity' => [
-            'opening_stock' => $opening_stock, 'opening_customer_dues' => $opening_customer_dues, 'opening_assets' => $opening_assets,
+            'opening_stock' => $opening_stock, 'opening_customer_dues' => $opening_customer_dues, 'opening_vendor_dues' => $opening_vendor_dues, 'opening_assets' => $opening_assets,
             'capital_at_start' => $capital_at_start, 'starting_capital' => $starting_capital,
             'capital_added' => $capital_added, 'withdrawals' => $withdrawals, 'net_profit' => $net_profit,
             'total' => $equity,

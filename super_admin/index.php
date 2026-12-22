@@ -27,6 +27,7 @@ require_once '../includes/stock_module_helper.php';
 require_once '../includes/lead_management_helper.php';
 require_once '../includes/bill_reminder_helper.php';
 require_once '../includes/partner_shop_flag_helper.php';
+require_once '../includes/negative_stock_helper.php';
 require_once '../includes/ledger_document_helper.php';
 require_once '../includes/branch_helper.php';
 
@@ -38,6 +39,7 @@ ensure_eshop_table($conn);
 if(empty($_SESSION['eshop_csrf'])) $_SESSION['eshop_csrf'] = bin2hex(random_bytes(32));
 ensure_multi_branch_column($conn);
 ensure_partner_shop_flag_column($conn);
+ensure_negative_stock_column($conn);
 // Ledger Documents: checked here every time (not cached), as the company list reads the column.
 $ld_column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'ledger_documents_enabled'");
 if ($ld_column && mysqli_num_rows($ld_column) === 0) {
@@ -640,6 +642,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             super_admin_flash_and_redirect('Unable to update Partner Shop.', 'danger');
         }
         super_admin_flash_and_redirect('Partner Shop is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
+    // Sell at Zero Stock: off by default; only an Inventory & Sales or Fashion Retail company can have it on.
+    if ($form_action === 'update_negative_stock') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['negative_stock_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Sell at Zero Stock status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $type_stmt = mysqli_prepare($conn, "SELECT company_type FROM users WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($type_stmt, 'i', $company_id);
+        mysqli_stmt_execute($type_stmt);
+        $type_row = mysqli_fetch_assoc(mysqli_stmt_get_result($type_stmt));
+        if (!$type_row) {
+            super_admin_flash_and_redirect('Company not found.', 'danger');
+        }
+        if ($enabled && !in_array(normalize_company_type($type_row['company_type'] ?? ''), ['Stock Product', 'Fashion house'], true)) {
+            super_admin_flash_and_redirect('Sell at Zero Stock is only for Inventory & Sales and Fashion Retail companies.', 'danger');
+        }
+        $stmt = mysqli_prepare($conn, "UPDATE users SET negative_stock_enabled=? WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
+        if (!mysqli_stmt_execute($stmt)) {
+            super_admin_flash_and_redirect('Unable to update Sell at Zero Stock.', 'danger');
+        }
+        super_admin_flash_and_redirect('Sell at Zero Stock is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
     // Ledger Documents (customer, vendor and staff ledger files): off until turned on here.
@@ -1430,7 +1460,7 @@ $sa_list = [
     'br' => in_array((string)($_GET['br'] ?? ''), ['0', '1'], true) ? (string)$_GET['br'] : '',
     'eshop' => in_array((string)($_GET['eshop'] ?? ''), ['0', '1'], true) ? (string)$_GET['eshop'] : '',
     'q' => trim((string)($_GET['q'] ?? '')),
-    'per' => in_array((int)($_GET['per'] ?? 0), [10, 25, 50, 100], true) ? (int)$_GET['per'] : 25,
+    'per' => in_array((int)($_GET['per'] ?? 0), [1, 3, 10, 25, 50, 100], true) ? (int)$_GET['per'] : 1, // 1 company at first (fast page); Show changes it
     'pg' => max(1, (int)($_GET['pg'] ?? 1)),
 ];
 $sa_eshop_join = '';
@@ -1489,7 +1519,7 @@ $sa_ids_sql = $sa_page_ids ? implode(',', $sa_page_ids) : '0';
 $sa_list_url = function(array $change) use ($sa_list){
     $params = array_merge($sa_list, $change);
     $query = [];
-    foreach(['card' => 'all', 'type' => '', 'mb' => '', 'br' => '', 'eshop' => '', 'q' => '', 'per' => 25, 'pg' => 1] as $key => $default){
+    foreach(['card' => 'all', 'type' => '', 'mb' => '', 'br' => '', 'eshop' => '', 'q' => '', 'per' => 1, 'pg' => 1] as $key => $default){
         if((string)$params[$key] !== (string)$default) $query[$key] = $params[$key];
     }
     return app_path('super_admin/index.php') . ($query ? '?' . http_build_query($query) : '');
@@ -1501,6 +1531,7 @@ $sql = "SELECT
             u.company_type,
             u.multi_branch_enabled,
             u.partner_shop_enabled,
+            u.negative_stock_enabled,
             u.ledger_documents_enabled,
             u.air_ticket_enabled,
             u.email,
@@ -1544,6 +1575,7 @@ $sql = "SELECT
             u.company_type,
             u.multi_branch_enabled,
             u.partner_shop_enabled,
+            u.negative_stock_enabled,
             u.ledger_documents_enabled,
             u.air_ticket_enabled,
             u.email,
@@ -1720,9 +1752,7 @@ body.dash-editing .dash-card-tray-wrap { display: block; }
             <?php if($single_user_license_status === 'active'){ ?>
                 <small class="font-weight-bold text-danger text-center">Single User Licence Activated</small>
             <?php } ?>
-            <button type="button" class="btn btn-success btn-sm" data-toggle="modal" data-target="#singleUserLicenseModal">
-                <i class="fas fa-user-shield"></i> Single User Licence
-            </button>
+            <?php // Single User Licence button hidden (the licence and its popup stay as they are). ?>
             <button
                 type="button"
                 class="btn btn-primary btn-sm"
@@ -1769,6 +1799,11 @@ body.dash-editing .dash-card-tray-wrap { display: block; }
 /* Card line: the cards give up a little width so Reset Layout / Edit sit at its right end. */
 .dash-layout-tools{order:99;flex:0 0 100%;max-width:100%;display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;justify-content:flex-end;white-space:nowrap;padding:0 7.5px 1rem}
 .sa-top-actions{flex:0 0 100%;display:flex;flex-direction:column;gap:6px;margin-top:6px}
+/* Less space between the cards. */
+.dash-card-row > .dash-card{padding-left:5px;padding-right:5px}
+.dash-card-row .info-box,.dash-card-row .small-box{margin-bottom:.6rem}
+.dash-card-row{margin-left:-5px;margin-right:-5px}
+.dash-layout-tools{padding-bottom:.6rem !important}
 .sa-top-actions .btn{width:100%}
 @media (min-width:992px){
     .dash-card-row[data-row=bottom] > .dash-card,
@@ -1942,6 +1977,121 @@ document.addEventListener('DOMContentLoaded', function () {
 .sa-tools .btn { margin: 0 !important; }
 </style>
 
+<?php // Growth & billing charts: per day / week / month / year (super_admin/dashboard_chart_data.php). ?>
+<style>
+.sa-charts{--sa-s1:#257de0;--sa-s2:#f47230;--sa-s3:#00b894;--sa-s4:#f2a600;--sa-grid:#e9ecef;--sa-text2:#666}
+.sa-charts .sa-chart-box{position:relative;height:260px}
+.sa-charts .sa-range .btn{min-width:72px}
+.sa-charts .sa-chart-table{font-size:.82rem}
+.sa-charts .sa-chart-title{font-size:.9rem;font-weight:600;margin-bottom:.35rem}
+</style>
+<div class="card sa-charts">
+    <div class="card-header d-flex flex-wrap align-items-center" style="gap:.5rem">
+        <h3 class="card-title mb-0"><i class="fas fa-chart-line mr-1"></i> Growth &amp; Billing</h3>
+        <?php // Hidden at first: the eye button shows the charts (and loads their data then). ?>
+        <button type="button" class="btn btn-sm btn-light ml-auto" id="sa-chart-eye" aria-expanded="false" aria-controls="sa-chart-body" title="Show the charts"><i class="fas fa-eye"></i></button>
+        <div class="btn-group btn-group-sm sa-range sa-chart-tools d-none" role="group" aria-label="Chart period">
+            <button type="button" class="btn btn-outline-primary active" data-range="daily">Daily</button>
+            <button type="button" class="btn btn-outline-primary" data-range="weekly">Weekly</button>
+            <button type="button" class="btn btn-outline-primary" data-range="monthly">Monthly</button>
+            <button type="button" class="btn btn-outline-primary" data-range="yearly">Yearly</button>
+        </div>
+        <button type="button" class="btn btn-sm btn-light sa-chart-tools d-none" id="sa-chart-table-toggle" aria-expanded="false"><i class="fas fa-table mr-1"></i>Table</button>
+    </div>
+    <div class="card-body pb-2 d-none" id="sa-chart-body">
+        <div class="row">
+            <div class="col-lg-7 mb-3">
+                <div class="sa-chart-title">Companies</div>
+                <div class="sa-chart-box"><canvas id="sa-chart-companies" aria-label="Companies chart"></canvas></div>
+            </div>
+            <div class="col-lg-5 mb-3">
+                <div class="sa-chart-title">Bill Amount Collected (BDT)</div>
+                <div class="sa-chart-box"><canvas id="sa-chart-bill" aria-label="Bill amount chart"></canvas></div>
+            </div>
+        </div>
+        <div id="sa-chart-table" class="table-responsive d-none"></div>
+        <small class="text-muted d-block">Created: companies that signed up. Online: the most companies online at the same time (recorded from today). Bill Active: the most companies with Bill Reminder on up to then. Bill Collected: companies whose bill was collected (approved payments); the right chart shows the amount.</small>
+    </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    if (!window.Chart || !window.fetch) return;
+    var root = document.querySelector('.sa-charts'), css = getComputedStyle(root);
+    var color = function (name) { return css.getPropertyValue(name).trim(); };
+    var series = [
+        {key: 'new_companies', label: 'Created Companies (signup)', color: color('--sa-s1')},
+        {key: 'active_companies', label: 'Online (max at once)', color: color('--sa-s2')},
+        {key: 'bill_active', label: 'Bill Active', color: color('--sa-s3')},
+        {key: 'bill_paid_from', label: 'Bill Collected (companies)', color: color('--sa-s4')}
+    ];
+    var grid = {color: color('--sa-grid')}, ticks = {color: color('--sa-text2')};
+    var companiesChart = null, billChart = null, last = null;
+    var money = function (v) { return Number(v || 0).toLocaleString('en-US', {maximumFractionDigits: 2}); };
+    function draw(data) {
+        last = data;
+        var lineSets = series.map(function (s) {
+            return {label: s.label, data: data[s.key], borderColor: s.color, backgroundColor: s.color, borderWidth: 2, pointRadius: data.labels.length > 15 ? 2 : 4, pointHoverRadius: 6, tension: 0, fill: false};
+        });
+        var common = {responsive: true, maintainAspectRatio: false, interaction: {mode: 'index', intersect: false}};
+        if (companiesChart) companiesChart.destroy();
+        companiesChart = new Chart(document.getElementById('sa-chart-companies'), {type: 'line', data: {labels: data.labels, datasets: lineSets},
+            options: Object.assign({}, common, {plugins: {legend: {position: 'bottom', labels: {boxWidth: 12, color: ticks.color}}},
+                scales: {x: {grid: {display: false}, ticks: ticks}, y: {beginAtZero: true, grid: grid, ticks: Object.assign({precision: 0}, ticks)}}})});
+        if (billChart) billChart.destroy();
+        // The amount written above each bar that has one (empty periods stay unlabelled).
+        var barValues = {id: 'saBarValues', afterDatasetsDraw: function (chart) {
+            var ctx = chart.ctx, meta = chart.getDatasetMeta(0);
+            ctx.save(); ctx.font = '600 11px sans-serif'; ctx.fillStyle = ticks.color; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+            meta.data.forEach(function (bar, i) { var v = chart.data.datasets[0].data[i]; if (v > 0) ctx.fillText(money(v), bar.x, bar.y - 4); });
+            ctx.restore();
+        }};
+        billChart = new Chart(document.getElementById('sa-chart-bill'), {type: 'bar', plugins: [barValues], data: {labels: data.labels, datasets: [{label: 'Bill Amount (BDT)', data: data.bill_amount, backgroundColor: series[0].color, borderRadius: 4, maxBarThickness: 28}]},
+            options: Object.assign({}, common, {plugins: {legend: {display: false}, tooltip: {callbacks: {label: function (c) { return 'BDT ' + money(c.parsed.y); }}}},
+                layout: {padding: {top: 18}}, scales: {x: {grid: {display: false}, ticks: ticks}, y: {beginAtZero: true, grace: '10%', grid: grid, ticks: Object.assign({callback: function (v) { return money(v); }}, ticks)}}})});
+        table();
+    }
+    function table() {
+        var box = document.getElementById('sa-chart-table');
+        if (!last || box.classList.contains('d-none')) return;
+        var html = '<table class="table table-sm table-bordered sa-chart-table mb-2"><thead><tr><th>Period</th>' + series.map(function (s) { return '<th class="text-right">' + s.label + '</th>'; }).join('') + '<th class="text-right">Bill Amount (BDT)</th></tr></thead><tbody>';
+        last.labels.forEach(function (label, i) {
+            html += '<tr><td>' + label + '</td>' + series.map(function (s) { return '<td class="text-right">' + last[s.key][i] + '</td>'; }).join('') + '<td class="text-right">' + money(last.bill_amount[i]) + '</td></tr>';
+        });
+        box.innerHTML = html + '</tbody></table>';
+    }
+    function load(range) {
+        fetch('dashboard_chart_data.php?range=' + encodeURIComponent(range), {credentials: 'same-origin'})
+            .then(function (r) { return r.json(); })
+            .then(function (data) { if (data && data.ok) draw(data); })
+            .catch(function () {});
+    }
+    root.querySelectorAll('.sa-range .btn').forEach(function (button) {
+        button.addEventListener('click', function () {
+            root.querySelectorAll('.sa-range .btn').forEach(function (b) { b.classList.toggle('active', b === button); });
+            load(button.getAttribute('data-range'));
+        });
+    });
+    document.getElementById('sa-chart-table-toggle').addEventListener('click', function () {
+        var box = document.getElementById('sa-chart-table');
+        box.classList.toggle('d-none');
+        this.setAttribute('aria-expanded', box.classList.contains('d-none') ? 'false' : 'true');
+        table();
+    });
+    // The eye button: show / hide the charts; the data is loaded the first time they are shown.
+    var loaded = false;
+    document.getElementById('sa-chart-eye').addEventListener('click', function () {
+        var body = document.getElementById('sa-chart-body');
+        var show = body.classList.contains('d-none');
+        body.classList.toggle('d-none', !show);
+        root.querySelectorAll('.sa-chart-tools').forEach(function (el) { el.classList.toggle('d-none', !show); });
+        this.setAttribute('aria-expanded', show ? 'true' : 'false');
+        this.title = show ? 'Hide the charts' : 'Show the charts';
+        this.innerHTML = show ? '<i class="fas fa-eye-slash"></i>' : '<i class="fas fa-eye"></i>';
+        if (show && !loaded) { loaded = true; load('daily'); }
+    });
+});
+</script>
+
 <div class="card">
     <div class="card-header">
         <h3 class="card-title">
@@ -1976,7 +2126,7 @@ document.addEventListener('DOMContentLoaded', function () {
             <div class="col-6 col-md-1 mb-2">
                 <label class="small text-muted mb-1" for="sa-filter-per">Show</label>
                 <select id="sa-filter-per" name="per" class="form-control form-control-sm">
-                    <?php foreach ([10, 25, 50, 100] as $sa_per) { ?>
+                    <?php foreach ([1, 3, 10, 25, 50, 100] as $sa_per) { ?>
                     <option value="<?= $sa_per ?>"<?= $sa_list['per'] === $sa_per ? ' selected' : '' ?>><?= $sa_per ?></option>
                     <?php } ?>
                 </select>
@@ -2134,6 +2284,22 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </select>
                                         <div class="input-group-append">
                                             <button type="submit" class="btn btn-outline-primary" title="Update Partner Shop"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <?php // Sell at Zero Stock: sales may take the stock below zero; vendor purchases fill it. Off until turned on here. ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_negative_stock">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label>Sell at Zero Stock</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="negative_stock_enabled" class="form-control">
+                                            <option value="1" <?= !empty($row['negative_stock_enabled']) ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= empty($row['negative_stock_enabled']) ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Sell at Zero Stock"><i class="fas fa-check"></i></button>
                                         </div>
                                     </div>
                                 </form>
@@ -2572,7 +2738,8 @@ document.addEventListener('DOMContentLoaded', function () {
         $sa_to = min($sa_list['total'], $sa_list['pg'] * $sa_list['per']);
         ?>
         <div class="d-flex flex-wrap justify-content-between align-items-center mt-2" id="sa-list-footer">
-            <div class="text-muted small mb-2">Showing <?= $sa_from ?> to <?= $sa_to ?> of <?= $sa_list['total'] ?> companies</div>
+            <?php // No "Showing x to y of z" line: one company per page, with Previous / More / Next. ?>
+            <div></div>
             <?php if ($sa_list['pages'] > 1) { ?>
             <ul class="pagination pagination-sm mb-2">
                 <li class="page-item<?= $sa_list['pg'] <= 1 ? ' disabled' : '' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => max(1, $sa_list['pg'] - 1)])) ?>">Previous</a></li>
@@ -2581,12 +2748,21 @@ document.addEventListener('DOMContentLoaded', function () {
                 for ($sa_p = 1; $sa_p <= $sa_list['pages']; $sa_p++) {
                     if ($sa_p !== 1 && $sa_p !== $sa_list['pages'] && abs($sa_p - $sa_list['pg']) > 2) continue;
                     if ($sa_last_shown && $sa_p > $sa_last_shown + 1) { ?>
-                <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
+                <li class="page-item disabled sa-page-extra d-none"><span class="page-link">&hellip;</span></li>
                     <?php } $sa_last_shown = $sa_p; ?>
-                <li class="page-item<?= $sa_p === $sa_list['pg'] ? ' active' : '' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => $sa_p])) ?>"><?= $sa_p ?></a></li>
+                <?php // Only the current page shows; More shows the other page numbers. ?>
+                <li class="page-item<?= $sa_p === $sa_list['pg'] ? ' active' : ' sa-page-extra d-none' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => $sa_p])) ?>"><?= $sa_p ?></a></li>
                 <?php } ?>
+                <li class="page-item" id="sa-page-more-item"><a class="page-link" href="#" id="sa-page-more" title="Show the other pages">More <i class="fas fa-angle-double-right ml-1"></i></a></li>
                 <li class="page-item<?= $sa_list['pg'] >= $sa_list['pages'] ? ' disabled' : '' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => min($sa_list['pages'], $sa_list['pg'] + 1)])) ?>">Next</a></li>
             </ul>
+            <script>
+            document.getElementById('sa-page-more').addEventListener('click', function (event) {
+                event.preventDefault();
+                document.querySelectorAll('.sa-page-extra').forEach(function (item) { item.classList.remove('d-none'); });
+                document.getElementById('sa-page-more-item').classList.add('d-none');
+            });
+            </script>
             <?php } ?>
         </div>
     </div>

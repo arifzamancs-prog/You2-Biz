@@ -12,6 +12,7 @@ require_once '../includes/invoice_posting_helper.php';
 require_once '../includes/customer_due_allocation_helper.php';
 require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/pending_invoice_stock_helper.php';
+require_once '../includes/negative_stock_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/staff_helper.php';
 require_once '../includes/restaurant_table_helper.php';
@@ -483,7 +484,8 @@ mysqli_stmt_bind_param(
             continue;
         }
 
-        if($requested_qty > ((float)$product_snapshot['available_stock'] + 0.0001)){
+        // Sell at Zero Stock (Super Admin setting): the line may take the stock below zero.
+        if($requested_qty > ((float)$product_snapshot['available_stock'] + 0.0001) && !negative_stock_product_allowed($conn, $user_id, (int)$product_id)){
             throw new Exception("Not enough available stock for selected product. Pending voucher reserved this product.");
         }
         }
@@ -693,7 +695,8 @@ mysqli_stmt_execute($stmt);
                 $invoice_item_id,
                 $product_id,
                 $qty,
-                $variant_name
+                $variant_name,
+                true // Sell at Zero Stock, when on
             );
 
             if(!$allocation['success']){

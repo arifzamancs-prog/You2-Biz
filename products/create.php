@@ -374,7 +374,8 @@ if (!$modal_form) {
 
         <?php } ?>
 
-        <form method="post" action="create.php" enctype="multipart/form-data" id="product-form">
+        <?php // Full path in the popup: it is also opened from Create Invoice and Purchase (other folders). ?>
+        <form method="post" action="<?= $modal_form ? htmlspecialchars(app_path('products/create.php')) : 'create.php'; ?>" enctype="multipart/form-data" id="product-form">
             <?php if ($modal_form && function_exists('stock_csrf_token')) { ?><input type="hidden" name="stock_csrf" value="<?= htmlspecialchars(stock_csrf_token()); ?>"><?php } ?>
 
             <div class="row">
@@ -707,8 +708,12 @@ category.addEventListener('change',syncVariants); syncVariants();
       }
       show(!!result.ok,result.message||'Product could not be saved. Please try again.');
       if(result.ok){
-        // In the Add popup on the list: the list reloads with the new product.
-        if(form.closest('.modal')){ window.setTimeout(function(){ window.location.reload(); },700); return; }
+        // In the Add popup on the list: the list reloads with the new product. Opened from Create
+        // Invoice / Purchase (Add New Product): the product is added to its lines, nothing reloads.
+        if(form.closest('.modal')){
+          if(typeof window.onModalProductCreated==='function'){ const created=result.product||{}; window.setTimeout(function(){ if(window.jQuery) jQuery(form.closest('.modal')).modal('hide'); window.onModalProductCreated(created); },600); return; }
+          window.setTimeout(function(){ window.location.reload(); },700); return;
+        }
         const p=result.product||{};
         recentWrap.classList.remove('d-none');
         recentList.insertAdjacentHTML('afterbegin','<li class="list-group-item d-flex justify-content-between align-items-center py-2"><span>'+esc(p.name)+(p.sku?' <small class="text-muted">('+esc(p.sku)+')</small>':'')+'</span><span class="badge badge-light">Stock: '+esc(p.stock)+'</span></li>');

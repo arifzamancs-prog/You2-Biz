@@ -124,10 +124,10 @@ if($uses_supplier_code){
 }
 
 if(mysqli_stmt_execute($stmt)){
+    $new_supplier_id = (int)mysqli_insert_id($conn); // read before any other query
 
     // The optional Note is saved on the new row.
     if ($supplier_note !== '') {
-        $new_supplier_id = (int)mysqli_insert_id($conn); // read before any other query
         ensure_contact_note_column($conn, 'suppliers', 'supplier_note');
         $note_stmt = mysqli_prepare($conn, 'UPDATE suppliers SET supplier_note=? WHERE id=? AND user_id=?');
         mysqli_stmt_bind_param($note_stmt, 'sii', $supplier_note, $new_supplier_id, $user_id);
@@ -140,6 +140,7 @@ if(mysqli_stmt_execute($stmt)){
             'supplier_code' => $supplier_code,
             'next_supplier_code' => $supplier_ids_enabled ? supplier_code_suggest($conn, $user_id) : '',
             'supplier' => [
+                'id' => (int)$new_supplier_id,
                 'code' => $supplier_code,
                 'name' => $supplier_name,
                 'phone' => $phone,

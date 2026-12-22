@@ -31,6 +31,21 @@ if ($central && $multi_branch) {
     require_once '../includes/stock_request_helper.php';
     $pending_warehouse_requests = stock_request_pending_count($conn, $company_id, $warehouse_id);
 }
+// Stock Distribution → Auto Receive: when on, the stock sent is received at once at the branch it
+// was sent to (no Receive step there). The switch keeps its last state (users.stock_auto_receive).
+$auto_receive_column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'stock_auto_receive'");
+if ($auto_receive_column && mysqli_num_rows($auto_receive_column) === 0) {
+    mysqli_query($conn, "ALTER TABLE users ADD COLUMN stock_auto_receive TINYINT(1) NOT NULL DEFAULT 0");
+}
+$auto_receive_on = (int)(mysqli_fetch_row(mysqli_query($conn, 'SELECT stock_auto_receive FROM users WHERE id=' . $company_id . ' LIMIT 1'))[0] ?? 0) === 1;
+if ($central && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '') === 'auto_receive_pref') {
+    // The switch was flipped: remember it (AJAX).
+    $auto_receive_on = !empty($_POST['auto_receive']);
+    mysqli_query($conn, 'UPDATE users SET stock_auto_receive=' . ($auto_receive_on ? 1 : 0) . ' WHERE id=' . $company_id . ' LIMIT 1');
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode(['ok' => true, 'auto_receive' => $auto_receive_on]);
+    exit;
+}
 $scope_id = $central ? 0 : selected_branch_id($conn, true);
 if (!$central && $scope_id <= 0) { http_response_code(403); exit('Staff branch is not configured.'); }
 $message = $_SESSION['stock_distribution_message'] ?? '';
@@ -50,7 +65,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
         header('Location: index.php'); exit;
     } catch (Throwable $e) { $error = $e->getMessage(); }
 }
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '') !== 'receive_at_warehouse') {
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !in_array(($_POST['action'] ?? ''), ['receive_at_warehouse', 'auto_receive_pref'], true)) {
     $distribution_transaction = false;
     try {
         $base_request_key = (string)($_POST['request_key'] ?? '');
@@ -92,6 +107,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
         mysqli_commit($conn);
         $distribution_transaction = false;
         $_SESSION['stock_distribution_message'] = 'Stock distributed successfully in one voucher. Distribution #' . (int)$distribution_ids[0];
+        // Auto Receive: the branch it was sent to receives it now (all of it, with its serials).
+        $auto_receive_on = !empty($_POST['auto_receive']);
+        mysqli_query($conn, 'UPDATE users SET stock_auto_receive=' . ($auto_receive_on ? 1 : 0) . ' WHERE id=' . $company_id . ' LIMIT 1');
+        if ($auto_receive_on) {
+            $auto_to_branch = (int)($_POST['to_branch_id'] ?? 0);
+            try {
+                foreach ($distribution_ids as $auto_id) fifo_inventory_receive_distribution($conn, $company_id, (int)$auto_id, 0, $auto_to_branch);
+                $_SESSION['stock_distribution_message'] .= ' — received automatically at the branch.';
+            } catch (Throwable $auto_error) {
+                $_SESSION['stock_distribution_message'] .= ' Auto Receive could not finish (' . $auto_error->getMessage() . '); the branch can receive the rest from Product Send/Receive.';
+            }
+        }
         header('Location: index.php'); exit;
     } catch (Throwable $e) {
         if ($distribution_transaction) mysqli_rollback($conn);
@@ -276,8 +303,30 @@ while ($warehouse_filter_used && ($warehouse_filter_row = mysqli_fetch_assoc($wa
             <div class="form-group col-md-12"><div id="distribution-lines"><div class="form-row distribution-line"><div class="form-group col-md-6"><label>Product / Available</label><select name="product_id[]" class="form-control distribution-product"><option value="">Select product</option></select></div><div class="form-group col-md-6"><label>Quantity</label><div class="distribution-quantity-wrap"><input class="form-control" type="number" min="1" step="1" disabled></div></div></div></div><button class="btn btn-outline-success btn-sm" type="button" id="add-distribution-line"><i class="fas fa-plus mr-1"></i>Add more</button></div>
             <div class="form-group col-md-3"><label for="distribution-note">Note</label><input id="distribution-note" class="form-control" name="note" maxlength="500"></div>
         </div>
-        <button class="btn btn-primary" type="submit"><i class="fas fa-truck-loading mr-1"></i> Transfer Stock</button>
+        <div class="d-flex flex-wrap align-items-center">
+            <button class="btn btn-primary" type="submit"><i class="fas fa-truck-loading mr-1"></i> Transfer Stock</button>
+            <?php // Auto Receive: the branch gets the stock at once; the switch keeps its last state. ?>
+            <div class="custom-control custom-switch ml-3" title="On: the stock is received at the branch it is sent to straight away">
+                <input type="checkbox" class="custom-control-input" id="distribution-auto-receive" name="auto_receive" value="1" <?= $auto_receive_on ? 'checked' : ''; ?>>
+                <label class="custom-control-label" for="distribution-auto-receive">Auto Receive</label>
+            </div>
+        </div>
     </form></div>
+    <script>
+    // Auto Receive: its state is saved as soon as it is switched.
+    (function(){
+        var box = document.getElementById('distribution-auto-receive');
+        if (!box || !window.fetch) return;
+        box.addEventListener('change', function(){
+            var data = new FormData();
+            data.append('action', 'auto_receive_pref');
+            if (box.checked) data.append('auto_receive', '1');
+            var token = document.querySelector('#stock-distribution-form [name=stock_csrf]');
+            if (token) data.append('stock_csrf', token.value);
+            fetch('index.php', {method: 'POST', body: data, credentials: 'same-origin'});
+        });
+    })();
+    </script>
 </div>
 <?php } ?>
 <div class="card"><div class="card-header"><h3 class="card-title">Distribution History</h3><div class="card-tools" style="width:300px"><div class="input-group input-group-sm"><div class="input-group-prepend"><span class="input-group-text"><i class="fas fa-search"></i></span></div><input id="distribution-history-search" class="form-control" placeholder="Search product, branch, status or note"></div></div></div><div class="card-body">

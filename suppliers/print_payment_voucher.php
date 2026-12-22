@@ -4,16 +4,21 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/printing_helper.php';
 require_once '../includes/vendor_due_helper.php';
+require_once '../includes/supplier_opening_due_helper.php';
+// A Previous Due payment (Vendors → Previous Due) has no purchase: its reference is the due entry.
+$voucher_opening_join = supplier_opening_due_table_exists($conn) ? ' LEFT JOIN supplier_opening_dues od ON od.id=sp.opening_due_id' : '';
+$voucher_reference_sql = supplier_opening_due_table_exists($conn) ? "COALESCE(p.purchase_no, CONCAT('Previous Due ', od.due_no))" : 'p.purchase_no';
+$voucher_for = static fn($no) => strpos((string)$no, 'Previous Due ') === 0 ? (string)$no : 'purchase ' . $no;
 
 $user_id = (int)$_SESSION['user_id'];
 $payment_id = (int)($_GET['id'] ?? 0);
 
 $payment_stmt = mysqli_prepare(
     $conn,
-    "SELECT sp.*, s.supplier_name, s.phone AS supplier_phone, p.purchase_no, w.wallet_name
+    "SELECT sp.*, s.supplier_name, s.phone AS supplier_phone, {$voucher_reference_sql} AS purchase_no, w.wallet_name
      FROM supplier_payments sp
      LEFT JOIN suppliers s ON s.id=sp.supplier_id
-     LEFT JOIN purchases p ON p.id=sp.purchase_id
+     LEFT JOIN purchases p ON p.id=sp.purchase_id{$voucher_opening_join}
      LEFT JOIN wallets w ON w.id=sp.wallet_id
      WHERE sp.id=? AND sp.user_id=? LIMIT 1"
 );
@@ -60,9 +65,9 @@ $line_ids = array_filter(array_map('intval', explode(',', (string)($_GET['lines'
 if($line_ids){
     $line_result = mysqli_query(
         $conn,
-        "SELECT sp.amount, p.purchase_no
+        "SELECT sp.amount, {$voucher_reference_sql} AS purchase_no
          FROM supplier_payments sp
-         LEFT JOIN purchases p ON p.id=sp.purchase_id
+         LEFT JOIN purchases p ON p.id=sp.purchase_id{$voucher_opening_join}
          WHERE sp.id IN (" . implode(',', $line_ids) . ")
          AND sp.user_id=" . (int)$user_id . "
          AND sp.supplier_id=" . (int)$payment['supplier_id'] . "
@@ -106,7 +111,7 @@ $voucher_no = 'SPV-' . str_pad((string)$payment_id, 6, '0', STR_PAD_LEFT);
 <div class="toolbar"><button onclick="window.print()">Print Voucher</button></div>
 <main class="voucher"><header class="head"><div><div class="company"><?= htmlspecialchars($company['name'] ?? 'Company'); ?></div><div class="muted"><?= nl2br(htmlspecialchars($company['address'] ?? '')); ?><br><?= htmlspecialchars($company['phone'] ?? ''); ?><?= !empty($company['phone']) && !empty($company['email']) ? ' · ' : ''; ?><?= htmlspecialchars($company['email'] ?? ''); ?></div></div><div><div class="title">PAYMENT VOUCHER</div><div class="muted" style="text-align:right;margin-top:8px">Voucher No: <?= htmlspecialchars($voucher_no); ?><br>Date: <?= htmlspecialchars(app_date($payment['payment_date'])); ?></div></div></header>
 <section class="grid"><div class="box"><div class="label">Paid To</div><div class="value"><?= htmlspecialchars($payment['supplier_name'] ?: supplier_display_text('Supplier')); ?></div><div class="muted"><?= htmlspecialchars($payment['supplier_phone'] ?: ''); ?></div></div><div class="box"><div class="label">Payment From Wallet</div><div class="value"><?= htmlspecialchars($payment['wallet_name'] ?: '—'); ?></div><div class="label" style="margin-top:15px">Purchase Reference</div><div class="value"><?= htmlspecialchars($payment['purchase_no'] ?: '—'); ?></div></div></section>
-<table class="details"><thead><tr><th>Description</th><th class="right">Amount</th></tr></thead><tbody><?php if(count($voucher_lines) > 1){ foreach($voucher_lines as $voucher_line){ ?><tr><td><?= supplier_display_text('Supplier'); ?> due payment for purchase <?= htmlspecialchars($voucher_line['purchase_no']); ?></td><td class="right"><?= number_format($voucher_line['amount'], 2); ?></td></tr><?php } ?><tr><td><strong>Total Paid</strong></td><td class="right amount">BDT <?= number_format((float)$payment['amount'], 2); ?></td></tr><?php }else{ ?><tr><td><?= supplier_display_text('Supplier'); ?> due payment for purchase <?= htmlspecialchars($payment['purchase_no'] ?: ''); ?></td><td class="right amount">BDT <?= number_format((float)$payment['amount'], 2); ?></td></tr><?php } ?></tbody></table>
+<table class="details"><thead><tr><th>Description</th><th class="right">Amount</th></tr></thead><tbody><?php if(count($voucher_lines) > 1){ foreach($voucher_lines as $voucher_line){ ?><tr><td><?= supplier_display_text('Supplier'); ?> due payment for <?= htmlspecialchars($voucher_for($voucher_line['purchase_no'])); ?></td><td class="right"><?= number_format($voucher_line['amount'], 2); ?></td></tr><?php } ?><tr><td><strong>Total Paid</strong></td><td class="right amount">BDT <?= number_format((float)$payment['amount'], 2); ?></td></tr><?php }else{ ?><tr><td><?= supplier_display_text('Supplier'); ?> due payment for <?= htmlspecialchars($voucher_for($payment['purchase_no'] ?: '')); ?></td><td class="right amount">BDT <?= number_format((float)$payment['amount'], 2); ?></td></tr><?php } ?></tbody></table>
 <table class="details" style="width:50%;margin-left:auto;margin-top:14px"><tbody>
 <?php if($voucher_partner){ ?>
 <tr><td>Previous Balance</td><td class="right"><?= htmlspecialchars(partner_net_text($voucher_net_before)); ?></td></tr>

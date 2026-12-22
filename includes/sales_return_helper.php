@@ -21,7 +21,7 @@ require_once __DIR__ . '/sales_refund_helper.php';
 require_once __DIR__ . '/project_package_helper.php';
 require_once __DIR__ . '/schema_cache_helper.php';
 
-const SALES_RETURN_DAYS = 7;
+// No day limit on returns: how long after a sale a product may be returned is each shop's own policy.
 
 function sales_return_enabled($conn, $company_id)
 {
@@ -97,12 +97,6 @@ function sales_return_block_reason($invoice)
 
     if(($invoice['accounting_status'] ?? 'posted') !== 'posted'){
         return 'Only a paid (posted) invoice can be returned.';
-    }
-
-    $days = (int)floor((strtotime(date('Y-m-d')) - strtotime((string)$invoice['invoice_date'])) / 86400);
-
-    if($days > SALES_RETURN_DAYS){
-        return 'Return is allowed only within ' . SALES_RETURN_DAYS . ' days of the invoice date.';
     }
 
     return '';
@@ -288,6 +282,9 @@ function sales_return_create($conn, $company_id, $branch_id, $invoice, $pick, $a
             'iiisisddd',
             [$company_id, $branch_id, (int)$line['product_id'], $line['variant_name'] ?? '', $refund_id, $number, $qty, $qty, round($unit_cost, 4)]
         );
+        // Stock sold at zero stock (negative) there is filled first from what comes back.
+        require_once __DIR__ . '/negative_stock_helper.php';
+        negative_stock_settle($conn, $company_id, $branch_id, (int)$line['product_id'], (string)($line['variant_name'] ?? ''));
         sales_refund_query($conn, 'UPDATE products SET current_stock=current_stock+? WHERE id=? AND user_id=?', 'iii', [$qty, (int)$line['product_id'], $company_id]);
         sales_refund_query(
             $conn,

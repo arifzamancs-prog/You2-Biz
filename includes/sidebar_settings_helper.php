@@ -175,14 +175,16 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('stock_quotation_challan', 'Quotation/Challan', app_path('sales/quotation_challan.php'), 'stock_sales', 3),
         sidebar_setting_item('stock_damaged_return', 'Return Damaged', app_path('sales/damaged_return.php'), 'stock_sales', 4),
         sidebar_setting_item('stock_receive_request', 'Product Send/Receive', app_path('sales/receive_stock.php'), 'stock_sales', 5),
-        sidebar_setting_item('stock_due', 'Due Payment', app_path('sales/receive_payment.php'), 'stock_sales', 6),
         sidebar_setting_item('stock_report', 'Sales Report', app_path('warehouse/sales_report.php'), 'stock_sales', 7),
         sidebar_setting_item('stock_sales_return', 'Sales Return', app_path('sales/sales_return.php'), 'stock_sales', 8),
         sidebar_setting_item('stock_partner_shops', 'Partner Shops', app_path('sales/partner_shops.php'), 'stock_sales', 9),
         sidebar_setting_item('supplier_list', supplier_display_text('Suppliers'), app_path('suppliers/index.php'), 'suppliers', 101),
         sidebar_setting_item('purchase_create', 'Purchase', app_path('purchases/create.php'), 'suppliers', 102),
         sidebar_setting_item('purchases', 'Purchase List', app_path('purchases/index.php'), 'suppliers', 102),
-        sidebar_setting_item('supplier_due_payment', supplier_display_text('Supplier Due Payment'), app_path('suppliers/supplier_payment.php'), 'suppliers', 103),
+        // Inventory & Sales / Fashion Retail: Previous Due instead of Vendor Due Payment.
+        in_array($company_type !== '' ? $company_type : (string)($_SESSION['company_type'] ?? ''), ['Stock Product', 'Fashion house'], true)
+            ? sidebar_setting_item('supplier_previous_due', 'Previous Due', app_path('suppliers/opening_due_entry.php'), 'suppliers', 103)
+            : sidebar_setting_item('supplier_due_payment', supplier_display_text('Supplier Due Payment'), app_path('suppliers/supplier_payment.php'), 'suppliers', 103),
         sidebar_setting_item('lead_management', 'Lead Management', '', '', 110, '', $lead_management_visible),
         sidebar_setting_item('new_lead', 'New Lead', app_path('lead_management/index.php?filter=lead'), 'lead_management', 111),
         sidebar_setting_item('qualified_list', 'Qualified List', app_path('lead_management/index.php?filter=successful'), 'lead_management', 112),

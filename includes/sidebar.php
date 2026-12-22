@@ -469,6 +469,13 @@ $sidebar_show_company_service_charge = is_admin_user()
 
 // Every Suppliers/Vendors menu lists the due payment history after the due payment page.
 $sidebar_vendor_due_history_item = [['href' => app_path('suppliers/supplier_payment_history.php'), 'label' => 'Due Pay History']];
+// Inventory & Sales / Fashion Retail: Vendors → Previous Due replaces Vendor Due Payment and Due Pay
+// History (the history is reached from Reports → Vendor Due Report).
+$sidebar_vendor_previous_due = isset($conn) && $conn instanceof mysqli && !empty($_SESSION['user_id'])
+    && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true);
+$sidebar_vendor_pay_items = $sidebar_vendor_previous_due
+    ? [['href' => app_path('suppliers/opening_due_entry.php'), 'label' => 'Previous Due']]
+    : array_merge([['href' => app_path('suppliers/supplier_payment.php'), 'label' => supplier_display_text('Supplier Due Payment')]], $sidebar_vendor_due_history_item);
 
 // Inventory & Sales, Fashion retail and Restaurant & Cafe use the You2 Wallet customer
 // module, which has no custom form fields or customer portal login settings.
@@ -557,22 +564,6 @@ if(!$sidebar_has_saved_layout){
         'href' => app_path('sales/create_invoice_cashbox.php'),
         'parent' => 'stock_sales',
         'sort' => 1,
-        'section' => 'OPERATIONS',
-        'visible' => 0,
-    ];
-}
-// Without a saved layout, Multi Branch stock companies still start with Due Payment hidden.
-if(
-    !$sidebar_has_saved_layout
-    && isset($conn) && $conn instanceof mysqli
-    && sidebar_due_payment_hidden_by_default($conn, $sidebar_settings_user_id, $sidebar_settings_company_type)
-){
-    $sidebar_layout_items[] = [
-        'id' => 'stock_due',
-        'label' => 'Due Payment',
-        'href' => app_path('sales/receive_payment.php'),
-        'parent' => 'stock_sales',
-        'sort' => 6,
         'section' => 'OPERATIONS',
         'visible' => 0,
     ];
@@ -874,7 +865,7 @@ unset($_SESSION['company_switch_notice']);
                     }
                     if(products_module_enabled()){
                         if(manager_has_permission('products')) sidebar_tree('Products', 'fas fa-boxes', $sidebar_product_items);
-                        if(manager_has_permission('suppliers') && (restaurant_module_active() || stock_can_manage_warehouse($conn))) sidebar_tree(supplier_display_text('Suppliers'), 'fas fa-truck', array_merge([['href'=>app_path('suppliers/index.php'),'label'=>supplier_display_text('Suppliers')],['href'=>app_path('purchases/create.php'),'label'=>'Purchase'],['href'=>app_path('purchases/index.php'),'label'=>'Purchase List'],['href'=>app_path('purchases/purchase_return.php'),'label'=>'Purchase Return'],['href'=>app_path('suppliers/supplier_payment.php'),'label'=>supplier_display_text('Supplier Due Payment')]], $sidebar_vendor_due_history_item));
+                        if(manager_has_permission('suppliers') && (restaurant_module_active() || stock_can_manage_warehouse($conn))) sidebar_tree(supplier_display_text('Suppliers'), 'fas fa-truck', array_merge([['href'=>app_path('suppliers/index.php'),'label'=>supplier_display_text('Suppliers')],['href'=>app_path('purchases/create.php'),'label'=>'Purchase'],['href'=>app_path('purchases/index.php'),'label'=>'Purchase List'],['href'=>app_path('purchases/purchase_return.php'),'label'=>'Purchase Return']], $sidebar_vendor_pay_items));
                         if(!restaurant_module_active() && manager_has_permission('warehouse') && company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) sidebar_item(app_path('warehouse/index.php'), 'Main Warehouse', 'fas fa-warehouse', '', sidebar_warehouse_request_count($conn));
                         if(manager_has_permission('stock_live_report') && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true) && company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) sidebar_item(app_path('warehouse/live_report.php'), 'Stock Live Report', 'fas fa-chart-bar');
                         if(manager_has_permission('stock_sales')) {
@@ -896,8 +887,7 @@ unset($_SESSION['company_switch_notice']);
                             if (company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) {
                                 $stock_sales_items[] = ['href'=>app_path('sales/receive_stock.php'),'label'=>'Product Send/Receive','badge'=>$sidebar_stock_receive_pending_count];
                             }
-                            // Registered customers can clear their due from any branch.
-                            $stock_sales_items[] = ['href'=>app_path('sales/receive_payment.php'),'label'=>'Due Payment'];
+                            // No Due Payment menu: a customer's due is received from Previous Due (Pay), the Invoice List or the customer's ledger.
                             // Inventory & Sales: neighbouring shops products are brought from / given to.
                             if(partner_shop_enabled($conn, (int)$_SESSION['user_id'])) $stock_sales_items[] = ['href'=>app_path('sales/partner_shops.php'),'label'=>'Partner Shops'];
                             sidebar_tree('Sales', 'fas fa-cash-register', $stock_sales_items);
@@ -954,14 +944,14 @@ unset($_SESSION['company_switch_notice']);
                 if (!company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) {
                     $sidebar_sales_items[] = [
                         'href' => app_path('sales/opening_due_entry.php'),
-                        'label' => 'Previous Due Entry',
+                        'label' => 'Previous Due',
                     ];
                 } else {
                     // Under Multi Branch only the company admin enters customers' previous dues.
                     if (is_admin_user()) {
                         $sidebar_sales_items[] = [
                             'href' => app_path('sales/opening_due_entry.php'),
-                            'label' => 'Previous Due Entry',
+                            'label' => 'Previous Due',
                         ];
                     }
                     $sidebar_sales_items[] = [
@@ -970,11 +960,7 @@ unset($_SESSION['company_switch_notice']);
                         'badge' => $sidebar_stock_receive_pending_count,
                     ];
                 }
-                // Registered customers can clear their due from any branch.
-                $sidebar_sales_items[] = [
-                    'href' => app_path('sales/receive_payment.php'),
-                    'label' => 'Due Payment',
-                ];
+                // No Due Payment menu: a customer's due is received from Previous Due (Pay), the Invoice List or the customer's ledger.
                 if(partner_shop_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_sales_items[] = ['href'=>app_path('sales/partner_shops.php'),'label'=>'Partner Shops'];
                 sidebar_tree(
                     'Sales',
@@ -1134,11 +1120,7 @@ unset($_SESSION['company_switch_notice']);
                             'href' => app_path('purchases/purchase_return.php'),
                             'label' => 'Purchase Return',
                         ],
-                        [
-                            'href' => app_path('suppliers/supplier_payment.php'),
-                            'label' => supplier_display_text('Supplier Due Payment'),
-                        ],
-                    ], $sidebar_vendor_due_history_item)
+                    ], $sidebar_vendor_pay_items)
                 );
 
                 if(!restaurant_module_active() && company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) sidebar_item(app_path('warehouse/index.php'), 'Main Warehouse', 'fas fa-warehouse', '', sidebar_warehouse_request_count($conn));
@@ -1248,6 +1230,19 @@ unset($_SESSION['company_switch_notice']);
                 // Profit per Invoice: stock companies (it needs the purchase price of the goods sold). Last in the menu.
                 if(in_array(project_package_company_type($conn, (int)($_SESSION['user_id'] ?? 0)), ['Stock Product', 'Fashion house'], true)){
                     $sidebar_report_items[] = ['href' => app_path('reports/invoice_profit.php'), 'label' => 'Profit per Invoice', 'icon' => 'fas fa-file-invoice-dollar'];
+                }
+                // Previous Due Report: the full history of the Previous Due page (which shows the last 7). Same people as that page.
+                if(sales_module_enabled() && !is_agent_user() && (!company_multi_branch_enabled($conn, (int)($_SESSION['user_id'] ?? 0)) || is_admin_user())){
+                    $sidebar_report_items[] = ['href' => app_path('reports/previous_due_report.php'), 'label' => 'Customer Due Report', 'icon' => 'fas fa-history'];
+                }
+                // Vendor Due Report: vendors' Previous Due (Inventory & Sales / Fashion Retail), with its Payment History.
+                if($sidebar_vendor_previous_due && manager_has_permission('suppliers')){
+                    $sidebar_report_items[] = ['href' => app_path('reports/vendor_due_report.php'), 'label' => 'Vendor Due Report', 'icon' => 'fas fa-file-invoice-dollar'];
+                }
+                // Zero Stock Sales: when Sell at Zero Stock is on (Super Admin), or it was used before.
+                require_once __DIR__ . '/negative_stock_helper.php';
+                if(negative_stock_enabled($conn, (int)($_SESSION['user_id'] ?? 0)) || (in_array(project_package_company_type($conn, (int)($_SESSION['user_id'] ?? 0)), ['Stock Product', 'Fashion house'], true) && negative_stock_has_history($conn, (int)($_SESSION['user_id'] ?? 0)))){
+                    $sidebar_report_items[] = ['href' => app_path('reports/zero_stock_sales.php'), 'label' => 'Zero Stock Sales', 'icon' => 'fas fa-box-open'];
                 }
                 sidebar_tree('Reports', 'fas fa-chart-bar', $sidebar_report_items);
                 }

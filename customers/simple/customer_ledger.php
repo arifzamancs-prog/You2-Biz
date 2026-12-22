@@ -808,9 +808,13 @@ Total
 <?php if($show_purchase_history){ ?>
 <hr>
 
-<h4>
+<div class="d-flex justify-content-between align-items-center mb-2">
+<h4 class="mb-0">
     Purchased Products
 </h4>
+<?php // Prints only this list (the Print Ledger button prints the statement). ?>
+<a href="print_ledger.php?id=<?php echo (int)$customer_id; ?>&amp;products=1" target="_blank" class="btn btn-primary btn-sm"><i class="fas fa-print"></i> Print Products</a>
+</div>
 
 <table
 id="purchaseHistoryTable"

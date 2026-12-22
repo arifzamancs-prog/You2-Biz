@@ -7,6 +7,9 @@
  *   success inside the popup it reloads the list itself.
  * - Any other form is posted in the background: when the page answers with a redirect (saved),
  *   the list reloads; otherwise its answer (the form with the error) is shown in the popup.
+ * - onCreated (Create Invoice / Purchase "+ Add New"): the form is posted with modal_return=json;
+ *   a page that answers with JSON {ok, contact} has saved, the popup closes and onCreated(result)
+ *   runs instead of a reload.
  */
 (function () {
     'use strict';
@@ -44,12 +47,20 @@
             event.preventDefault();
             var data = new FormData(form);
             if (event.submitter && event.submitter.name) data.append(event.submitter.name, event.submitter.value);
+            var created = current && typeof current.onCreated === 'function' ? current.onCreated : null;
+            if (created) data.append('modal_return', 'json');
             var buttons = form.querySelectorAll('button[type="submit"], input[type="submit"]');
             buttons.forEach(function (button) { button.disabled = true; });
             var action = form.getAttribute('action');
             var target = action ? withModal(action) : withModal(current.url);
             fetch(target, {method: 'POST', body: data, credentials: 'same-origin'})
                 .then(function (response) {
+                    if (created && (response.headers.get('Content-Type') || '').indexOf('json') !== -1) {
+                        return response.json().then(function (result) {
+                            if (result && result.ok) { jQuery(modal).modal('hide'); created(result); return null; }
+                            return (result && result.html) || '<div class="alert alert-danger">' + String((result && result.message) || 'Could not save.') + '</div>';
+                        });
+                    }
                     // Saved: the create page sends the browser on (to the list).
                     if (response.redirected && response.url.indexOf('modal=1') === -1) {
                         window.location.reload();
