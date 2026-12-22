@@ -73,7 +73,9 @@ while ($result && ($row = mysqli_fetch_assoc($result))) { $i = $period_of($row['
 
 // Bill Active: the most companies with Bill Active up to then — Bill Reminder on, its bill started
 // by the end of the period (the count only grows within a period, so its end is its highest).
-$result = mysqli_query($conn, "SELECT COALESCE(bill_reminder_start_date, DATE(created_at)) d FROM users WHERE role='admin' AND COALESCE(bill_reminder_enabled,0)=1");
+// A first bill still to come (start date ahead) counts from today, so today matches the Bill
+// Active card.
+$result = mysqli_query($conn, "SELECT LEAST(COALESCE(bill_reminder_start_date, DATE(created_at)), CURDATE()) d FROM users WHERE role='admin' AND COALESCE(bill_reminder_enabled,0)=1");
 $bill_starts = [];
 while ($result && ($row = mysqli_fetch_assoc($result))) $bill_starts[] = (string)$row['d'];
 foreach ($periods as $i => $p) foreach ($bill_starts as $start) if ($start !== '' && $start <= $p[2]) $bill_active[$i]++;
