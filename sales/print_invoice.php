@@ -289,6 +289,8 @@ $print_items = array_values($print_items);
 // product's Sub Cat.) and the Code, right of Product.
 require_once '../includes/sale_by_model_helper.php';
 $print_brand_code = sale_by_model_enabled($conn, (int)$user_id);
+// The product's Model (Purchase Details) goes small under the Brand, as "[Model: ...]".
+$print_model_map = $print_brand_code ? sale_by_model_map($conn, (int)$user_id) : [];
 
 // "V1[2], V2[4]" under a joined product with variants ('' otherwise); the Code is not printed.
 function invoice_print_variant_line($item)
@@ -1565,7 +1567,7 @@ window.addEventListener('load', function () {
                 <?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><div style="font-size:85%;color:#000"><?= htmlspecialchars($iv_line); ?></div><?php } ?>
                 <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
             </td>
-            <?php if($print_brand_code){ ?><td><?= htmlspecialchars(trim((string)($item['sub_category'] ?? ''))); ?></td><td><?= htmlspecialchars(trim((string)($item['sku'] ?? ''))); ?></td><?php } ?>
+            <?php if($print_brand_code){ ?><td><?= htmlspecialchars(trim((string)($item['sub_category'] ?? ''))); ?><?php $ip_model = $print_model_map[(int)($item['product_id'] ?? 0)] ?? ''; if($ip_model !== ''){ ?><div style="font-size:80%;color:#000">[Model: <?= htmlspecialchars($ip_model); ?>]</div><?php } ?></td><td><?= htmlspecialchars(trim((string)($item['sku'] ?? ''))); ?></td><?php } ?>
             <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
             <td class="text-right">BDT <?= number_format($item['unit_price'],2); ?></td>
             <td class="text-right">BDT <?= number_format($item['total_price'],2); ?></td>
