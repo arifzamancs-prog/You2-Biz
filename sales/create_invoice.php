@@ -234,7 +234,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
     @media (min-width:768px){
         .cashbox-compact .cashbox-customer-row > [class*="col-md-"]{flex:0 0 25%;max-width:25%}
         /* Existing customer: the list and its "+ Add New Customer" button take two columns. */
-        .cashbox-compact .cashbox-customer-row > #existing_customer_div{flex:0 0 50%;max-width:50%}
+        .cashbox-compact .cashbox-customer-row > #existing_customer_div{flex:0 0 33.333%;max-width:33.333%}
     }
     /* Summary in the middle; Notes and the buttons to its right. */
     @media (min-width:992px){
@@ -342,7 +342,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                 </div>
 
                 <div
-                    class="col-md-6"
+                    class="col-md-4"
                     id="existing_customer_div"
                     style="display:none;">
 
@@ -584,7 +584,9 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                 .variant-choice-input:checked+span{font-weight:700;color:#0d6efd}
             </style>
 
-            <?= $barcode_scan_enabled ? barcode_scan_input_html() : ''; ?>
+            <?php // PO No. (optional) right of Scan barcode; printed under Phone when filled. ?>
+            <?php require_once '../includes/invoice_po_helper.php'; ?>
+            <?= $barcode_scan_enabled ? barcode_scan_input_html(invoice_po_input_html()) : '<div class="d-flex flex-wrap align-items-center">' . invoice_po_input_html() . '</div>'; ?>
             <?php if($compact_invoice_layout){ ?></div><?php } ?>
 
             <div class="table-responsive">

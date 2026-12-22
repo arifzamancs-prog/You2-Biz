@@ -27,6 +27,9 @@ $GLOBALS['wallet_list_include_cheque'] = true;
 
 $user_id = $_SESSION['user_id'];
 ensure_branch_accounting_columns($conn, $user_id);
+// PO No. (optional): its column is made before the transaction (ALTER TABLE would end it).
+require_once '../includes/invoice_po_helper.php';
+invoice_po_schema($conn);
 $branch_id = selected_branch_id($conn, true);
 // Exchange: this invoice is paid partly with products returned from an earlier invoice.
 $exchange_source_id = (int)($_POST['exchange_invoice_id'] ?? 0);
@@ -750,6 +753,9 @@ try{
 
     $invoice_id =
         mysqli_insert_id($conn);
+
+    // PO No. (optional) from the box right of Scan barcode.
+    if(invoice_po_clean($_POST['po_no'] ?? '') !== '') invoice_po_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_no']);
 
     // Made from a Delivery Challan or a Quotation: it is linked to this invoice (its no is the Ref).
     if((int)($_POST['from_challan_id'] ?? 0) > 0){

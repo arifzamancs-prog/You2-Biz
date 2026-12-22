@@ -1979,7 +1979,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
 <?php // Growth & billing charts: per day / week / month / year (super_admin/dashboard_chart_data.php). ?>
 <style>
-.sa-charts{--sa-s1:#257de0;--sa-s2:#f47230;--sa-s3:#00b894;--sa-s4:#f2a600;--sa-grid:#e9ecef;--sa-text2:#666}
+.sa-charts{--sa-s1:#257de0;--sa-s2:#f47230;--sa-s3:#00b894;--sa-s4:#f2a600;--sa-s5:#7c3aed;--sa-grid:#e9ecef;--sa-text2:#666}
 .sa-charts .sa-chart-box{position:relative;height:260px}
 .sa-charts .sa-range .btn{min-width:72px}
 .sa-charts .sa-chart-table{font-size:.82rem}
@@ -2010,7 +2010,7 @@ document.addEventListener('DOMContentLoaded', function () {
             </div>
         </div>
         <div id="sa-chart-table" class="table-responsive d-none"></div>
-        <small class="text-muted d-block">Created: companies that signed up. Online: the most companies online at the same time (recorded from today). Bill Active: the most companies with Bill Reminder on up to then. Bill Collected: companies whose bill was collected (approved payments); the right chart shows the amount.</small>
+        <small class="text-muted d-block">Created: companies that signed up. Login: companies that logged in or used the software in the period (each once; recorded from when daily activity started). Online: the most companies online at the same time (recorded from today). Bill Active: the most companies with Bill Reminder on up to then. Bill Collected: companies whose bill was collected (approved payments); the right chart shows the amount.</small>
     </div>
 </div>
 <script>
@@ -2020,6 +2020,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var color = function (name) { return css.getPropertyValue(name).trim(); };
     var series = [
         {key: 'new_companies', label: 'Created Companies (signup)', color: color('--sa-s1')},
+        {key: 'login_companies', label: 'Login (companies)', color: color('--sa-s5')},
         {key: 'active_companies', label: 'Online (max at once)', color: color('--sa-s2')},
         {key: 'bill_active', label: 'Bill Active', color: color('--sa-s3')},
         {key: 'bill_paid_from', label: 'Bill Collected (companies)', color: color('--sa-s4')}

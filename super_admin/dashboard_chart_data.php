@@ -44,13 +44,27 @@ $period_of = static function ($date) use ($periods) {
     return -1;
 };
 $zero = array_fill(0, count($periods), 0);
-$new = $zero; $active = $zero; $bill_active = $zero; $paid_from = $zero; $amount = $zero;
+$new = $zero; $login = $zero; $active = $zero; $bill_active = $zero; $paid_from = $zero; $amount = $zero;
 $f = mysqli_real_escape_string($conn, $from);
 $t = mysqli_real_escape_string($conn, $to);
 
 // New companies.
 $result = mysqli_query($conn, "SELECT DATE(created_at) d, COUNT(*) n FROM users WHERE role='admin' AND created_at >= '{$f}' AND created_at < DATE_ADD('{$t}', INTERVAL 1 DAY) GROUP BY DATE(created_at)");
 while ($result && ($row = mysqli_fetch_assoc($result))) { $i = $period_of($row['d']); if ($i >= 0) $new[$i] += (int)$row['n']; }
+
+// Login: companies that logged in / used the software in the period (each company once), from
+// the daily activity kept by the presence helper; today also counts the companies whose last
+// login or activity is today, as the Login today card does.
+online_presence_schema($conn);
+$login_sets = array_fill(0, count($periods), []);
+$result = mysqli_query($conn, "SELECT company_id c, activity_date d FROM company_daily_activity WHERE activity_date BETWEEN '{$f}' AND '{$t}'");
+while ($result && ($row = mysqli_fetch_assoc($result))) { $i = $period_of($row['d']); if ($i >= 0) $login_sets[$i][(int)$row['c']] = true; }
+$today_i = $period_of($today->format('Y-m-d'));
+if ($today_i >= 0) {
+    $result = mysqli_query($conn, "SELECT id FROM users WHERE role='admin' AND ((last_seen_at IS NOT NULL AND last_seen_at >= CURDATE()) OR (last_login IS NOT NULL AND last_login >= CURDATE()))");
+    while ($result && ($row = mysqli_fetch_assoc($result))) $login_sets[$today_i][(int)$row['id']] = true;
+}
+foreach ($login_sets as $i => $set) $login[$i] = count($set);
 
 // Online: the most companies online at the same time in the period (daily peaks, recorded as
 // companies use the software).
@@ -84,6 +98,7 @@ echo json_encode([
     'range' => $range,
     'labels' => array_column($periods, 0),
     'new_companies' => $new,
+    'login_companies' => $login,
     'active_companies' => $active,
     'bill_active' => $bill_active,
     'bill_paid_from' => $paid_from,

@@ -9,6 +9,7 @@ require_once '../includes/product_category_helper.php';
 require_once '../includes/pending_invoice_stock_helper.php';
 require_once '../includes/variant_split_helper.php';
 require_once '../includes/barcode_helper.php';
+require_once '../includes/product_purchase_details_helper.php';
 
 $user_id = (int)($_SESSION['user_id'] ?? 0);
 
@@ -109,6 +110,13 @@ function my_stock_show_photo($conn, $user_id)
     return project_package_company_type($conn, (int)$user_id) === 'Fashion house';
 }
 
+// Purchase Details shown (Product Settings): Model and Brand (the sub category) columns right of
+// Product, as on the Products list.
+function my_stock_model_brand_columns($conn, $user_id)
+{
+    return product_purchase_details_enabled() && product_form_option_enabled($conn, (int)$user_id, 'purchase_details');
+}
+
 // $offset / $limit: the part of the list to build (the page shows the first 50; the rest come in
 // the background, see the rows_offset part below). $meta gets ['total', 'next'].
 function my_stock_rows_html($conn, $user_id, $branch_id, $offset = 0, $limit = 50, &$meta = null)
@@ -160,6 +168,9 @@ function my_stock_rows_html($conn, $user_id, $branch_id, $offset = 0, $limit = 5
         array_map(fn($product) => ['product' => $product, 'variant' => '', 'position' => 0], $stock_rows)
     );
 
+    $show_model_brand = my_stock_model_brand_columns($conn, $user_id);
+    $stock_details = $show_model_brand ? product_purchase_details_map($conn, $user_id, array_column($stock_rows, 'id')) : [];
+
     ob_start();
     if ($stock_rows) { foreach ($stock_rows as $row) {
         $variant_stmt = mysqli_prepare($conn, "SELECT variant_name,COALESCE(SUM(remaining_quantity),0) AS quantity FROM stock_batches WHERE user_id=? AND product_id=? AND branch_id=? AND variant_name<>'' GROUP BY variant_name ORDER BY variant_name");
@@ -187,7 +198,8 @@ function my_stock_rows_html($conn, $user_id, $branch_id, $offset = 0, $limit = 5
         <tr data-stock-search="<?= htmlspecialchars(strtolower($row['product_name'] . ' ' . ($row['sku'] ?? '') . ' ' . implode(' ', $variants)), ENT_QUOTES, 'UTF-8'); ?>" data-category="<?= (int)$row['category_id']; ?>" data-sub-category="<?= htmlspecialchars((string)($row['sub_category'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
             <?php if ($show_photo) { $stock_photo_url = product_image_url($conn, $row['photo_path'] ?? ''); ?><td><button type="button" class="stock-photo-preview" data-photo-src="<?= htmlspecialchars($stock_photo_url); ?>" data-photo-alt="<?= htmlspecialchars((string)$row['product_name']); ?>" title="View photo" aria-label="View photo of <?= htmlspecialchars((string)$row['product_name']); ?>"><img src="<?= htmlspecialchars($stock_photo_url); ?>" alt="" style="width:38px;height:38px;object-fit:cover;border-radius:3px"></button></td><?php } ?>
             <td><?= htmlspecialchars($row['product_name']); ?><?php if ($variants) { ?><small class="d-block text-muted"><?= implode(' || ', $variants); ?></small><?php } ?></td>
-            <td><?= htmlspecialchars($row['sku'] ?? ''); ?></td>
+            <?php if ($show_model_brand) { ?><td class="my-stock-model"><?= htmlspecialchars(trim((string)($stock_details[(int)$row['id']]['model'] ?? '')) ?: '-'); ?></td><td class="my-stock-brand"><?= htmlspecialchars(trim((string)($row['sub_category'] ?? '')) ?: '-'); ?></td><?php } ?>
+            <td class="my-stock-code"><?= htmlspecialchars($row['sku'] ?? ''); ?></td>
             <?php $stock_barcode = $stock_barcodes[(int)$row['id']][''] ?? ''; ?>
             <td class="my-stock-barcode"><?php if ($stock_barcode !== '') { ?><span class="product-barcode-img" role="button" tabindex="0" data-barcode="<?= htmlspecialchars($stock_barcode, ENT_QUOTES, 'UTF-8'); ?>" data-product-id="<?= (int)$row['id']; ?>" data-product-name="<?= htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?>" title="<?= htmlspecialchars($stock_barcode, ENT_QUOTES, 'UTF-8'); ?> (click to print)" aria-label="Print barcode of <?= htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?>"><span class="d-none"><?= htmlspecialchars($stock_barcode); ?></span></span><?php } else { ?>-<?php } ?></td>
             <td><?= variant_split_cell_html(variant_split_candidate($conn, $user_id, (int)$row['id'], $branch_id), number_format((float)$row['on_hand'], 0), $row['product_name'], 'branch'); ?></td>
@@ -535,8 +547,10 @@ while ($stock_filter_used && ($stock_filter_row = mysqli_fetch_assoc($stock_filt
     <div class="card-header"><h3 class="card-title"><i class="fas fa-boxes mr-2"></i>My Stock — <?= htmlspecialchars($current_branch_label); ?></h3></div>
     <div class="card-body">
         <p class="text-muted">Only stock available in the current branch is shown here.</p>
-        <div class="table-responsive"><table class="table table-bordered table-striped mb-0" id="my-stock-table" data-rows-total="<?= (int)$stock_first_meta['total']; ?>" data-rows-next="<?= (int)$stock_first_meta['next']; ?>">
-            <thead><tr><?php if (my_stock_show_photo($conn, $user_id)) { ?><th>Photo</th><?php } ?><th>Product</th><th>Code</th><th class="my-stock-barcode">Barcode</th><th>On Hand</th><th>Reserved</th><th>Damaged</th><th>Available</th><th>Stock Cost</th><th>Purchase Price</th><th>Sale Value</th></tr></thead>
+        <?php // Model / Brand columns (Purchase Details shown): wider; Code then narrower, its text wrapping. ?>
+        <style>#my-stock-table.has-model-brand .my-stock-model,#my-stock-table.has-model-brand .my-stock-brand{min-width:130px}#my-stock-table.has-model-brand .my-stock-code{min-width:110px;max-width:130px;width:120px;word-break:break-all}</style>
+        <div class="table-responsive"><table class="table table-bordered table-striped mb-0<?= my_stock_model_brand_columns($conn, $user_id) ? ' has-model-brand' : ''; ?>" id="my-stock-table" data-rows-total="<?= (int)$stock_first_meta['total']; ?>" data-rows-next="<?= (int)$stock_first_meta['next']; ?>">
+            <thead><tr><?php if (my_stock_show_photo($conn, $user_id)) { ?><th>Photo</th><?php } ?><th>Product</th><?php if (my_stock_model_brand_columns($conn, $user_id)) { ?><th class="my-stock-model">Model</th><th class="my-stock-brand">Brand</th><?php } ?><th class="my-stock-code">Code</th><th class="my-stock-barcode">Barcode</th><th>On Hand</th><th>Reserved</th><th>Damaged</th><th>Available</th><th>Stock Cost</th><th>Purchase Price</th><th>Sale Value</th></tr></thead>
             <tbody id="my-stock-body"><?= $stock_first_rows; ?></tbody>
         </table></div>
     </div>

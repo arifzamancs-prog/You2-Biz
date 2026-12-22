@@ -1498,6 +1498,16 @@ window.addEventListener('load', function () {
                 <span class="label">Phone</span>
                 <span class="value"><?= htmlspecialchars((string)($invoice['phone'] ?? '')); ?></span>
             </div>
+            <?php
+            // PO No. typed on the invoice: under Phone, only when filled (a challan's own PO No is above).
+            require_once __DIR__ . '/../includes/invoice_po_helper.php';
+            $invoice_po_no = isset($bill_challan_lines['PO No']) ? '' : invoice_po_get($conn, $user_id, $invoice_id);
+            if($invoice_po_no !== ''){ ?>
+            <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_po_no'); ?>>
+                <span class="label">PO No.</span>
+                <span class="value"><?= htmlspecialchars($invoice_po_no); ?></span>
+            </div>
+            <?php } ?>
 
             <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_address'); ?>>
                 <span class="label">Address</span>

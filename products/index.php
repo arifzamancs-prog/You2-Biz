@@ -46,6 +46,26 @@ $stock_branch_id = $multi_branch
     ? stock_warehouse_id($conn, $user_id)
     : stock_head_office_id($conn, $user_id);
 $stock_filter = $stock_branch_id > 0 ? ' AND sb.branch_id=' . $stock_branch_id : '';
+// Multi Branch: a Branch filter beside Category / Sub Cat., All Branch by default. All Branch
+// shows one "All Branch Stock" column (every branch and the Main Warehouse); a branch shows
+// "{Branch} Stock". Single branch: the Stock column as before.
+// Purchase Details shown (Product Settings): Model and Brand (the sub category) columns right
+// of Product.
+$product_model_brand_columns = product_purchase_details_enabled() && product_form_option_enabled($conn, $user_id, 'purchase_details');
+$filter_branches = [];
+$filter_branch_id = 0;
+$stock_column_label = 'Stock';
+if ($multi_branch) {
+    $filter_branch_result = mysqli_query($conn, "SELECT id, branch_name FROM branches WHERE user_id=" . (int)$user_id . " AND status='active' ORDER BY is_head_office DESC, branch_name='Main Warehouse' DESC, branch_name ASC");
+    while ($filter_branch_result && ($filter_branch = mysqli_fetch_assoc($filter_branch_result))) {
+        $filter_branches[(int)$filter_branch['id']] = $filter_branch['branch_name'];
+    }
+    $filter_branch_id = max(0, (int)($_GET['branch_id'] ?? 0));
+    if (!isset($filter_branches[$filter_branch_id])) $filter_branch_id = 0;
+    $stock_branch_id = $filter_branch_id;
+    $stock_filter = $filter_branch_id > 0 ? ' AND sb.branch_id=' . $filter_branch_id : '';
+    $stock_column_label = $filter_branch_id > 0 ? $filter_branches[$filter_branch_id] . ' Stock' : 'All Branch Stock';
+}
 if (empty($_SESSION['product_delete_csrf'])) $_SESSION['product_delete_csrf'] = bin2hex(random_bytes(32));
 // The pencil beside Sale Price (AJAX, products/update_sale_price.php) for those who see Edit.
 $can_edit_sale_price = manager_can_modify() && stock_can_manage_warehouse($conn);
@@ -252,6 +272,15 @@ require_once '../includes/sidebar.php';
                     <option value="<?= htmlspecialchars($filter_sub); ?>" <?= $filter_sub === $filter_sub_category ? 'selected' : ''; ?>><?= htmlspecialchars($filter_sub); ?></option>
                 <?php } ?>
             </select>
+            <?php if ($multi_branch) { ?>
+                <label for="filter_branch" class="mr-1 mb-0 font-weight-normal">Branch</label>
+                <select id="filter_branch" name="branch_id" class="custom-select custom-select-sm mr-2" style="max-width:170px">
+                    <option value="">All Branch</option>
+                    <?php foreach ($filter_branches as $filter_id => $filter_name) { ?>
+                        <option value="<?= (int)$filter_id; ?>" <?= $filter_id === $filter_branch_id ? 'selected' : ''; ?>><?= htmlspecialchars($filter_name); ?></option>
+                    <?php } ?>
+                </select>
+            <?php } ?>
             <?php if ($filter_category_id > 0) { ?>
                 <a href="index.php" class="btn btn-sm btn-outline-secondary text-nowrap" title="Clear filter"><i class="fas fa-times mr-1"></i><?= $product_rows_total; ?> found</a>
             <?php } ?>
@@ -279,6 +308,9 @@ require_once '../includes/sidebar.php';
             #product-list .product-action-column{width:76px!important;min-width:76px!important;white-space:nowrap}
             #product-list.inventory-sales-product-list{table-layout:auto}
             #product-list .product-code-column{min-width:90px;white-space:nowrap}
+            /* Model / Brand columns (Purchase Details shown): wider; Code then narrower, its text wrapping. */
+            #product-list .product-model-column,#product-list .product-brand-column{min-width:130px}
+            #product-list.has-model-brand .product-code-column{min-width:110px;max-width:130px;width:120px;white-space:normal;word-break:break-all}
             #product-list.inventory-sales-product-list .inventory-product-column{min-width:200px}
             #product-list.inventory-sales-product-list .purchase-price-column{width:125px;min-width:125px;word-break:normal;overflow-wrap:normal}
             .product-photo-preview{padding:0;border:0;background:transparent;cursor:zoom-in;line-height:0}
@@ -287,7 +319,7 @@ require_once '../includes/sidebar.php';
         </style>
         <table
             id="product-list" data-rows-total="<?= (int)$product_rows_total; ?>" data-rows-next="<?= (int)$product_rows_next; ?>" data-csrf="<?= htmlspecialchars($_SESSION['product_delete_csrf']) ?>" data-stock-csrf="<?= htmlspecialchars(stock_csrf_token()) ?>"
-            class="table table-bordered table-striped<?= !$product_photos_enabled ? ' inventory-sales-product-list' : '' ?>">
+            class="table table-bordered table-striped<?= !$product_photos_enabled ? ' inventory-sales-product-list' : '' ?><?= $product_model_brand_columns ? ' has-model-brand' : '' ?>">
 
             <thead>
 
@@ -295,20 +327,18 @@ require_once '../includes/sidebar.php';
 
                 <?php if($product_photos_enabled){ ?><th class="photo-column">Photo</th><?php } ?>
                 <th class="product-name-column<?= !$product_photos_enabled ? ' inventory-product-column' : '' ?>">Product</th>
+                <?php if($product_model_brand_columns){ ?>
+                    <th class="product-model-column">Model</th>
+                    <th class="product-brand-column">Brand</th>
+                <?php } ?>
                 <th class="product-code-column">Code</th>
                 <th class="product-barcode-column">Barcode</th>
                 <th class="purchase-price-column">Purchase Price</th>
                 <th class="sale-price-column">Sale Price</th>
-                <?php if($multi_branch){ ?>
-                    <th class="branch-stock-column">Branch Stock</th>
-                <?php } ?>
                 <?php if($show_expired_on){ ?>
                     <th>Expiry on</th>
                 <?php } ?>
-                <th><?= $multi_branch ? 'Warehouse Stock' : 'Stock'; ?></th>
-                <?php if($multi_branch){ ?>
-                    <th class="all-branch-stock-column"><?= $is_fashion_house ? 'All Branch Stock' : 'Total Stock'; ?></th>
-                <?php } ?>
+                <th class="all-branch-stock-column" data-filter-head="stock"><?= htmlspecialchars($stock_column_label); ?></th>
                 <th>Status</th>
                 <?php if(manager_can_modify() && stock_can_manage_warehouse($conn)){ ?>
                     <th class="product-action-column">Action</th>

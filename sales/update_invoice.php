@@ -43,6 +43,9 @@ $invoice_warranty_enabled = invoice_warranty_prepare($conn);
 ensure_wallet_splits_table($conn);
 ensure_cheque_tables($conn);
 
+// PO No. (optional): its column is made before the transaction (ALTER TABLE would end it).
+require_once '../includes/invoice_po_helper.php';
+invoice_po_schema($conn);
 mysqli_begin_transaction($conn);
 
 try{
@@ -392,6 +395,8 @@ mysqli_query(
     UPDATE INVOICE
     ==========================================
     */
+
+if(isset($_POST['po_no'])) invoice_po_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_no']);
 
 $sql = "UPDATE invoices SET
 

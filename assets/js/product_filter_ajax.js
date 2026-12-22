@@ -1,8 +1,8 @@
 /*
  * Category / Sub Cat. filter without a page reload.
  * productFilterAjax(formId, tableId): on a change the same page is fetched with the new
- * filter, and only the table rows and the filter itself (sub category list, "found" count)
- * are replaced. The address bar keeps the filter, so a refresh shows the same list.
+ * filter, and only the table rows, the filter itself (sub category list, "found" count) and
+ * headings marked data-filter-head are replaced. The address bar keeps the filter, so a refresh shows the same list.
  */
 (function () {
     window.productFilterAjax = function (formId, tableId) {
@@ -32,6 +32,11 @@
                     var newTable = doc.getElementById(tableId);
                     if (!newForm || !newTable) throw new Error('Filter result not found');
                     form.innerHTML = newForm.innerHTML;
+                    // Column headings that follow the filter (Branch: "All Branch Stock" / "{Branch} Stock").
+                    Array.prototype.forEach.call(newTable.querySelectorAll('[data-filter-head]'), function (head) {
+                        var mine = document.querySelector('#' + tableId + ' [data-filter-head="' + head.getAttribute('data-filter-head') + '"]');
+                        if (mine) mine.textContent = head.textContent;
+                    });
                     var rows = Array.prototype.map.call(newTable.querySelectorAll('tbody > tr'), function (row) {
                         return document.importNode(row, true);
                     });

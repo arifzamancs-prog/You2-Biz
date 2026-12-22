@@ -140,11 +140,13 @@ function product_purchase_details_map($conn, $user_id, array $product_ids)
 // Small lines under the purchase price on the Products list, in the form's order: "Origin: …",
 // "Model: …", "SH Cost: …", "Weight: …", "RMB: 12.5", "USD: …" — only the ones written (BDT is the
 // price shown above them).
-function product_purchase_details_list_html($row)
+// $skip: keys shown elsewhere (the Model column).
+function product_purchase_details_list_html($row, array $skip = [])
 {
     if (!$row) return '';
     $lines = [];
     foreach (['origin' => 'Origin', 'model' => 'Model', 'sh_cost' => 'SH Cost', 'weight' => 'Weight', 'rmb' => 'RMB', 'usd' => 'USD'] as $key => $label) {
+        if (in_array($key, $skip, true)) continue;
         if (!isset($row[$key]) || $row[$key] === null || $row[$key] === '') continue;
         if (in_array($key, product_purchase_details_text_fields(), true)) {
             $lines[] = '<div>' . htmlspecialchars($label) . ': ' . htmlspecialchars((string)$row[$key]) . '</div>';

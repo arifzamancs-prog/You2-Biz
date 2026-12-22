@@ -8,14 +8,16 @@
 
             <?php
             $product_has_transactions = product_has_transactions($conn, (int)$row['id'], $user_id);
+            // Stock of each variant in the place shown: one branch, or every branch (All Branch,
+            // Multi Branch) when $stock_branch_id is 0.
             $variant_stock_stmt = mysqli_prepare(
                 $conn,
                 'SELECT variant_name, COALESCE(SUM(remaining_quantity),0) AS quantity
                  FROM stock_batches
-                 WHERE product_id=? AND user_id=? AND branch_id=? AND variant_name<>\'\'
+                 WHERE product_id=? AND user_id=? AND (?=0 OR branch_id=?) AND variant_name<>\'\'
                  GROUP BY variant_name ORDER BY variant_name'
             );
-            mysqli_stmt_bind_param($variant_stock_stmt, 'iii', $row['id'], $user_id, $stock_branch_id);
+            mysqli_stmt_bind_param($variant_stock_stmt, 'iiii', $row['id'], $user_id, $stock_branch_id, $stock_branch_id);
             mysqli_stmt_execute($variant_stock_stmt);
             $variant_stocks = mysqli_stmt_get_result($variant_stock_stmt);
             $variant_quantities = [];
@@ -23,26 +25,6 @@
                 $variant_quantities[$variant_stock['variant_name']] = $variant_stock['quantity'];
             }
             mysqli_stmt_close($variant_stock_stmt);
-            $total_variant_quantities = [];
-
-            if($multi_branch){
-                $total_variant_stock_stmt = mysqli_prepare(
-                    $conn,
-                    'SELECT variant_name, COALESCE(SUM(remaining_quantity),0) AS quantity
-                     FROM stock_batches
-                     WHERE product_id=? AND user_id=? AND variant_name<>\'\'
-                     GROUP BY variant_name'
-                );
-                mysqli_stmt_bind_param($total_variant_stock_stmt, 'ii', $row['id'], $user_id);
-                mysqli_stmt_execute($total_variant_stock_stmt);
-                $total_variant_stocks = mysqli_stmt_get_result($total_variant_stock_stmt);
-
-                while($total_variant_stock = mysqli_fetch_assoc($total_variant_stocks)){
-                    $total_variant_quantities[$total_variant_stock['variant_name']] = $total_variant_stock['quantity'];
-                }
-
-                mysqli_stmt_close($total_variant_stock_stmt);
-            }
             ?>
 
             <tr>
@@ -52,6 +34,10 @@
                     <?= htmlspecialchars($row['product_name']); ?>
                 </td>
 
+                <?php if($product_model_brand_columns){ ?>
+                    <td class="product-model-column"><?= htmlspecialchars(trim((string)($product_purchase_details[(int)$row['id']]['model'] ?? '')) ?: '-'); ?></td>
+                    <td class="product-brand-column"><?= htmlspecialchars(trim((string)($row['product_sub_category'] ?? '')) ?: '-'); ?></td>
+                <?php } ?>
                 <td class="product-code-column"><?= trim((string)$row['sku']) !== '' ? htmlspecialchars($row['sku']) : '-'; ?></td>
 
                 <?php $product_barcode = $product_barcodes[(int)$row['id']][''] ?? ''; ?>
@@ -65,7 +51,7 @@
 
                 <td class="purchase-price-column">
                     BDT <?= number_format($row['purchase_price'],2); ?>
-                    <?= product_purchase_details_list_html($product_purchase_details[(int)$row['id']] ?? null); ?>
+                    <?= product_purchase_details_list_html($product_purchase_details[(int)$row['id']] ?? null, $product_model_brand_columns ? ['model'] : []); ?>
                 </td>
 
                 <td class="sale-price-column">
@@ -73,35 +59,12 @@
                     <?php if($can_edit_sale_price){ ?><button type="button" class="btn btn-link btn-sm p-0 ml-1 product-price-edit" data-id="<?= (int)$row['id']; ?>" data-price="<?= htmlspecialchars(number_format((float)$row['sale_price'], 2, '.', '')); ?>" title="Change sale price" aria-label="Change sale price of <?= htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?>"><i class="fas fa-pen"></i></button><?php } ?>
                 </td>
 
-                <?php if($multi_branch){ ?>
-                    <?php // Branch Stock: every branch except the Main Warehouse (Total Stock − Warehouse Stock). ?>
-                    <td class="branch-stock-column">
-                        <?php if($row['category_type'] === 'non_stock'){ ?>
-                            Not tracked
-                        <?php }else{ ?>
-                            <?= number_format(max(0, (float)$row['total_stock'] - (float)$row['current_stock']), 0); ?>
-                            <?php
-                            $branch_variant_parts = [];
-                            $branch_variant_order = $variants_enabled
-                                ? array_unique(array_merge(product_variant_names($conn, (int)$row['id'], $user_id), array_keys($total_variant_quantities)))
-                                : [];
-                            foreach($branch_variant_order as $variant_name){
-                                $branch_quantity = (float)($total_variant_quantities[$variant_name] ?? 0) - (float)($variant_quantities[$variant_name] ?? 0);
-                                if($branch_quantity > 0){
-                                    $branch_variant_parts[] = htmlspecialchars($variant_name) . ': ' . number_format($branch_quantity, 0);
-                                }
-                            }
-                            ?>
-                            <?php if($branch_variant_parts){ ?><small class="d-block text-muted"><?= implode(' || ', $branch_variant_parts); ?></small><?php } ?>
-                        <?php } ?>
-                    </td>
-                <?php } ?>
-
                 <?php if($show_expired_on){ ?>
                     <td><?= htmlspecialchars(app_date($row['expired_on'] ?? '')); ?></td>
                 <?php } ?>
 
-                <td>
+                <?php // Stock: of the place chosen (Multi Branch: All Branch or one branch). ?>
+                <td class="all-branch-stock-column">
                     <?= $row['category_type'] === 'non_stock' ? 'Not tracked' : number_format($row['current_stock'], 0); ?>
                     <?php
                     $variant_order = $variants_enabled
@@ -117,27 +80,6 @@
                     <?php if($variant_parts){ ?><small class="d-block text-muted"><?= implode(' || ', $variant_parts); ?></small><?php } ?>
                 </td>
 
-                <?php if($multi_branch){ ?>
-                    <td class="all-branch-stock-column">
-                        <?= $row['category_type'] === 'non_stock' ? 'Not tracked' : number_format($row['total_stock'], 0); ?>
-                        <?php
-                        $total_variant_order = $variants_enabled
-                            ? array_unique(array_merge(
-                                product_variant_names($conn, (int)$row['id'], $user_id),
-                                array_keys($total_variant_quantities)
-                            ))
-                            : [];
-                        $total_variant_parts = [];
-                        foreach($total_variant_order as $variant_name){
-                            if(array_key_exists($variant_name, $total_variant_quantities)){
-                                $total_variant_parts[] = htmlspecialchars($variant_name) . ': '
-                                    . number_format($total_variant_quantities[$variant_name], 0);
-                            }
-                        }
-                        ?>
-                        <?php if($total_variant_parts){ ?><small class="d-block text-muted"><?= implode(' || ', $total_variant_parts); ?></small><?php } ?>
-                    </td>
-                <?php } ?>
 
                 <td>
 
