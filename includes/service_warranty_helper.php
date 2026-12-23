@@ -339,6 +339,8 @@ function sw_post_invoice($conn, $user_id, $branch_id, array $o)
     $advance_used = sw_money($o['advance_used'] ?? 0);
     $wallet_id = (int)($o['wallet_id'] ?? 0);
     $note = (string)($o['note'] ?? '');
+    // allow_negative: Sell at Zero Stock applies (Wholesale Distribution settlement); off for service.
+    $allow_negative = !empty($o['allow_negative']);
 
     // Monthly invoice limit of the subscription.
     $limit = mysqli_fetch_assoc(mysqli_query($conn, "SELECT max_invoices_monthly, (SELECT COUNT(*) FROM invoices WHERE user_id=users.id AND MONTH(invoice_date)=MONTH(CURDATE()) AND YEAR(invoice_date)=YEAR(CURDATE())) AS invoice_count FROM users WHERE id={$user_id}"));
@@ -369,7 +371,8 @@ function sw_post_invoice($conn, $user_id, $branch_id, array $o)
         if (!$snapshot) {
             throw new RuntimeException('Product not found.');
         }
-        if ($snapshot['is_stock_product'] && $qty > (float)$snapshot['available_stock'] + 0.0001) {
+        if ($snapshot['is_stock_product'] && $qty > (float)$snapshot['available_stock'] + 0.0001
+            && !($allow_negative && function_exists('negative_stock_product_allowed') && negative_stock_product_allowed($conn, $user_id, (int)$product_id))) {
             throw new RuntimeException('Not enough stock for ' . $snapshot['product_name'] . ($variant !== '' ? ' (' . $variant . ')' : '') . '. Available: ' . (float)$snapshot['available_stock'] . ', needed: ' . $qty . '.');
         }
     }
@@ -426,7 +429,7 @@ function sw_post_invoice($conn, $user_id, $branch_id, array $o)
         $txn_stmt = mysqli_prepare($conn, "INSERT INTO stock_transactions (user_id, product_id, transaction_type, quantity, note, txn_date, reference_no) VALUES (?,?,'stock_out',?,?,CURDATE(),?)");
         mysqli_stmt_bind_param($txn_stmt, 'iiiss', $user_id, $product_id, $qty, $txn_note, $invoice_no);
         mysqli_stmt_execute($txn_stmt);
-        $allocation = fifo_inventory_allocate_sale($conn, $user_id, $invoice_item_id, $product_id, $qty, $variant);
+        $allocation = fifo_inventory_allocate_sale($conn, $user_id, $invoice_item_id, $product_id, $qty, $variant, $allow_negative);
         if (empty($allocation['success'])) {
             throw new RuntimeException($allocation['error'] ?? 'Stock allocation failed.');
         }

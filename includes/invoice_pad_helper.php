@@ -13,7 +13,8 @@ require_once __DIR__ . '/pad_print_helper.php';
 
 const INVOICE_PAD_MAX_OBJECTS = 10;
 // partner: the Partner Ledger print (its shared link shows the same settings).
-const INVOICE_PAD_KINDS = ['invoice', 'quotation', 'challan', 'purchase', 'partner'];
+// distribution: the Wholesale Distribution sheet print (Daily Work Report).
+const INVOICE_PAD_KINDS = ['invoice', 'quotation', 'challan', 'purchase', 'partner', 'distribution'];
 
 function invoice_pad_kind($kind)
 {

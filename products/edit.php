@@ -25,6 +25,7 @@ if ($show_warranty) product_warranty_schema($conn);
 require_once '../includes/product_serial_helper.php';
 require_once '../includes/product_purchase_details_helper.php';
 require_once '../includes/product_hide_helper.php';
+require_once '../includes/route_sales_helper.php';
 product_hide_schema($conn);
 $show_serial = product_serial_schema($conn);
 
@@ -298,6 +299,11 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     }
 
     if($stock_saved){
+        // Route Sales: the package size (pieces per carton).
+        if(route_sales_enabled($conn, (int)$user_id)){
+            $package_size = max(0, (int)($_POST['package_size'] ?? 0));
+            mysqli_query($conn, 'UPDATE products SET package_size=' . ($package_size > 0 ? $package_size : 'NULL') . ' WHERE id=' . (int)$id . ' AND user_id=' . (int)$user_id);
+        }
         mysqli_commit($conn);
         // E-shop variant photos (only when the e-shop is active).
         if($variant_photos_enabled){
@@ -442,6 +448,11 @@ require_once '../includes/sidebar.php';
                         <input type="number" step="0.01" name="sale_price" class="form-control" value="<?= $product['sale_price']; ?>">
                     </div>
                 </div>
+
+                <?php // Route Sales: pieces in one carton (quantities then show as Ctn + Pcs). ?>
+                <?php if(route_sales_enabled($conn, (int)$user_id)){ ?>
+                <div class="col-md-4"><div class="form-group"><label>Package Size <small class="text-muted">(pcs per carton)</small></label><input type="number" min="0" step="1" name="package_size" class="form-control" value="<?= (int)($product['package_size'] ?? 0) ?: ''; ?>" placeholder="e.g. 24"></div></div>
+                <?php } ?>
 
                 <?php if($show_expired_on){ ?>
                 <div class="col-md-4">

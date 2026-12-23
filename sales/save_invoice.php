@@ -34,6 +34,17 @@ invoice_po_schema($conn);
 require_once '../includes/custom_doc_no_helper.php';
 custom_doc_no_schema($conn);
 $branch_id = selected_branch_id($conn, true);
+// Route Sales: an invoice made from a route sheet (Add Invoice) belongs to that open sheet of
+// this branch; its goods come out of what the SR took (not reserved against itself).
+require_once '../includes/route_sales_helper.php';
+$route_sheet_id = (int)($_POST['route_sheet_id'] ?? 0);
+if($route_sheet_id > 0){
+    $route_sheet_row = route_sales_enabled($conn, (int)$_SESSION['user_id']) ? route_sheet_get($conn, (int)$_SESSION['user_id'], $route_sheet_id) : null;
+    if(!$route_sheet_row || $route_sheet_row['status'] !== 'open' || (int)$route_sheet_row['branch_id'] !== (int)$branch_id){
+        $route_sheet_id = 0;
+    }
+    $GLOBALS['route_sheet_current'] = $route_sheet_id;
+}
 // Exchange: this invoice is paid partly with products returned from an earlier invoice.
 $exchange_source_id = (int)($_POST['exchange_invoice_id'] ?? 0);
 
@@ -774,6 +785,10 @@ try{
 
     $invoice_id =
         mysqli_insert_id($conn);
+
+    if($route_sheet_id > 0){
+        mysqli_query($conn, 'UPDATE invoices SET route_sheet_id=' . (int)$route_sheet_id . ' WHERE id=' . (int)$invoice_id . ' AND user_id=' . (int)$user_id);
+    }
 
     // PO No. (optional) from the box right of Scan barcode.
     if(!empty($invoice_no_is_custom)) mysqli_query($conn, 'UPDATE invoices SET custom_bill_no=1 WHERE id=' . (int)$invoice_id . ' AND user_id=' . (int)$user_id);

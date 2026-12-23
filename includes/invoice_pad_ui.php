@@ -34,7 +34,7 @@ function invoice_pad_ui($conn, $company_id, $kind, $allowed, array $plain_box, a
     if ($editable && empty($_SESSION['invoice_pad_csrf'])) $_SESSION['invoice_pad_csrf'] = bin2hex(random_bytes(32));
     return [
         'kind' => $kind,
-        'label' => ['invoice' => 'Invoice', 'quotation' => 'Quotation', 'challan' => 'Challan', 'purchase' => 'Purchase', 'partner' => 'Ledger'][$kind],
+        'label' => ['invoice' => 'Invoice', 'quotation' => 'Quotation', 'challan' => 'Challan', 'purchase' => 'Purchase', 'partner' => 'Ledger', 'distribution' => 'Sheet'][$kind],
         'company_id' => (int)$company_id,
         'pad' => $pad,
         'image' => $image,

@@ -5,6 +5,12 @@ require_once '../includes/db.php';
 require_once '../includes/pending_invoice_stock_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/negative_stock_helper.php';
+require_once '../includes/route_sales_helper.php';
+// Route Sales: a line on a route sheet's invoice sells what the SR took (not reserved against it).
+if((int)($_POST['route_sheet_id'] ?? 0) > 0 && route_sales_enabled($conn, (int)$_SESSION['user_id'])){
+    $stock_route_sheet = route_sheet_get($conn, (int)$_SESSION['user_id'], (int)$_POST['route_sheet_id']);
+    if($stock_route_sheet && $stock_route_sheet['status'] === 'open') $GLOBALS['route_sheet_current'] = (int)$stock_route_sheet['id'];
+}
 
 header('Content-Type: application/json');
 

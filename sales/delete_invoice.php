@@ -21,6 +21,9 @@ ensure_invoice_posting_columns($conn);
 ensure_fifo_inventory_tables($conn);
 
 $invoice_id = (int)($_GET['id'] ?? 0);
+// Route Sales: a settled sheet's invoices stay as settled.
+require_once '../includes/route_sales_helper.php';
+if(($route_lock = route_sales_invoice_lock_message($conn, (int)$_SESSION['user_id'], $invoice_id)) !== ''){ header('Location: invoice_list.php?error=' . urlencode($route_lock)); exit; }
 require_branch_record_access($conn, 'invoices', $invoice_id, 'invoice_list.php');
 
 if($invoice_id <= 0){

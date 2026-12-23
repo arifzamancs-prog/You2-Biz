@@ -5,6 +5,7 @@ require_once '../includes/db.php';
 require_once '../includes/product_expiry_helper.php';
 require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/product_category_helper.php';
+require_once '../includes/route_sales_helper.php';
 require_once '../includes/product_image_helper.php';
 
 $user_id = $_SESSION['user_id'];
@@ -272,6 +273,11 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
             $message = $serial_error !== '' ? $serial_error : "Product opening stock batch could not be saved.";
             $message_type = "danger";
         }else{
+            // Route Sales: the package size (pieces per carton).
+            if(route_sales_enabled($conn, (int)$user_id)){
+                $package_size = max(0, (int)($_POST['package_size'] ?? 0));
+                mysqli_query($conn, 'UPDATE products SET package_size=' . ($package_size > 0 ? $package_size : 'NULL') . ' WHERE id=' . (int)$product_id . ' AND user_id=' . (int)$user_id);
+            }
             mysqli_commit($conn);
             // E-shop variant photos (only when the e-shop is active).
             $variant_photo_error = $variant_photos_enabled ? eshop_variant_images_save($conn, (int)$user_id, $product_id, eshop_variant_files_slice('variant_photo')) : '';
@@ -508,6 +514,11 @@ if (!$modal_form) {
                     </div>
 
                 </div>
+
+                <?php // Route Sales: pieces in one carton (quantities then show as Ctn + Pcs). ?>
+                <?php if(route_sales_enabled($conn, (int)$user_id)){ ?>
+                <div class="col-md-4"><div class="form-group"><label>Package Size <small class="text-muted">(pcs per carton)</small></label><input type="number" min="0" step="1" name="package_size" class="form-control" value="<?= htmlspecialchars((string)($form_data['package_size'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" placeholder="e.g. 24"></div></div>
+                <?php } ?>
 
                 <?php if($show_expired_on){ ?>
                 <div class="col-md-4">

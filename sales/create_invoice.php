@@ -33,6 +33,14 @@ $table_system_is_enabled = table_system_enabled($conn, $user_id);
 $restaurant_invoice_reference_type = $table_system_is_enabled ? restaurant_invoice_reference_type($conn, $user_id) : 'staff';
 $restaurant_invoice_reference_enabled = $table_system_is_enabled && restaurant_invoice_reference_enabled($conn, $user_id);
 
+// Route Sales: "Add Invoice" on a route sheet (?route_sheet=ID): the invoice is for that open sheet.
+require_once '../includes/route_sales_helper.php';
+$invoice_route_sheet = null;
+if((int)($_GET['route_sheet'] ?? 0) > 0 && route_sales_enabled($conn, (int)$_SESSION['user_id'])){
+    $invoice_route_sheet = route_sheet_get($conn, (int)$_SESSION['user_id'], (int)$_GET['route_sheet']);
+    if(!$invoice_route_sheet || $invoice_route_sheet['status'] !== 'open' || (int)$invoice_route_sheet['branch_id'] !== (int)selected_branch_id($conn, true)) $invoice_route_sheet = null;
+    if($invoice_route_sheet) $GLOBALS['route_sheet_current'] = (int)$invoice_route_sheet['id'];
+}
 $pay_customer_id = isset($_GET['pay_customer_id'])
     ? (int)$_GET['pay_customer_id']
     : 0;
@@ -306,9 +314,16 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
             </div>
         <?php } ?>
 
+        <?php if($invoice_route_sheet){ ?>
+        <div class="alert alert-info d-flex flex-wrap align-items-center py-2" style="gap:.5rem">
+            <span><i class="fas fa-truck mr-1"></i>Invoice for Distribution Sheet <strong><?= htmlspecialchars($invoice_route_sheet['sheet_no']); ?></strong> — SR: <?= htmlspecialchars((string)$invoice_route_sheet['sr_name']); ?><?= trim((string)$invoice_route_sheet['route_name']) !== '' ? ' — Route: ' . htmlspecialchars($invoice_route_sheet['route_name']) : ''; ?>. A line at price 0 is a free item.</span>
+            <a class="btn btn-sm btn-light ml-auto" href="route_sheet.php?id=<?= (int)$invoice_route_sheet['id']; ?>"><i class="fas fa-arrow-left mr-1"></i>Back to sheet</a>
+        </div>
+        <?php } ?>
         <form
             method="post"
             action="save_invoice.php">
+            <?php if($invoice_route_sheet){ ?><input type="hidden" name="route_sheet_id" value="<?= (int)$invoice_route_sheet['id']; ?>"><?php } ?>
 
             <!-- Customer Section -->
 
@@ -2210,6 +2225,7 @@ document.addEventListener("DOMContentLoaded", function(){
     . ($partner_shop_on ? partner_bring_invoice_script() : '');
 ?>
 <?= invoice_warranty_script($conn, (int)$user_id); ?>
+<?php if($invoice_route_sheet) $page_script = ($page_script ?? '') . '<script>jQuery.ajaxPrefilter(function(o){ if(String(o.url||"").indexOf("get_product.php") !== -1){ o.data = (o.data ? o.data + "&" : "") + "route_sheet_id=' . (int)$invoice_route_sheet['id'] . '"; } });</script>'; ?>
 <?php if($invoice_quick_customer !== '') $page_script = ($page_script ?? '') . quick_add_contact_script('customer', 'select.customer-select', ['data-customer-balance' => '0.00', 'data-customer-previous-due' => '0.00']); ?>
 
 <?php

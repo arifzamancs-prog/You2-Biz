@@ -28,6 +28,7 @@ require_once '../includes/lead_management_helper.php';
 require_once '../includes/bill_reminder_helper.php';
 require_once '../includes/partner_shop_flag_helper.php';
 require_once '../includes/negative_stock_helper.php';
+require_once '../includes/route_sales_helper.php';
 require_once '../includes/ledger_document_helper.php';
 require_once '../includes/branch_helper.php';
 
@@ -40,6 +41,7 @@ if(empty($_SESSION['eshop_csrf'])) $_SESSION['eshop_csrf'] = bin2hex(random_byte
 ensure_multi_branch_column($conn);
 ensure_partner_shop_flag_column($conn);
 ensure_negative_stock_column($conn);
+route_sales_schema($conn);
 // Ledger Documents: checked here every time (not cached), as the company list reads the column.
 $ld_column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'ledger_documents_enabled'");
 if ($ld_column && mysqli_num_rows($ld_column) === 0) {
@@ -642,6 +644,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             super_admin_flash_and_redirect('Unable to update Partner Shop.', 'danger');
         }
         super_admin_flash_and_redirect('Partner Shop is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
+    // Route Sales (wholesale van / route sheets): off by default; Inventory & Sales only.
+    if ($form_action === 'update_route_sales') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['route_sales_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Wholesale Distribution status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $type_row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT company_type FROM users WHERE id=" . (int)$company_id . " AND role='admin' LIMIT 1"));
+        if (!$type_row) super_admin_flash_and_redirect('Company not found.', 'danger');
+        if ($enabled && normalize_company_type($type_row['company_type'] ?? '') !== 'Stock Product') {
+            super_admin_flash_and_redirect('Wholesale Distribution is only for Inventory & Sales companies.', 'danger');
+        }
+        mysqli_query($conn, 'UPDATE users SET route_sales_enabled=' . $enabled . ' WHERE id=' . (int)$company_id . " AND role='admin' LIMIT 1");
+        super_admin_flash_and_redirect('Wholesale Distribution is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
     // Sell at Zero Stock: off by default; only an Inventory & Sales or Fashion Retail company can have it on.
@@ -1460,7 +1481,8 @@ $sa_list = [
     'br' => in_array((string)($_GET['br'] ?? ''), ['0', '1'], true) ? (string)$_GET['br'] : '',
     'eshop' => in_array((string)($_GET['eshop'] ?? ''), ['0', '1'], true) ? (string)$_GET['eshop'] : '',
     'q' => trim((string)($_GET['q'] ?? '')),
-    'per' => in_array((int)($_GET['per'] ?? 0), [1, 3, 10, 25, 50, 100], true) ? (int)$_GET['per'] : 1, // 1 company at first (fast page); Show changes it
+    // One company at first (fast page); a search shows its results (25 a page). No Show option.
+    'per' => trim((string)($_GET['q'] ?? '')) !== '' ? 25 : 1,
     'pg' => max(1, (int)($_GET['pg'] ?? 1)),
 ];
 $sa_eshop_join = '';
@@ -1519,7 +1541,7 @@ $sa_ids_sql = $sa_page_ids ? implode(',', $sa_page_ids) : '0';
 $sa_list_url = function(array $change) use ($sa_list){
     $params = array_merge($sa_list, $change);
     $query = [];
-    foreach(['card' => 'all', 'type' => '', 'mb' => '', 'br' => '', 'eshop' => '', 'q' => '', 'per' => 1, 'pg' => 1] as $key => $default){
+    foreach(['card' => 'all', 'type' => '', 'mb' => '', 'br' => '', 'eshop' => '', 'q' => '', 'pg' => 1] as $key => $default){
         if((string)$params[$key] !== (string)$default) $query[$key] = $params[$key];
     }
     return app_path('super_admin/index.php') . ($query ? '?' . http_build_query($query) : '');
@@ -1532,6 +1554,7 @@ $sql = "SELECT
             u.multi_branch_enabled,
             u.partner_shop_enabled,
             u.negative_stock_enabled,
+            u.route_sales_enabled,
             u.ledger_documents_enabled,
             u.air_ticket_enabled,
             u.email,
@@ -1576,6 +1599,7 @@ $sql = "SELECT
             u.multi_branch_enabled,
             u.partner_shop_enabled,
             u.negative_stock_enabled,
+            u.route_sales_enabled,
             u.ledger_documents_enabled,
             u.air_ticket_enabled,
             u.email,
@@ -1829,6 +1853,22 @@ body.dash-editing .dash-card-tray-wrap { display: block; }
 /* Login last 7 days / Login last 30 days: longer names, kept on one line with a smaller font. */
 .info-box.sa-filter-card[data-filter=recent] .info-box-text,.info-box.sa-filter-card[data-filter=idle] .info-box-text,.info-box.sa-filter-card[data-filter=idle3] .info-box-text{font-size:.74rem;letter-spacing:-.02em}
 .small-box.sa-filter-card[data-filter=recent] .inner p,.small-box.sa-filter-card[data-filter=idle] .inner p,.small-box.sa-filter-card[data-filter=idle3] .inner p{font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Small summary cards: short boxes, small icon, so the names fit. */
+.dash-card-row .info-box.sa-filter-card{min-height:48px;padding:.3rem;margin-bottom:.45rem}
+.dash-card-row .info-box.sa-filter-card .info-box-icon{width:40px;font-size:1.15rem;border-radius:.25rem}
+.dash-card-row .info-box.sa-filter-card .info-box-content{padding:0 .45rem;line-height:1.2}
+.dash-card-row .info-box.sa-filter-card .info-box-text{font-size:.78rem}
+.dash-card-row .info-box.sa-filter-card .info-box-number{font-size:.95rem;margin-top:.1rem}
+/* Less space between the cards (side and rows); Reset Layout / Create Company kept short so the first card line is not taller than its cards. */
+.dash-card-row > .dash-card{padding-left:3px;padding-right:3px}
+.dash-card-row{margin-left:-3px;margin-right:-3px}
+.dash-card-row .info-box.sa-filter-card{margin-bottom:.35rem}
+.dash-layout-tools{padding-bottom:0 !important;line-height:1.2;margin-bottom:-6px}
+.sa-top-actions{gap:3px;margin-top:3px}
+.sa-top-actions .btn{padding:.2rem .5rem;font-size:.85rem}
+/* Super Admin page: less space above the cards and under Growth & Billing. */
+.content-wrapper > .content.pt-3{padding-top:.45rem !important}
+.card.sa-charts{margin-bottom:.45rem}
 </style>
 <script>
 // Company list filters work on the server (only one page of companies is sent): a summary
@@ -1948,6 +1988,12 @@ document.addEventListener('DOMContentLoaded', function () {
 .sa-contact-line i { width: 16px; color: #6c757d; margin-right: .35rem; }
 .sa-panel { border: 1px solid #e3e7ec; border-radius: .4rem; background: #fbfcfd; padding: .65rem .75rem; margin-top: .6rem; }
 .sa-panel-title { font-size: .72rem; font-weight: 700; color: #495057; text-transform: uppercase; letter-spacing: .04em; margin-bottom: .5rem; }
+/* Company Settings: small options (label, select and ✓ close together). */
+.sa-settings form { margin-top: .3rem !important; margin-bottom: 0 !important; }
+.sa-settings label { font-size: .62rem; margin-bottom: .05rem; }
+.sa-settings .input-group { flex-wrap: nowrap; align-items: stretch; }
+.sa-settings .input-group .form-control { height: 26px !important; min-height: 0; padding: 0 .4rem; font-size: .78rem !important; line-height: 1.2; }
+.sa-settings .input-group-append .btn { height: 26px !important; width: 30px; padding: 0 !important; font-size: .72rem; line-height: 1; display: flex; align-items: center; justify-content: center; border-color: #ced4da; }
 .sa-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
 .sa-actions .btn { margin: 0 !important; }
 .sa-actions-pair { display: inline-flex; flex-wrap: nowrap; gap: .35rem; }
@@ -1975,6 +2021,15 @@ document.addEventListener('DOMContentLoaded', function () {
 .sa-control-actions .btn { min-width: 90px; margin: 0 !important; }
 .sa-tools { display: flex; flex-wrap: wrap; gap: .35rem; }
 .sa-tools .btn { margin: 0 !important; }
+/* The companies table fits the screen (no side scroll): narrower columns, tighter cells. */
+.sa-company-table td, .sa-company-table th { padding: .5rem .45rem; }
+.sa-company-cell { min-width: 175px; }
+.sa-contact { min-width: 215px; }
+.sa-usage { min-width: 125px; }
+.sa-control { min-width: 260px; }
+.sa-actions-pair { flex-wrap: wrap; }
+.sa-control-actions { flex-wrap: wrap; gap: .3rem; }
+.sa-control-actions .btn { min-width: 0; font-size: .72rem; padding: .2rem .45rem; line-height: 1.3; white-space: nowrap; }
 </style>
 
 <?php // Growth & billing charts: per day / week / month / year (super_admin/dashboard_chart_data.php). ?>
@@ -2124,14 +2179,6 @@ document.addEventListener('DOMContentLoaded', function () {
                 </select>
             </div>
             <?php } ?>
-            <div class="col-6 col-md-1 mb-2">
-                <label class="small text-muted mb-1" for="sa-filter-per">Show</label>
-                <select id="sa-filter-per" name="per" class="form-control form-control-sm">
-                    <?php foreach ([1, 3, 10, 25, 50, 100] as $sa_per) { ?>
-                    <option value="<?= $sa_per ?>"<?= $sa_list['per'] === $sa_per ? ' selected' : '' ?>><?= $sa_per ?></option>
-                    <?php } ?>
-                </select>
-            </div>
             <div class="col-12 col-md mb-2">
                 <label class="small text-muted mb-1" for="sa-filter-q">Search</label>
                 <div class="input-group input-group-sm">
@@ -2204,7 +2251,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                     <?php } ?>
                                 </div>
                             </div>
-                            <div class="sa-panel">
+                            <div class="sa-panel sa-settings">
                                 <div class="sa-panel-title"><i class="fas fa-sliders-h mr-1"></i> Company Settings</div>
                                 <form method="post" class="form-group">
                                     <input type="hidden" name="company_id" value="<?= (int)$row['id']; ?>">
@@ -2288,6 +2335,24 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </div>
                                     </div>
                                 </form>
+                                <?php if ($company_type === 'Stock Product') { ?>
+                                <?php // Route Sales: SR route sheets (issue, invoices, return, settlement). Off until turned on here. ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_route_sales">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label>Wholesale Distribution</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="route_sales_enabled" class="form-control">
+                                            <option value="1" <?= !empty($row['route_sales_enabled']) ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= empty($row['route_sales_enabled']) ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Wholesale Distribution"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <?php } ?>
                                 <?php // Sell at Zero Stock: sales may take the stock below zero; vendor purchases fill it. Off until turned on here. ?>
                                 <form method="post" class="form-group mb-0 mt-2">
                                     <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
@@ -2662,9 +2727,9 @@ document.addEventListener('DOMContentLoaded', function () {
                                     </button>
                                     <button
                                         type="button"
-                                        class="btn btn-outline-danger btn-sm"
+                                        class="btn btn-outline-danger btn-sm" title="Delete Company"
                                         onclick="showDeleteConfirm(this);">
-                                        <i class="fas fa-trash-alt mr-1"></i> Delete Company
+                                        <i class="fas fa-trash-alt mr-1"></i> Delete
                                     </button>
                                     <input type="hidden" name="admin_access_csrf" value="<?= htmlspecialchars($_SESSION['admin_access_csrf']); ?>">
                                     <button

@@ -9,7 +9,7 @@ require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/negative_stock_helper.php';
 
 $user_id = (int)$_SESSION['user_id'];
-if (!negative_stock_enabled($conn, $user_id) && !negative_stock_has_history($conn, $user_id)) {
+if (!negative_stock_enabled($conn, $user_id)) {
     header('Location: ' . app_path('dashboard.php?error=' . rawurlencode('Sell at Zero Stock is not active for this company.')));
     exit;
 }

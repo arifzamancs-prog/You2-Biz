@@ -93,6 +93,14 @@ function product_stock_snapshot_for_invoice($conn, $user_id, $product_id, $exclu
         $variant_name
     ) : 0;
 
+    // Route Sales: goods out with an SR on an open sheet are reserved too (not for the sheet's own invoices).
+    if($is_stock_product && $variant_name === ''){
+        require_once __DIR__ . '/route_sales_helper.php';
+        if(route_sales_enabled($conn, $user_id)){
+            $reserved_stock += route_sales_reserved_qty($conn, $user_id, $product_id, $branch_id, route_sales_current_sheet());
+        }
+    }
+
     $product['current_stock'] = $current_stock;
     $product['reserved_stock'] = $reserved_stock;
     $product['available_stock'] = $is_stock_product ? max($current_stock - $reserved_stock, 0) : null;

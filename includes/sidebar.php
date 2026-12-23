@@ -882,6 +882,9 @@ unset($_SESSION['company_switch_notice']);
                             }
                             if(!is_agent_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {
                                 $stock_sales_items[] = ['href'=>app_path('sales/sales_return.php'),'label'=>'Sales Return'];
+                                // Route Sales (SR route sheets): when Super Admin has turned it on.
+                                require_once __DIR__ . '/route_sales_helper.php';
+                                if(route_sales_enabled($conn, (int)$_SESSION['user_id'])) $stock_sales_items[] = ['href'=>app_path('sales/route_sheets.php'),'label'=>'Wholesale Distribution'];
                             }
                             if (fifo_inventory_damage_return_enabled($conn, (int)$_SESSION['user_id'])) $stock_sales_items[] = ['href'=>app_path('sales/damaged_return.php'),'label'=>'Return Damaged','badge'=>$sidebar_damage_return_available_count];
                             if (company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) {
@@ -939,6 +942,9 @@ unset($_SESSION['company_switch_notice']);
                         'href' => app_path('sales/sales_return.php'),
                         'label' => 'Sales Return',
                     ];
+                    // Route Sales (SR route sheets): when Super Admin has turned it on.
+                    require_once __DIR__ . '/route_sales_helper.php';
+                    if(route_sales_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_sales_items[] = ['href' => app_path('sales/route_sheets.php'), 'label' => 'Wholesale Distribution'];
                 }
                 if (fifo_inventory_damage_return_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_sales_items[] = ['href'=>app_path('sales/damaged_return.php'),'label'=>'Return Damaged','badge'=>$sidebar_damage_return_available_count];
                 if (!company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) {
@@ -1231,6 +1237,11 @@ unset($_SESSION['company_switch_notice']);
                 if(in_array(project_package_company_type($conn, (int)($_SESSION['user_id'] ?? 0)), ['Stock Product', 'Fashion house'], true)){
                     $sidebar_report_items[] = ['href' => app_path('reports/invoice_profit.php'), 'label' => 'Profit per Invoice', 'icon' => 'fas fa-file-invoice-dollar'];
                 }
+                // Route Sales Report (SR route sheets), when Route Sales is on.
+                require_once __DIR__ . '/route_sales_helper.php';
+                if(!is_agent_user() && route_sales_enabled($conn, (int)($_SESSION['user_id'] ?? 0))){
+                    $sidebar_report_items[] = ['href' => app_path('reports/route_sales_report.php'), 'label' => 'Wholesale Distribution Report', 'icon' => 'fas fa-truck'];
+                }
                 // Previous Due Report: the full history of the Previous Due page (which shows the last 7). Same people as that page.
                 if(sales_module_enabled() && !is_agent_user() && (!company_multi_branch_enabled($conn, (int)($_SESSION['user_id'] ?? 0)) || is_admin_user())){
                     $sidebar_report_items[] = ['href' => app_path('reports/previous_due_report.php'), 'label' => 'Customer Due Report', 'icon' => 'fas fa-history'];
@@ -1241,7 +1252,7 @@ unset($_SESSION['company_switch_notice']);
                 }
                 // Zero Stock Sales: when Sell at Zero Stock is on (Super Admin), or it was used before.
                 require_once __DIR__ . '/negative_stock_helper.php';
-                if(negative_stock_enabled($conn, (int)($_SESSION['user_id'] ?? 0)) || (in_array(project_package_company_type($conn, (int)($_SESSION['user_id'] ?? 0)), ['Stock Product', 'Fashion house'], true) && negative_stock_has_history($conn, (int)($_SESSION['user_id'] ?? 0)))){
+                if(negative_stock_enabled($conn, (int)($_SESSION['user_id'] ?? 0))){ // only while Super Admin keeps it Active
                     $sidebar_report_items[] = ['href' => app_path('reports/zero_stock_sales.php'), 'label' => 'Zero Stock Sales', 'icon' => 'fas fa-box-open'];
                 }
                 sidebar_tree('Reports', 'fas fa-chart-bar', $sidebar_report_items);

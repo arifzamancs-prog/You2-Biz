@@ -41,9 +41,12 @@ $suppliers = mysqli_query(
      ORDER BY supplier_name"
 );
 
+// Route Sales: products carry a package size (pieces per carton); a purchase can be given in Ctn + Pcs.
+require_once '../includes/route_sales_helper.php';
+$purchase_ctn_pcs = route_sales_enabled($conn, (int)$user_id);
 $products = mysqli_query(
     $conn,
-    "SELECT p.id, p.product_name, p.sku, p.sub_category, c.category_name
+    "SELECT p.id, p.product_name, p.sku, p.sub_category, c.category_name" . ($purchase_ctn_pcs ? ", COALESCE(p.package_size,0) AS package_size" : "") . "
      FROM products p
      INNER JOIN product_categories c ON c.id=p.category_id
      WHERE p.user_id='$user_id'" . restaurant_catalog_scope_sql($conn, 'p', true) . "
@@ -122,7 +125,7 @@ while($product = mysqli_fetch_assoc($products)){
         $label .= ' — ' . $product['category_name'];
         if(!empty($product['sub_category'])){ $label .= ' / ' . $product['sub_category']; }
     }
-    $product_options_html .= '<option value="' . (int)$product['id'] . '">' . htmlspecialchars($label) . '</option>';
+    $product_options_html .= '<option value="' . (int)$product['id'] . '"' . (!empty($product['package_size']) ? ' data-pack="' . (int)$product['package_size'] . '"' : '') . '>' . htmlspecialchars($label) . '</option>';
 }
 
 require_once '../includes/header.php';
@@ -292,6 +295,10 @@ require_once '../includes/sidebar.php';
 </td><?php } ?>
 <td>
     <input type="number" step="1" min="1" name="qty[]" class="form-control qty" value="1" required>
+    <?php if($purchase_ctn_pcs){ // Ctn + Pcs (shown for a product with a package size); they fill Qty in pieces. ?>
+    <div class="input-group input-group-sm mt-1 ctn-pcs-box" style="display:none"><input type="number" min="0" step="1" class="form-control ctn-in" placeholder="Ctn" title="Cartons"><input type="number" min="0" step="1" class="form-control pcs-in" placeholder="Pcs" title="Loose pieces"></div>
+    <small class="text-muted ctn-pcs-hint"></small>
+    <?php } ?>
 </td>
 <td>
     <input type="text" name="line_total[]" class="form-control line_total" readonly>
@@ -794,6 +801,15 @@ $(function(){
 }
 
 if(!empty($sale_by_model_on)) $page_script .= sale_by_model_script('#purchaseTable', $sale_by_model_map);
+if($purchase_ctn_pcs) $page_script = ($page_script ?? '') . '<script>jQuery(function($){
+    // Route Sales: Ctn + Pcs fill Qty (pieces); the hint shows Qty back as Ctn + Pcs.
+    function pack(row){ return parseInt(row.find(".product option:selected").data("pack"), 10) || 0; }
+    function hint(row){ var p = pack(row), q = parseInt(row.find(".qty").val(), 10) || 0; row.find(".ctn-pcs-box").toggle(p > 1); row.find(".ctn-pcs-hint").text(p > 1 && q > 0 ? Math.floor(q / p) + " Ctn " + (q % p) + " Pcs (" + p + "/ctn)" : ""); }
+    $(document).on("change", "#purchaseTable .product", function(){ var row = $(this).closest("tr"); row.find(".ctn-in,.pcs-in").val(""); hint(row); });
+    $(document).on("input", "#purchaseTable .ctn-in, #purchaseTable .pcs-in", function(){ var row = $(this).closest("tr"), p = pack(row); var q = (parseInt(row.find(".ctn-in").val(), 10) || 0) * p + (parseInt(row.find(".pcs-in").val(), 10) || 0); row.find(".qty").val(q > 0 ? q : 1).trigger("input").trigger("change"); hint(row); });
+    $(document).on("input change", "#purchaseTable .qty", function(){ hint($(this).closest("tr")); });
+    $("#purchaseTable tbody tr").each(function(){ hint($(this)); });
+});</script>';
 if($hide_new_product_option) $page_script = ($page_script ?? '') . quick_add_product_script('#purchaseTable');
 if($purchase_quick_vendor !== '') $page_script = ($page_script ?? '') . quick_add_contact_script('vendor', 'select.supplier-select');
 require_once "../includes/footer.php";
