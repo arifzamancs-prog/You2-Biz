@@ -2309,5 +2309,8 @@ if($from_challan_id > 0 && empty($exchange_invoice)){
     }
 }
 if(!empty($sale_by_model_on)) $page_script .= sale_by_model_script('#productTable', $sale_by_model_map);
+// Mouse on a line's Price: the product's last 3 sales.
+require_once '../includes/product_price_history_helper.php';
+$page_script .= product_price_history_script();
 require_once '../includes/footer.php';
 ?>

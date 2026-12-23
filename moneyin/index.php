@@ -64,7 +64,7 @@ require_once '../includes/sidebar.php';
 
         <div class="card-tools">
 
-            <a href="create.php<?= $page_money_query; ?>"
+            <a href="create.php<?= $page_money_query; ?>" data-modal-title="Add <?= htmlspecialchars($page_money_type === 'other_income' ? 'Other Income' : ($page_money_type === 'capital' ? 'Capital' : 'Money In')); ?>"
                class="btn btn-primary btn-sm">
 
                 <i class="fas fa-plus"></i>
@@ -139,7 +139,7 @@ require_once '../includes/sidebar.php';
 
                     <?php if(manager_can_modify()){ ?>
                 <td>
-                        <a href="edit.php?id=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm" title="Edit Money In" aria-label="Edit Money In">
+                        <a href="edit.php?id=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm" title="Edit Money In" data-modal-title="Edit Money In" aria-label="Edit Money In">
                             <i class="fas fa-edit"></i>
                         </a>
                         <a href="delete.php?id=<?= (int)$row['id']; ?>"
@@ -162,6 +162,8 @@ require_once '../includes/sidebar.php';
 
 </div>
 
+<?php // Add / Edit open in a popup (AJAX); the list reloads after a save. ?>
+<script src="<?= htmlspecialchars(app_path('assets/js/modal_create.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/modal_create.js')); ?>"></script>
 <?php
 require_once '../includes/footer.php';
 ?>

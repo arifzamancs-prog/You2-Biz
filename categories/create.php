@@ -53,9 +53,10 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     }
 }
 
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+// ?modal=1: only the form, for the popup on the list page (assets/js/modal_create.js).
+if (!isset($_GET['modal'])) require_once '../includes/header.php';
+if (!isset($_GET['modal'])) require_once '../includes/navbar.php';
+if (!isset($_GET['modal'])) require_once '../includes/sidebar.php';
 ?>
 
 <div class="card">
@@ -116,5 +117,5 @@ require_once '../includes/sidebar.php';
 </div>
 
 <?php
-require_once '../includes/footer.php';
+if (!isset($_GET['modal'])) { require_once '../includes/footer.php'; } elseif (!empty($page_script)) { echo $page_script; }
 ?>

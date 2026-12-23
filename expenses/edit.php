@@ -183,9 +183,10 @@ $staffs = mysqli_query(
      ORDER BY s.name ASC"
 );
 
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+// ?modal=1: only the form, for the popup on the list page (assets/js/modal_create.js).
+if (!isset($_GET['modal'])) require_once '../includes/header.php';
+if (!isset($_GET['modal'])) require_once '../includes/navbar.php';
+if (!isset($_GET['modal'])) require_once '../includes/sidebar.php';
 
 ?>
 
@@ -260,4 +261,4 @@ require_once '../includes/sidebar.php';
     </div>
 </div>
 
-<?php require_once '../includes/footer.php'; ?>
+<?php if (!isset($_GET['modal'])) { require_once '../includes/footer.php'; } elseif (!empty($page_script)) { echo $page_script; } ?>

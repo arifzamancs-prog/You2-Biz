@@ -188,6 +188,8 @@ require_once '../includes/sidebar.php';
 
             <div class="card-body">
 
+                <?php // Date and Amount on one line; Note takes less room. ?>
+                <style>#example1 .tx-nowrap{white-space:nowrap}#example1 .tx-note{max-width:260px;width:22%}</style>
                 <table
                     id="example1"
                     class="table table-bordered table-striped">
@@ -200,7 +202,7 @@ require_once '../includes/sidebar.php';
                         <th>Type</th>
                         <th>Wallet</th>
                         <th>Amount</th>
-                        <th class="d-print-none">Note</th>
+                        <th class="d-print-none tx-note">Note</th>
                     </tr>
 
                     </thead>
@@ -307,11 +309,11 @@ require_once '../includes/sidebar.php';
 
                     <tr>
 
-                        <td>
+                        <td class="tx-nowrap">
                             <?= htmlspecialchars(app_date($row['txn_date'])); ?>
                         </td>
 
-                        <td>
+                        <td class="tx-nowrap">
                             <?= htmlspecialchars($row['txn_no']); ?>
                         </td>
 
@@ -331,13 +333,13 @@ require_once '../includes/sidebar.php';
 
                         <td>
 
-                            <span class="text-dark font-weight-bold">
+                            <span class="text-dark font-weight-bold tx-nowrap">
                                 BDT <?= number_format($row['amount'],2); ?>
                             </span>
 
                         </td>
 
-                        <td class="d-print-none">
+                        <td class="d-print-none tx-note">
                             <?= htmlspecialchars($row['note']); ?>
                         </td>
 

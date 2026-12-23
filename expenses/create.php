@@ -234,182 +234,85 @@ $staffs = mysqli_query(
      ORDER BY s.name ASC"
 );
 
-require_once '../includes/header.php';
-require_once '../includes/navbar.php';
-require_once '../includes/sidebar.php';
+// ?modal=1: only the form, for the Add Expense popup on the Expense List (assets/js/modal_create.js).
+$modal_form = isset($_GET['modal']);
+if (!$modal_form) {
+    require_once '../includes/header.php';
+    require_once '../includes/navbar.php';
+    require_once '../includes/sidebar.php';
+}
 
 ?>
 
+<style>
+    /* Compact form like Create Staff: fits on one screen without scrolling. */
+    .expense-form .form-group{margin-bottom:.6rem}
+    .expense-form label{margin-bottom:.2rem}
+</style>
 <div class="card">
-
-    <div class="card-header">
-
-        <h3 class="card-title">
-            Expense Entry
-        </h3>
-
-    </div>
-
-    <div class="card-body">
-
-        <?php if($message){ ?>
-
-            <div class="alert alert-danger">
-
-                <?= htmlspecialchars($message); ?>
-
-            </div>
-
-        <?php } ?>
-
-        <form method="post">
-
-            <div class="form-group">
-
-                <label>Wallet</label>
-
-                <select
-                    id="wallet_id"
-                    name="wallet_id"
-                    class="form-control"
-                    required>
-
-                    <option value="">
-                        Select Wallet
-                    </option>
-
-                    <?php while($wallet = mysqli_fetch_assoc($wallets)){ ?>
-
-                        <option
-                            value="<?= $wallet['id']; ?>"
-                            data-balance="<?= number_format((float)$wallet['balance'], 2, '.', ''); ?>">
-
-                            <?= htmlspecialchars($wallet['wallet_name']); ?>
-
-                        </option>
-
-                    <?php } ?>
-
-                </select>
-
-            </div>
-
-            <div
-                class="form-group"
-                id="wallet_balance_group"
-                style="display:none;">
-
-                <div
-                    id="wallet_balance"
-                    class="small font-weight-bold text-muted">
-                    BDT 0.00
+    <div class="card-header py-2"><h3 class="card-title">Expense Entry</h3></div>
+    <div class="card-body py-3">
+        <?php if($message){ ?><div class="alert alert-danger py-2"><?= htmlspecialchars($message); ?></div><?php } ?>
+        <form method="post" class="expense-form">
+            <div class="row">
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Wallet <span class="text-danger">*</span></label>
+                        <select id="wallet_id" name="wallet_id" class="form-control" required>
+                            <option value="">Select Wallet</option>
+                            <?php while($wallet = mysqli_fetch_assoc($wallets)){ ?>
+                                <option value="<?= $wallet['id']; ?>" data-balance="<?= number_format((float)$wallet['balance'], 2, '.', ''); ?>" <?= (string)($_POST['wallet_id'] ?? '') === (string)$wallet['id'] ? 'selected' : ''; ?>><?= htmlspecialchars($wallet['wallet_name']); ?></option>
+                            <?php } ?>
+                        </select>
+                        <div id="wallet_balance_group" style="display:none;"><small id="wallet_balance" class="d-block mt-1 font-weight-bold text-muted">BDT 0.00</small></div>
+                    </div>
                 </div>
-
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Category <span class="text-danger">*</span></label>
+                        <select name="category_id" class="form-control" required>
+                            <option value="">Select Category</option>
+                            <?php while($category = mysqli_fetch_assoc($categories)){ ?>
+                                <option value="<?= $category['id']; ?>" <?= (string)($_POST['category_id'] ?? '') === (string)$category['id'] ? 'selected' : ''; ?>><?= htmlspecialchars($category['category_name']); ?></option>
+                            <?php } ?>
+                        </select>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Receiver</label>
+                        <select name="staff_id" class="form-control">
+                            <option value="">Select Staff</option>
+                            <?php if(expense_receiver_can_pick_admin()){ ?>
+                                <option value="admin" <?= (($_POST['staff_id'] ?? '') === 'admin') ? 'selected' : ''; ?>>Admin</option>
+                            <?php } ?>
+                            <?php while($staff = mysqli_fetch_assoc($staffs)){ ?>
+                                <option value="<?= (int)$staff['id']; ?>" <?= (string)($_POST['staff_id'] ?? '') === (string)$staff['id'] ? 'selected' : ''; ?>><?= htmlspecialchars($staff['name']); ?><?= !empty($staff['staff_code']) ? ' (' . htmlspecialchars($staff['staff_code']) . ')' : ''; ?></option>
+                            <?php } ?>
+                        </select>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Amount (BDT) <span class="text-danger">*</span></label>
+                        <input type="number" step="0.01" min="0.01" name="amount" class="form-control" value="<?= htmlspecialchars($_POST['amount'] ?? ''); ?>" required>
+                    </div>
+                </div>
+                <div class="col-md-8">
+                    <div class="form-group">
+                        <label>Note</label>
+                        <textarea name="note" class="form-control" rows="2" maxlength="500"><?= htmlspecialchars($_POST['note'] ?? ''); ?></textarea>
+                    </div>
+                </div>
             </div>
-
-            <div class="form-group">
-
-                <label>Category</label>
-
-                <select
-                    name="category_id"
-                    class="form-control"
-                    required>
-
-                    <option value="">
-                        Select Category
-                    </option>
-
-                    <?php while($category = mysqli_fetch_assoc($categories)){ ?>
-
-                        <option value="<?= $category['id']; ?>">
-
-                            <?= htmlspecialchars($category['category_name']); ?>
-
-                        </option>
-
-                    <?php } ?>
-
-                </select>
-
-            </div>
-
-            <div class="form-group">
-
-                <label>Receiver</label>
-
-                <select
-                    name="staff_id"
-                    class="form-control">
-
-                    <option value="">
-                        Select Staff
-                    </option>
-
-                    <?php if(expense_receiver_can_pick_admin()){ ?>
-                        <option value="admin" <?= (($_POST['staff_id'] ?? '') === 'admin') ? 'selected' : ''; ?>>Admin</option>
-                    <?php } ?>
-
-                    <?php while($staff = mysqli_fetch_assoc($staffs)){ ?>
-                        <option value="<?= (int)$staff['id']; ?>" <?= (string)($_POST['staff_id'] ?? '') === (string)$staff['id'] ? 'selected' : ''; ?>>
-                            <?= htmlspecialchars($staff['name']); ?><?= !empty($staff['staff_code']) ? ' (' . htmlspecialchars($staff['staff_code']) . ')' : ''; ?>
-                        </option>
-                    <?php } ?>
-
-                </select>
-
-            </div>
-
-            <div class="form-group">
-
-                <label>Amount (BDT)</label>
-
-                <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    name="amount"
-                    class="form-control"
-                    required>
-
-            </div>
-
-            <div class="form-group">
-
-                <label>Note</label>
-
-                <textarea
-                    name="note"
-                    class="form-control"
-                    rows="4"
-                    maxlength="500"></textarea>
-
-            </div>
-
-            <button
-                type="submit"
-                class="btn btn-danger">
-
-                <i class="fas fa-save"></i>
-                Save Expense
-
-            </button>
-
-            <a href="index.php"
-               class="btn btn-secondary">
-
-                Back
-
-            </a>
-
+            <button type="submit" class="btn btn-primary"><i class="fas fa-save"></i> Save Expense</button>
+            <a href="index.php" class="btn btn-secondary">Back</a>
         </form>
-
     </div>
-
 </div>
 
 <?php
-$page_script = '
+$expense_form_script = '
 <script>
 $(function(){
     function updateWalletBalance(){
@@ -433,5 +336,10 @@ $(function(){
 });
 </script>
 ';
-require_once '../includes/footer.php';
+if ($modal_form) {
+    echo $expense_form_script; // the popup runs it when the form is shown
+} else {
+    $page_script = $expense_form_script;
+    require_once '../includes/footer.php';
+}
 ?>

@@ -113,6 +113,15 @@
             .catch(function () { window.location.href = fallbackHref || options.url; });
     }
 
+    // <a href="edit.php?id=5" data-modal-title="Edit Wallet" [data-modal-width="680"]>: the page opens in
+    // the popup (lists made by DataTables too: one click handler on the page).
+    document.addEventListener('click', function (event) {
+        var link = event.target.closest ? event.target.closest('a[data-modal-title]') : null;
+        if (!link || !window.jQuery || !window.fetch || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        open({url: link.getAttribute('href'), title: link.getAttribute('data-modal-title'), width: parseInt(link.getAttribute('data-modal-width') || '680', 10)}, link.getAttribute('href'));
+    });
+
     window.ModalCreate = {
         open: open,
         bind: function (selector, options) {

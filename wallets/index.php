@@ -40,7 +40,7 @@ require_once '../includes/sidebar.php';
 
         <div class="card-tools">
 
-            <a href="create.php"
+            <a href="create.php" data-modal-title="Add Wallet"
                class="btn btn-primary btn-sm">
 
                 <i class="fas fa-plus"></i>
@@ -137,7 +137,7 @@ require_once '../includes/sidebar.php';
 
 <?php }elseif(manager_can_modify()){ ?>
 
-    <a href="edit.php?id=<?= $row['id']; ?>"
+    <a href="edit.php?id=<?= $row['id']; ?>" data-modal-title="Edit Wallet"
        class="btn btn-info btn-sm" title="Edit Wallet" aria-label="Edit Wallet">
 
         <i class="fas fa-edit"></i>
@@ -183,6 +183,8 @@ require_once '../includes/sidebar.php';
 
 </div>
 
+<?php // Add / Edit open in a popup (AJAX); the list reloads after a save. ?>
+<script src="<?= htmlspecialchars(app_path('assets/js/modal_create.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/modal_create.js')); ?>"></script>
 <?php
 require_once '../includes/footer.php';
 ?>

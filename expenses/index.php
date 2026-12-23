@@ -70,6 +70,7 @@ require_once '../includes/sidebar.php';
         <div class="card-tools">
 
             <a href="create.php"
+               id="expense-add-open"
                class="btn btn-primary btn-sm">
 
                 <i class="fas fa-plus"></i>
@@ -158,7 +159,7 @@ require_once '../includes/sidebar.php';
                             <i class="fas fa-lock"></i>
                         </button>
                     <?php }else{ ?>
-                        <a href="edit.php?id=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm" title="Edit Expense" aria-label="Edit Expense">
+                        <a href="edit.php?id=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm" title="Edit Expense" data-modal-title="Edit Expense" aria-label="Edit Expense">
                             <i class="fas fa-edit"></i>
                         </a>
                         <a href="delete.php?id=<?= (int)$row['id']; ?>"
@@ -182,6 +183,9 @@ require_once '../includes/sidebar.php';
 
 </div>
 
+<?php // Add Expense opens the entry form in a popup (AJAX); the list reloads after a save. ?>
+<script src="<?= htmlspecialchars(app_path('assets/js/modal_create.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/modal_create.js')); ?>"></script>
+<script>if (window.ModalCreate) ModalCreate.bind('#expense-add-open', {url: 'create.php', title: 'Expense Entry', focus: '[name=wallet_id]', width: 680});</script>
 <?php
 require_once '../includes/footer.php';
 ?>

@@ -823,7 +823,10 @@ document.addEventListener('DOMContentLoaded', function(){
 <?= invoice_warranty_script($conn, (int)$user_id, (int)$invoice_id); ?>
 <?php if(!empty($sale_by_model_on)){ $page_script = ($page_script ?? '') . sale_by_model_script('#edit-invoice-items', $sale_by_model_map); } ?>
 <?php if(!empty($sale_any_branch_on)){ $page_script = ($page_script ?? '') . sale_any_branch_script('#edit-invoice-items', (int)$invoice['branch_id']); } ?>
-<?php require_once '../includes/footer.php'; ?>
+<?php // Mouse on a line's Price: the product's last 3 sales.
+require_once '../includes/product_price_history_helper.php';
+echo product_price_history_script();
+require_once '../includes/footer.php'; ?>
 <script>
 
 let paidAmountManuallyChanged = true;
