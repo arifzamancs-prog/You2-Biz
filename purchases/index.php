@@ -212,7 +212,8 @@ mysqli_fetch_assoc($result)
 <tr>
 
 <td>
-<?= $row['purchase_no']; ?>
+<?php // The Purchase No opens its invoice print. ?>
+<a href="print_purchase.php?id=<?= (int)$row['id']; ?>" target="_blank" title="Print Purchase"><?= htmlspecialchars((string)$row['purchase_no']); ?></a>
 <?php if($show_purchase_note_in_number && trim((string)($row['notes'] ?? '')) !== ''){ ?>
     <div class="small text-muted mt-1"><strong>Note:</strong> <?= nl2br(htmlspecialchars(trim((string)$row['notes']))); ?></div>
 <?php } ?>

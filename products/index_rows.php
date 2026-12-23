@@ -131,6 +131,16 @@
                         </button>
                     <?php } ?>
 
+                    <?php // This product's own sale report (this year; the dates can be changed there). ?>
+                    <a
+                        href="../reports/product_sales_report.php?<?= htmlspecialchars(http_build_query(['from_date' => date('Y-01-01'), 'to_date' => date('Y-m-d'), 'product_id' => (int)$row['id'], 'range' => 'This Year'])); ?>"
+                        class="btn btn-info btn-sm"
+                        title="Sales Report of this product">
+
+                        <i class="fas fa-chart-line"></i>
+
+                    </a>
+
                     <?php if(!$product_has_transactions){ ?>
                         <button type="button"
                             data-product-id="<?= (int)$row['id']; ?>"

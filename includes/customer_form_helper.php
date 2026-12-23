@@ -42,6 +42,9 @@ function customer_form_ensure_schema($conn)
     if($extra_column && mysqli_num_rows($extra_column) === 0){
         mysqli_query($conn, "ALTER TABLE customers ADD COLUMN extra_data TEXT NULL AFTER address");
     }
+
+    // The system Photo field is optional (no photo: the You2 Biz logo is shown).
+    mysqli_query($conn, "UPDATE customer_form_fields SET is_required=0 WHERE field_key='photo' AND is_system=1 AND is_required<>0");
 }
 
 function customer_form_field_types()
@@ -374,7 +377,8 @@ function customer_form_ensure_phone_unique_per_company($conn)
 function customer_form_system_fields()
 {
     return [
-        ['field_key' => 'photo', 'label' => 'Photo', 'field_type' => 'photo', 'options' => '', 'is_required' => 1, 'sort_order' => 5, 'status' => 'active'],
+        // Photo is optional: a customer without one shows the You2 Biz logo.
+        ['field_key' => 'photo', 'label' => 'Photo', 'field_type' => 'photo', 'options' => '', 'is_required' => 0, 'sort_order' => 5, 'status' => 'active'],
         ['field_key' => 'customer_code', 'label' => 'Customer ID', 'field_type' => 'text', 'options' => '', 'is_required' => 1, 'sort_order' => 10, 'status' => 'active'],
         ['field_key' => 'customer_name', 'label' => 'Customer Name', 'field_type' => 'text', 'options' => '', 'is_required' => 1, 'sort_order' => 20, 'status' => 'active'],
         ['field_key' => 'ref_staff_id', 'label' => 'Ref. Name', 'field_type' => 'dropdown', 'options' => '', 'is_required' => 1, 'sort_order' => 30, 'status' => 'active'],

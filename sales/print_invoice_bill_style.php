@@ -134,7 +134,7 @@ if (!empty($net_only)) {
     <tr>
         <td class="qty"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
         <td>
-            <?= invoice_print_item_name_html($item); ?>
+            <?= invoice_print_item_name_html($item); ?><?php $bill_item_code = trim((string)($item['sku'] ?? '')); if ($bill_item_code !== '') { // The product's Code after its name. ?> [Code: <?= htmlspecialchars($bill_item_code); ?>]<?php } ?>
             <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if ($iw_text !== '') { ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
         </td>
         <td class="num"><?= number_format((float)$item['unit_price'], 2); ?></td>

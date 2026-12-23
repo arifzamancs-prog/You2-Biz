@@ -122,6 +122,25 @@ $returnable_balance_summary = customer_returnable_balance_summary_text(
     $invoice_id
 );
 
+// Customer can be changed (existing customers only): to a customer whose invoices are all older
+// than this one, so this stays their last invoice and the due order is kept. Not for Partner Shops.
+$customer_change_options = [];
+if((int)$invoice['customer_id'] > 0 && !customer_invoice_is_partner_customer($conn, $user_id, (int)$invoice['customer_id'])){
+    $change_result = mysqli_query($conn, "SELECT c.id, c.customer_name, c.phone,
+            (SELECT MAX(i.id) FROM invoices i WHERE i.user_id=c.user_id AND i.customer_id=c.id) AS latest_invoice_id
+        FROM customers c
+        WHERE c.user_id=" . (int)$user_id . " AND (c.status='active' OR c.id=" . (int)$invoice['customer_id'] . ")
+        ORDER BY c.customer_name");
+    while($change_result && ($change_row = mysqli_fetch_assoc($change_result))){
+        $change_id = (int)$change_row['id'];
+        $is_current = $change_id === (int)$invoice['customer_id'];
+        if(!$is_current && (int)$change_row['latest_invoice_id'] > (int)$invoice_id) continue;
+        if(!$is_current && customer_invoice_is_partner_customer($conn, $user_id, $change_id)) continue;
+        $change_row['balance'] = $is_current ? $customer_balance_before_invoice : customer_signed_balance_total($conn, $user_id, $change_id);
+        $customer_change_options[] = $change_row;
+    }
+}
+
 /* Invoice Items */
 
 $sql = "SELECT *
@@ -240,6 +259,9 @@ require_once '../includes/sidebar.php';
     .cashbox-compact hr{margin:.55rem 0}
     .cashbox-compact h5{margin-bottom:.35rem;font-size:1.05rem}
     .cashbox-compact .alert{padding:.4rem .75rem;margin-bottom:.5rem}
+    /* A long product name does not widen its column: the picked name is cut with "…". */
+    #edit-invoice-items td:has(> select.product){max-width:0}
+    #edit-invoice-items td:has(> select.product) .select2-container{width:100%!important;max-width:100%}
     .cashbox-compact #edit-invoice-items{margin-bottom:.4rem}
     .cashbox-compact #edit-invoice-items th,.cashbox-compact #edit-invoice-items td{padding:.35rem .5rem;vertical-align:middle}
     .cashbox-compact .form-group{margin-bottom:.5rem}
@@ -312,6 +334,13 @@ require_once '../includes/sidebar.php';
                         Customer
                     </label>
 
+                    <?php if(count($customer_change_options) > 1){ ?>
+                    <select name="customer_id" id="edit-customer" class="form-control">
+                        <?php foreach($customer_change_options as $change_row){ ?>
+                        <option value="<?= (int)$change_row['id']; ?>" data-balance="<?= number_format((float)$change_row['balance'], 2, '.', ''); ?>" <?= (int)$change_row['id'] === (int)$invoice['customer_id'] ? 'selected' : ''; ?>><?= htmlspecialchars($change_row['customer_name'] . (trim((string)$change_row['phone']) !== '' ? ' (' . $change_row['phone'] . ')' : '')); ?></option>
+                        <?php } ?>
+                    </select>
+                    <?php }else{ ?>
                     <input
                         type="text"
                         class="form-control"
@@ -321,6 +350,7 @@ require_once '../includes/sidebar.php';
                         type="hidden"
                         name="customer_id"
                         value="<?= $invoice['customer_id']; ?>">
+                    <?php } ?>
                     <input
                         type="hidden"
                         id="is_instant_customer"
@@ -793,6 +823,27 @@ document.addEventListener('DOMContentLoaded', function(){
 let paidAmountManuallyChanged = true;
 let allowAutoPaidSync = false;
 
+// Customer changed: the due / outstanding of the new customer is used.
+$(function(){
+    const select = $('#edit-customer');
+    if(!select.length) return;
+    if($.fn.select2) select.select2({theme: 'bootstrap4', width: '100%'});
+    select.on('change', function(){
+        const balance = parseFloat($(this).find('option:selected').data('balance')) || 0;
+        $('#customer_balance_amount').val(balance.toFixed(2));
+        const label = $('#customer_balance_label');
+        if(label.length){
+            label.text(balance < 0 ? 'Outstanding Amount' : 'Previous Due');
+            label.closest('.col-md-4').find('input.form-control').val('BDT ' + Math.abs(balance).toFixed(2));
+        }
+        // Changing the customer does not change the Paid Amount.
+        const keepPaid = paidAmountManuallyChanged;
+        paidAmountManuallyChanged = true;
+        calculateInvoice();
+        paidAmountManuallyChanged = keepPaid;
+    });
+});
+
 function autoPaidAmountForCurrentSelection(grandTotal){
 
     grandTotal = parseFloat(grandTotal) || 0;
@@ -1072,8 +1123,8 @@ $(document).ready(function(){
     });
 
     calculateInvoice();
-    paidAmountManuallyChanged = false;
-    allowAutoPaidSync = true;
+    // The saved Paid Amount stays as it is (it is not refilled with the total when the lines load
+    // or change); the user changes it by hand.
 
 });
 

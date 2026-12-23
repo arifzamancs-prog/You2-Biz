@@ -68,7 +68,16 @@ if($find !== ''){
         header('Location: purchase_return_create.php?purchase_id=' . (int)$find_matches[0]['id']);
         exit;
     }
-    if(!$find_matches) $find_error = 'No purchase found for "' . $find . '".';
+    if(!$find_matches){
+        $find_error = 'No purchase found for "' . $find . '".';
+        // The purchase exists but in another location: say where, so the user can switch to it.
+        $elsewhere = purchase_return_rows($conn, 'SELECT p.id, b.branch_name, b.is_head_office FROM purchases p LEFT JOIN branches b ON b.id=p.branch_id AND b.user_id=p.user_id WHERE p.user_id=? AND p.purchase_no=? LIMIT 1', 'is', [$cid, $find]);
+        if($elsewhere){
+            $where_name = !empty($elsewhere[0]['is_head_office']) ? 'Head Office' : (string)($elsewhere[0]['branch_name'] ?? 'another branch');
+            $switch_to = $where_name === 'Main Warehouse' ? 'Head Office (it sees the Main Warehouse purchases)' : $where_name;
+            $find_error = '"' . $find . '" was purchased into ' . $where_name . '. Select ' . $switch_to . ' from the branch list at the top to return it.';
+        }
+    }
 }
 
 $returns = purchase_return_list($conn, $cid, count($purchase_branch_ids) === 1 ? $purchase_branch_ids[0] : 0);

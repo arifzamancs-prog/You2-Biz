@@ -2029,7 +2029,7 @@ document.addEventListener('DOMContentLoaded', function () {
 .sa-control { min-width: 260px; }
 .sa-actions-pair { flex-wrap: wrap; }
 .sa-control-actions { flex-wrap: wrap; gap: .3rem; }
-.sa-control-actions .btn { min-width: 0; font-size: .72rem; padding: .2rem .45rem; line-height: 1.3; white-space: nowrap; }
+.sa-control-actions .btn { min-width: 0; font-size: .9rem; padding: .35rem .7rem; line-height: 1.4; white-space: nowrap; }
 </style>
 
 <?php // Growth & billing charts: per day / week / month / year (super_admin/dashboard_chart_data.php). ?>

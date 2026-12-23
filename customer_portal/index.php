@@ -314,9 +314,8 @@ $show_edit_profile = ($_SERVER['REQUEST_METHOD'] === 'POST') || ($message !== ''
             <?php if($portal_photo_url !== ''){ ?>
                 <img src="<?= htmlspecialchars($portal_photo_url); ?>" class="portal-photo" alt="Customer Photo">
             <?php } else { ?>
-                <span class="portal-photo">
-                    <?= htmlspecialchars(strtoupper(substr(trim((string)$customer['customer_name']), 0, 1)) ?: 'C'); ?>
-                </span>
+                <?php require_once __DIR__ . '/../includes/branding_helper.php'; // No photo: the You2 Biz logo. ?>
+                <img src="<?= htmlspecialchars(branding_default_logo_url()); ?>" class="portal-photo" alt="You2 Biz" style="object-fit:contain;background:#fff;padding:4px">
             <?php } ?>
             <div>
                 <h1><?= htmlspecialchars($customer['customer_name']); ?></h1>

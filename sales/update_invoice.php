@@ -184,6 +184,25 @@ if(!can_modify_customer_invoice(
     throw new Exception(customer_invoice_modify_lock_message());
 }
 
+// Customer changed (Edit Invoice): only from one existing customer to another whose invoices are
+// all older than this one (so it becomes their last invoice); Partner Shops are not moved.
+$customer_changed = $customer_id !== (int)$invoice_row['customer_id'];
+if($customer_changed){
+    if((int)$invoice_row['customer_id'] <= 0 || $customer_id <= 0){
+        throw new Exception('The customer of this invoice cannot be changed.');
+    }
+    $new_customer_row = mysqli_fetch_assoc(mysqli_query($conn, 'SELECT id, customer_name FROM customers WHERE id=' . (int)$customer_id . ' AND user_id=' . (int)$user_id . ' LIMIT 1'));
+    if(!$new_customer_row){
+        throw new Exception('Select a valid customer.');
+    }
+    if(latest_existing_customer_invoice_id($conn, $user_id, $customer_id) > (int)$invoice_id){
+        throw new Exception($new_customer_row['customer_name'] . ' already has a later invoice, so this invoice cannot be moved to them.');
+    }
+    if(customer_invoice_is_partner_customer($conn, $user_id, (int)$invoice_row['customer_id']) || customer_invoice_is_partner_customer($conn, $user_id, $customer_id)){
+        throw new Exception('A Partner Shop invoice cannot be moved to another customer.');
+    }
+}
+
 $invoice_no = $invoice_row['invoice_no'];
 
 $old_customer_id = (int)$invoice_row['customer_id'];
@@ -399,6 +418,12 @@ mysqli_query(
     ==========================================
     */
 
+if(!empty($customer_changed)){
+    $new_customer_name = (string)$new_customer_row['customer_name'];
+    $name_stmt = mysqli_prepare($conn, 'UPDATE invoices SET customer_name=? WHERE id=? AND user_id=?');
+    mysqli_stmt_bind_param($name_stmt, 'sii', $new_customer_name, $invoice_id, $user_id);
+    mysqli_stmt_execute($name_stmt);
+}
 if(isset($_POST['po_no'])) invoice_po_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_no']);
 if(isset($_POST['po_name'])) invoice_po_name_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_name']);
 

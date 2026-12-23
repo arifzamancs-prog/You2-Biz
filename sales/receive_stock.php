@@ -34,6 +34,8 @@ $location_label = static function ($id) use ($locations) {
     if (!$location) return 'Location #' . (int)$id;
     return ($location['is_head_office'] ? 'Head Office' : $location['branch_name']) . (!empty($location['branch_code']) ? ' [' . $location['branch_code'] . ']' : '');
 };
+// Admin: Send Product can start from any location (From is a choice), not only the one selected.
+$send_from_choice = is_admin_user();
 $direction_badge = static fn($from, $to) => '<span class="badge badge-light border">' . $location_kind($from) . ' &rarr; ' . $location_kind($to) . '</span>';
 
 // Send stock from this location: Warehouse > Branch, Branch > Warehouse or Branch > Branch.
@@ -42,12 +44,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
     try {
         $base_request_key = (string)($_POST['request_key'] ?? '');
         $to_branch_id = (int)($_POST['to_branch_id'] ?? 0);
+        $send_from_id = $branch_id;
+        if ($send_from_choice && isset($locations[(int)($_POST['from_branch_id'] ?? 0)])) $send_from_id = (int)$_POST['from_branch_id'];
         $product_ids = $_POST['product_id'] ?? [];
         $quantities = $_POST['quantity'] ?? [];
         $variant_quantities = $_POST['variant_quantity'] ?? [];
         $variant_names = $_POST['variant_name'] ?? [];
         if (!is_array($product_ids) || !preg_match('/^[a-f0-9]{32,64}$/', $base_request_key)) throw new RuntimeException('Invalid send request. Reload the page and try again.');
-        if (!isset($locations[$to_branch_id]) || $to_branch_id === $branch_id) throw new RuntimeException('Select where the stock goes.');
+        if (!isset($locations[$to_branch_id]) || $to_branch_id === $send_from_id) throw new RuntimeException('Select where the stock goes.');
         $note = (string)($_POST['note'] ?? '');
         $distribution_ids = [];
         mysqli_begin_transaction($conn);
@@ -62,19 +66,19 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
                     if ($quantity <= 0) continue;
                     $variant_name = (string)($variant_names[$line_index][$variant_index] ?? '');
                     $request_key = substr(hash('sha256', $base_request_key . '|' . $line_index . '|' . $variant_name), 0, 48);
-                    $distribution_ids[] = fifo_inventory_distribute($conn, $user_id, $to_branch_id, $product_id, $quantity, $request_key, $note, $branch_id, $variant_name, $base_request_key, false);
+                    $distribution_ids[] = fifo_inventory_distribute($conn, $user_id, $to_branch_id, $product_id, $quantity, $request_key, $note, $send_from_id, $variant_name, $base_request_key, false);
                 }
             } else {
                 $quantity = (float)($quantities[$line_index] ?? 0);
                 if ($quantity <= 0) continue;
                 $request_key = substr(hash('sha256', $base_request_key . '|' . $line_index), 0, 48);
-                $distribution_ids[] = fifo_inventory_distribute($conn, $user_id, $to_branch_id, $product_id, $quantity, $request_key, $note, $branch_id, '', $base_request_key, false);
+                $distribution_ids[] = fifo_inventory_distribute($conn, $user_id, $to_branch_id, $product_id, $quantity, $request_key, $note, $send_from_id, '', $base_request_key, false);
             }
         }
         if (!$distribution_ids) throw new RuntimeException('Add a product and enter at least one quantity.');
         mysqli_commit($conn);
         $send_transaction = false;
-        $_SESSION['stock_receive_message'] = 'Stock sent to ' . $location_label($to_branch_id) . '. It will be added there once they receive it.';
+        $_SESSION['stock_receive_message'] = 'Stock sent' . ($send_from_id !== $branch_id ? ' from ' . $location_label($send_from_id) : '') . ' to ' . $location_label($to_branch_id) . '. It will be added there once they receive it.';
         header('Location: receive_stock.php');
         exit;
     } catch (Throwable $e) {
@@ -279,13 +283,25 @@ require_once '../includes/sidebar.php';
             <input type="hidden" name="action" value="send_stock">
             <input type="hidden" name="request_key" value="<?= bin2hex(random_bytes(24)); ?>">
             <div class="form-row">
+                <?php if ($send_from_choice) { ?>
+                <div class="form-group col-md-4"><label for="send-from">From</label>
+                    <select id="send-from" name="from_branch_id" class="form-control" required>
+                        <?php foreach (['Warehouse', 'Branch'] as $kind) { $group = array_filter($locations, fn($location) => $location_kind($location['id']) === $kind); if (!$group) continue; ?>
+                            <optgroup label="<?= $kind === 'Warehouse' ? 'Main Warehouse' : 'Branches'; ?>">
+                                <?php foreach ($group as $location) { ?><option value="<?= (int)$location['id']; ?>" data-kind="<?= $kind; ?>" <?= (int)$location['id'] === $branch_id ? 'selected' : ''; ?>><?= htmlspecialchars($location_label($location['id'])); ?></option><?php } ?>
+                            </optgroup>
+                        <?php } ?>
+                    </select>
+                </div>
+                <?php } else { ?>
                 <div class="form-group col-md-4"><label>From</label><input class="form-control" value="<?= htmlspecialchars($location_label($branch_id) . ' (' . $location_kind($branch_id) . ')'); ?>" readonly></div>
+                <?php } ?>
                 <div class="form-group col-md-4"><label for="send-to">To</label>
                     <select id="send-to" name="to_branch_id" class="form-control" required>
                         <option value="">Select location</option>
-                        <?php foreach (['Warehouse', 'Branch'] as $kind) { $group = array_filter($locations, fn($location) => $location_kind($location['id']) === $kind && (int)$location['id'] !== $branch_id); if (!$group) continue; ?>
+                        <?php foreach (['Warehouse', 'Branch'] as $kind) { $group = array_filter($locations, fn($location) => $location_kind($location['id']) === $kind && ($send_from_choice || (int)$location['id'] !== $branch_id)); if (!$group) continue; ?>
                             <optgroup label="<?= $kind === 'Warehouse' ? 'Main Warehouse' : 'Branches'; ?>">
-                                <?php foreach ($group as $location) { ?><option value="<?= (int)$location['id']; ?>" data-direction="<?= $location_kind($branch_id) . ' → ' . $kind; ?>"><?= htmlspecialchars($location_label($location['id'])); ?></option><?php } ?>
+                                <?php foreach ($group as $location) { ?><option value="<?= (int)$location['id']; ?>" data-kind="<?= $kind; ?>" data-direction="<?= $location_kind($branch_id) . ' → ' . $kind; ?>"<?= $send_from_choice && (int)$location['id'] === $branch_id ? ' hidden disabled' : ''; ?>><?= htmlspecialchars($location_label($location['id'])); ?></option><?php } ?>
                             </optgroup>
                         <?php } ?>
                     </select>
@@ -647,11 +663,15 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
     const direction = document.getElementById('send-direction');
     const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     let products = [];
-    to.addEventListener('change', function () {
+    // Admin: From can be any location; To leaves it out, and the products are those at From.
+    const from = document.getElementById('send-from');
+    function showDirection() {
         const option = to.selectedOptions[0];
+        const fromKind = from && from.selectedOptions[0] ? from.selectedOptions[0].dataset.kind : '';
         direction.hidden = !option || !option.value;
-        direction.textContent = option && option.value ? option.dataset.direction : '';
-    });
+        direction.textContent = option && option.value ? (fromKind ? fromKind + ' → ' + option.dataset.kind : option.dataset.direction) : '';
+    }
+    to.addEventListener('change', showDirection);
     function fillSelect(select) {
         select.innerHTML = '';
         select.add(new Option(products.length ? 'Select product' : 'No stock available here', ''));
@@ -687,10 +707,22 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
         lines.appendChild(row);
         fillSelect(row.querySelector('.send-product'));
     });
-    fetch('../sales/send_stock_products.php<?= $warehouse_receipt_mode ? '?warehouse=1' : ''; ?>', {cache: 'no-store', credentials: 'same-origin'})
-        .then(response => response.ok ? response.json() : [])
-        .then(list => { products = Array.isArray(list) ? list : []; lines.querySelectorAll('.send-product').forEach(fillSelect); })
-        .catch(() => { lines.querySelectorAll('.send-product').forEach(select => { select.innerHTML = '<option value="">Products could not be loaded</option>'; }); });
+    function loadProducts() {
+        lines.querySelectorAll('.send-product').forEach(select => { select.innerHTML = '<option value="">Loading products…</option>'; renderQuantity(select); });
+        const query = from ? '?from=' + encodeURIComponent(from.value) : '<?= $warehouse_receipt_mode ? '?warehouse=1' : ''; ?>';
+        fetch('../sales/send_stock_products.php' + query, {cache: 'no-store', credentials: 'same-origin'})
+            .then(response => response.ok ? response.json() : [])
+            .then(list => { products = Array.isArray(list) ? list : []; lines.querySelectorAll('.send-product').forEach(fillSelect); })
+            .catch(() => { lines.querySelectorAll('.send-product').forEach(select => { select.innerHTML = '<option value="">Products could not be loaded</option>'; }); });
+    }
+    if (from) from.addEventListener('change', function () {
+        [...to.options].forEach(option => { if (!option.value) return; const same = option.value === from.value; option.hidden = same; option.disabled = same; });
+        if (to.value === from.value) to.value = '';
+        [...lines.querySelectorAll('.send-line')].slice(1).forEach(row => row.remove());
+        showDirection();
+        loadProducts();
+    });
+    loadProducts();
     form.addEventListener('submit', function (event) {
         const filled = [...form.querySelectorAll('input[name^="quantity"], input[name^="variant_quantity"]')].some(input => Number(input.value) > 0);
         if (!filled) { event.preventDefault(); alert('Add a product and enter at least one quantity.'); return; }

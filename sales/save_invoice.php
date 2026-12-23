@@ -135,9 +135,7 @@ try{
             throw new Exception($exchange_reason);
         }
 
-        if((int)$exchange_source['branch_id'] !== (int)$branch_id){
-            throw new Exception("This invoice belongs to another branch.");
-        }
+        // An invoice of another branch can be exchanged here: the returned products come into this branch.
 
         // The new invoice is for the same customer as the returned one.
         $_POST['customer_id'] = (int)$exchange_source['customer_id'] > 0 ? (int)$exchange_source['customer_id'] : '';

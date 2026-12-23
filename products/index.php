@@ -305,7 +305,7 @@ require_once '../includes/sidebar.php';
             #product-list .sale-price-column{min-width:100px!important;width:100px!important;white-space:nowrap}
             /* Branch Stock and Total Stock: only as wide as their numbers need. */
             #product-list .all-branch-stock-column,#product-list .branch-stock-column{width:1%!important;min-width:85px!important;white-space:normal}
-            #product-list .product-action-column{width:76px!important;min-width:76px!important;white-space:nowrap}
+            #product-list .product-action-column{width:130px!important;min-width:130px!important;white-space:nowrap}
             #product-list.inventory-sales-product-list{table-layout:auto}
             #product-list .product-code-column{min-width:90px;white-space:nowrap}
             /* Model / Brand columns (Purchase Details shown): wider; Code then narrower, its text wrapping. */
@@ -313,6 +313,24 @@ require_once '../includes/sidebar.php';
             #product-list.has-model-brand .product-code-column{min-width:110px;max-width:130px;width:120px;white-space:normal;word-break:break-all}
             #product-list.inventory-sales-product-list .inventory-product-column{min-width:200px}
             #product-list.inventory-sales-product-list .purchase-price-column{width:125px;min-width:125px;word-break:normal;overflow-wrap:normal}
+            /* With Model / Brand the list still fits the screen (no side scroll): Product about half as wide as
+               before, the other columns take what they need; text wraps on small screens. */
+            #product-list.has-model-brand th,#product-list.has-model-brand td{padding:.5rem .45rem}
+            #product-list.has-model-brand .product-name-column{min-width:105px;width:18%}
+            #product-list.has-model-brand .product-model-column,#product-list.has-model-brand .product-brand-column{min-width:60px}
+            #product-list.has-model-brand .product-code-column{min-width:65px;max-width:110px;width:auto}
+            #product-list.has-model-brand .product-barcode-column{min-width:0}
+            /* Barcode column narrow (grows with the screen), the barcode filling it. */
+            #product-list.has-model-brand .product-barcode-img{display:block}
+            /* Laptop screens: Action and Barcode a little narrower so the list still fits. */
+            @media (max-width:1500px){#product-list .product-action-column{width:112px!important;min-width:112px!important}#product-list.has-model-brand .product-barcode-img svg{min-width:78px!important}}
+            /* Photo: only as wide as the picture. */
+            #product-list.has-model-brand .photo-column{width:1%!important;white-space:nowrap}
+            #product-list.has-model-brand .product-barcode-column{width:7vw}
+            #product-list.has-model-brand .product-barcode-img svg{width:100%!important;min-width:85px;max-width:none;height:34px!important}
+            #product-list.has-model-brand .purchase-price-column{white-space:normal;min-width:85px;width:auto}
+            #product-list.has-model-brand .sale-price-column{min-width:85px!important;width:auto!important;white-space:normal}
+            #product-list.has-model-brand .all-branch-stock-column{min-width:70px!important}
             .product-photo-preview{padding:0;border:0;background:transparent;cursor:zoom-in;line-height:0}
             .product-photo-preview img{transition:transform .15s ease}
             .product-photo-preview:hover img{transform:scale(1.08)}

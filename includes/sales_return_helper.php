@@ -71,6 +71,19 @@ function sales_return_schema($conn)
     }
 }
 
+// Where a return is taken: the branch the user works in now (a product sold at one branch can be
+// returned or exchanged at another); its stock, cash refund and credit note belong there.
+// Viewing All Branches: the invoice's own branch.
+function sales_return_branch($conn, $company_id, $invoice_id)
+{
+    $exists = sales_refund_query($conn, 'SELECT branch_id FROM invoices WHERE id=? AND user_id=? LIMIT 1', 'ii', [(int)$invoice_id, (int)$company_id])->get_result()->fetch_assoc();
+    if(!$exists) throw new RuntimeException('Invoice Not Found');
+    $scope = (int)selected_branch_id($conn, false);
+    if($scope > 0) return $scope;
+    if((int)$exists['branch_id'] <= 0) throw new RuntimeException('Invoice branch was not found.');
+    return (int)$exists['branch_id'];
+}
+
 function sales_return_fetch_invoice($conn, $company_id, $invoice_id)
 {
     return sales_refund_query(
@@ -104,16 +117,17 @@ function sales_return_block_reason($invoice)
 
 // The invoice's sold lines with what is still returnable and the refund per unit.
 // A discount on the invoice lowers the refund in the same ratio; added charges are not refunded.
-function sales_return_lines($conn, $invoice)
+function sales_return_lines($conn, $invoice, $exclude_refund_id = 0)
 {
     $invoice_id = (int)$invoice['id'];
+    $exclude_refund_id = (int)$exclude_refund_id;
     $subtotal = (float)sales_refund_query($conn, 'SELECT COALESCE(SUM(total_price),0) s FROM invoice_items WHERE invoice_id=?', 'i', [$invoice_id])->get_result()->fetch_assoc()['s'];
     $ratio = $subtotal > 0 ? min(1.0, max(0.0, (float)$invoice['total_amount'] / $subtotal)) : 1.0;
     $rows = sales_refund_query(
         $conn,
         'SELECT ii.*, p.product_name, p.sku,
                 COALESCE((SELECT SUM(ri.quantity) FROM sales_refund_items ri JOIN sales_refunds r ON r.id=ri.refund_id
-                          WHERE ri.invoice_item_id=ii.id AND r.user_id=?), 0) AS returned_qty
+                          WHERE ri.invoice_item_id=ii.id AND r.user_id=? AND r.id<>' . $exclude_refund_id . '), 0) AS returned_qty
          FROM invoice_items ii
          LEFT JOIN products p ON p.id=ii.product_id
          WHERE ii.invoice_id=? AND ii.quantity>0 AND ii.unit_price>0
@@ -143,9 +157,9 @@ function sales_return_line_label($line)
 }
 
 // The lines picked on a return form (qty and condition per invoice item), checked against what can still be returned.
-function sales_return_pick($conn, $invoice, $return_qty, $item_condition)
+function sales_return_pick($conn, $invoice, $return_qty, $item_condition, $exclude_refund_id = 0)
 {
-    $lines = sales_return_lines($conn, $invoice);
+    $lines = sales_return_lines($conn, $invoice, $exclude_refund_id);
     $picked = [];
     $total = 0.0;
 
@@ -219,7 +233,8 @@ function sales_return_customer_due($conn, $company_id, $branch_id, $customer_id)
 }
 
 // Step 1: credit note with the returned lines, and stock back in. Call inside a transaction.
-function sales_return_create($conn, $company_id, $branch_id, $invoice, $pick, $actor_id, $actor_name, $note)
+// $reuse (Edit): the return being edited (its row, number and credit note are kept).
+function sales_return_create($conn, $company_id, $branch_id, $invoice, $pick, $actor_id, $actor_name, $note, $reuse = null)
 {
     $company_id = (int)$company_id;
     $branch_id = (int)$branch_id;
@@ -229,6 +244,12 @@ function sales_return_create($conn, $company_id, $branch_id, $invoice, $pick, $a
     $note = mb_substr(trim((string)$note), 0, 1000);
     $key = bin2hex(random_bytes(32));
 
+    if($reuse){
+        $refund_id = (int)$reuse['id'];
+        $number = (string)$reuse['credit_no'];
+        $credit_id = (int)$reuse['credit_invoice_id'];
+        sales_refund_query($conn, 'UPDATE sales_refunds SET reason=?, return_value=?, amount=0, wallet_id=0, due_adjusted=0, advance_amount=0 WHERE id=? AND user_id=?', 'sdii', [$note, $value, $refund_id, $company_id]);
+    }else{
     sales_refund_query(
         $conn,
         'INSERT INTO sales_refunds(user_id,invoice_id,branch_id,wallet_id,amount,reason,actor_id,request_key,return_value) VALUES(?,?,?,0,0,?,?,?,?)',
@@ -237,9 +258,13 @@ function sales_return_create($conn, $company_id, $branch_id, $invoice, $pick, $a
     );
     $refund_id = (int)$conn->insert_id;
     $number = 'REF-' . $refund_id . '-' . bin2hex(random_bytes(4));
+    }
     $cn_note = 'Return ' . $number . ' for ' . $invoice['invoice_no'] . ($note !== '' ? ': ' . $note : '');
 
     // The credit note starts fully unsettled (due = -value); step 2 settles it.
+    if($reuse){
+        sales_refund_query($conn, 'UPDATE invoices SET total_amount=?, paid_amount=0, due_amount=?, notes=? WHERE id=? AND user_id=?', 'ddsii', [-$value, -$value, $cn_note, $credit_id, $company_id]);
+    }else{
     sales_refund_query(
         $conn,
         "INSERT INTO invoices(user_id,branch_id,invoice_no,customer_id,customer_name,invoice_date,total_amount,paid_amount,due_amount,payment_status,accounting_status,notes,created_by_user_id,created_by_name,created_by_type)
@@ -249,6 +274,7 @@ function sales_return_create($conn, $company_id, $branch_id, $invoice, $pick, $a
     );
     $credit_id = (int)$conn->insert_id;
     sales_refund_query($conn, 'UPDATE sales_refunds SET credit_invoice_id=? WHERE id=?', 'ii', [$credit_id, $refund_id]);
+    }
 
     foreach($pick['lines'] as $row){
         $line = $row['line'];
@@ -554,4 +580,97 @@ function sales_return_damaged_by_product($conn, $company_id, $branch_id)
 function sales_return_damaged_qty($conn, $company_id, $branch_id, $product_id, $variant_name)
 {
     return (float)(sales_return_damaged_by_product($conn, $company_id, $branch_id)[(int)$product_id][(string)$variant_name] ?? 0);
+}
+
+/* ---- Edit a return (Sales Return list → Edit) ----
+ * The old return is undone (stock, wallet, dues) and the edited one is saved in its place, in one
+ * transaction; its Return No and credit note stay the same. */
+
+// The return with its credit note number, or null.
+function sales_return_get($conn, $company_id, $refund_id, $for_update = false)
+{
+    return sales_refund_query(
+        $conn,
+        'SELECT r.*, cn.invoice_no AS credit_no FROM sales_refunds r LEFT JOIN invoices cn ON cn.id=r.credit_invoice_id AND cn.user_id=r.user_id
+         WHERE r.id=? AND r.user_id=?' . ($for_update ? ' FOR UPDATE' : ''),
+        'ii',
+        [(int)$refund_id, (int)$company_id]
+    )->get_result()->fetch_assoc() ?: null;
+}
+
+// '' when the return can be edited, otherwise the reason.
+function sales_return_edit_block_reason($conn, $company_id, $refund)
+{
+    if(!$refund || (float)($refund['return_value'] ?? 0) <= 0 || (int)$refund['credit_invoice_id'] <= 0 || (string)($refund['credit_no'] ?? '') === ''){
+        return 'This return cannot be edited.';
+    }
+    if((int)($refund['exchange_invoice_id'] ?? 0) > 0 || (float)($refund['exchange_amount'] ?? 0) > 0.009){
+        return 'An exchange return cannot be edited.';
+    }
+    $credit_id = (int)$refund['credit_invoice_id'];
+    if(sales_refund_query($conn, 'SELECT 1 FROM invoice_charges WHERE invoice_id=? LIMIT 1', 'i', [$credit_id])->get_result()->fetch_row()){
+        return 'An e-shop order cancellation cannot be edited.';
+    }
+    // The advance it left must still be unused.
+    $credit = sales_refund_query($conn, 'SELECT due_amount FROM invoices WHERE id=? AND user_id=?', 'ii', [$credit_id, (int)$company_id])->get_result()->fetch_assoc();
+    if(!$credit || abs((float)$credit['due_amount'] + (float)$refund['advance_amount']) > 0.009){
+        return 'The advance from this return has already been used, so it cannot be edited.';
+    }
+    // Stock it put back must still be there.
+    $sold_again = sales_refund_query(
+        $conn,
+        "SELECT 1 FROM stock_batches WHERE user_id=? AND source_type='sales_refund' AND source_id=? AND remaining_quantity < quantity - 0.0001 LIMIT 1",
+        'ii',
+        [(int)$company_id, (int)$refund['id']]
+    )->get_result()->fetch_row();
+    if($sold_again){
+        return 'Stock from this return has already been sold or moved, so it cannot be edited.';
+    }
+    return '';
+}
+
+// Undoes a return's stock, wallet and due effects (its row and credit note stay). Inside a transaction.
+function sales_return_reverse($conn, $company_id, $refund)
+{
+    $company_id = (int)$company_id;
+    $refund_id = (int)$refund['id'];
+    $credit_id = (int)$refund['credit_invoice_id'];
+    $number = (string)$refund['credit_no'];
+
+    // Cash paid back: into the wallet again.
+    if((float)$refund['amount'] > 0.009 && (int)$refund['wallet_id'] > 0){
+        sales_refund_query($conn, 'UPDATE wallets SET balance=balance+? WHERE id=? AND user_id=?', 'dii', [(float)$refund['amount'], (int)$refund['wallet_id'], $company_id]);
+    }
+    sales_refund_query($conn, 'DELETE FROM transactions WHERE txn_no=? AND user_id=?', 'si', [$number, $company_id]);
+
+    // Dues it paid off: owed again.
+    $applied = sales_refund_query(
+        $conn,
+        'SELECT id, invoice_id, opening_due_id, amount FROM customer_payments WHERE user_id=? AND note LIKE ?',
+        'is',
+        [$company_id, 'Return ' . $number . ' (Due - %']
+    )->get_result()->fetch_all(MYSQLI_ASSOC);
+    foreach($applied as $row){
+        $take = (float)$row['amount'];
+        if((int)($row['opening_due_id'] ?? 0) > 0){
+            sales_refund_query($conn, "UPDATE customer_opening_dues SET paid_amount=paid_amount-?, due_amount=due_amount+?, status=IF(paid_amount>0.009,'partial','due') WHERE id=? AND user_id=?", 'ddii', [$take, $take, (int)$row['opening_due_id'], $company_id]);
+        }elseif((int)$row['invoice_id'] > 0){
+            sales_refund_query($conn, "UPDATE invoices SET paid_amount=paid_amount-?, due_amount=due_amount+?, payment_status=IF(paid_amount>0.009,'partial','due') WHERE id=? AND user_id=?", 'ddii', [$take, $take, (int)$row['invoice_id'], $company_id]);
+        }
+        sales_refund_query($conn, 'DELETE FROM customer_payments WHERE id=? AND user_id=?', 'ii', [(int)$row['id'], $company_id]);
+    }
+    // Its own entries on the credit note (cash refund, due deducted).
+    sales_refund_query($conn, 'DELETE FROM customer_payments WHERE user_id=? AND invoice_id=?', 'ii', [$company_id, $credit_id]);
+
+    // Stock it put back: out again.
+    $items = sales_refund_query($conn, 'SELECT ri.quantity, ri.restock, ii.product_id FROM sales_refund_items ri JOIN invoice_items ii ON ii.id=ri.invoice_item_id WHERE ri.refund_id=?', 'i', [$refund_id])->get_result()->fetch_all(MYSQLI_ASSOC);
+    foreach($items as $item){
+        if((int)$item['restock'] === 1){
+            sales_refund_query($conn, 'UPDATE products SET current_stock=current_stock-? WHERE id=? AND user_id=?', 'iii', [(int)$item['quantity'], (int)$item['product_id'], $company_id]);
+        }
+    }
+    sales_refund_query($conn, "DELETE FROM stock_batches WHERE user_id=? AND source_type='sales_refund' AND source_id=?", 'ii', [$company_id, $refund_id]);
+    sales_refund_query($conn, 'DELETE FROM stock_transactions WHERE user_id=? AND reference_no=?', 'is', [$company_id, $number]);
+    sales_refund_query($conn, 'DELETE FROM invoice_items WHERE invoice_id=?', 'i', [$credit_id]);
+    sales_refund_query($conn, 'DELETE FROM sales_refund_items WHERE refund_id=?', 'i', [$refund_id]);
 }

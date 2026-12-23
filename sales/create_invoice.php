@@ -61,7 +61,7 @@ if($exchange_id > 0){
     }
 
     sales_return_schema($conn);
-    require_branch_record_access($conn, 'invoices', $exchange_id, 'sales_return.php');
+    // An invoice of any branch can be exchanged here (the return comes into this branch).
     $exchange_invoice = sales_return_fetch_invoice($conn, (int)$user_id, $exchange_id);
     $exchange_error = sales_return_block_reason($exchange_invoice);
 
@@ -587,6 +587,9 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                 /* Columns keep a usable width however many invoice charge columns there are;
                    when they do not fit, the table scrolls sideways instead of squeezing them. */
                 #productTable th:first-child{min-width:240px}
+                /* A long product name does not widen its column: the picked name is cut with "…". */
+                #productTable td:has(> select.product){max-width:0}
+                #productTable td:has(> select.product) .select2-container{width:100%!important;max-width:100%}
                 #productTable .product-charge-column{min-width:120px}
                 #productTable .form-control.stock,
                 #productTable .form-control.price,
@@ -942,6 +945,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
         min="0"
         name="paid_amount"
         id="paid_amount"
+        value="0.00"
         class="form-control">
     <?php } ?>
 
@@ -1188,6 +1192,9 @@ $page_script = '
 <script>
 
 let paidAmountManuallyChanged = false;
+// Paid Amount starts at 0.00 and stays as typed (it is not filled with the Grand Total);
+// Cash Box works out Paid from the cash received.
+const paidAmountAutoFill = ' . ($invoice_cash_box_mode ? 'true' : 'false') . ';
 const existingCustomerPhones = ' . json_encode(array_values(array_unique($existing_customer_phones))) . ';
 
 function normalizePhoneForCompare(phone){
@@ -1302,8 +1309,14 @@ if($(this).val()=="instant"){
         const currentAction = $("#action").val() || "save";
         // In an exchange the customer only pays what is left after the exchange credit.
         const grandTotal = Math.max(exchangePayableTotal(parseFloat($("#grand_total").val()) || 0), 0);
-        const paidTotal = parseFloat($("#paid_amount").val()) || 0;
+        let paidTotal = parseFloat($("#paid_amount").val()) || 0;
         const isInstantCustomer = $("#customer_type").val() === "instant";
+        // Instant Customer pays in full: Paid left at 0.00 is taken as the Grand Total on saving.
+        if(isInstantCustomer && !paidAmountAutoFill && !exchangeMode && paidTotal <= 0.009 && grandTotal > 0){
+            paidTotal = grandTotal;
+            $("#paid_amount").val(grandTotal.toFixed(2));
+            calculateDue();
+        }
 
         if(exchangeMode && exchangeCreditAmount() <= 0){
             alert("Enter the quantities to return.");
@@ -1919,7 +1932,7 @@ function updatePreviousDueDisplay(){
         $("#previous_due_div").hide();
         $("#customer_balance_label").text("Previous Due");
         $("#previous_due_display").val("BDT 0.00");
-        if(!paidAmountManuallyChanged){
+        if(!paidAmountManuallyChanged && paidAmountAutoFill){
             $("#paid_amount").val((parseFloat($("#grand_total").val()) || 0).toFixed(2));
         }
         calculateDue();
@@ -1945,7 +1958,7 @@ function updatePreviousDueDisplay(){
         $("#previous_due_div").hide();
     }
 
-    if(!paidAmountManuallyChanged){
+    if(!paidAmountManuallyChanged && paidAmountAutoFill){
         let grand = parseFloat($("#grand_total").val()) || 0;
         $("#paid_amount").val(autoPaidAmountForCurrentSelection(grand).toFixed(2));
     }
@@ -2100,7 +2113,7 @@ function calculateGrandTotal(){
     $("#grand_total")
         .val(grand.toFixed(2));
 
-    if(!paidAmountManuallyChanged){
+    if(!paidAmountManuallyChanged && paidAmountAutoFill){
         $("#paid_amount")
             .val(autoPaidAmountForCurrentSelection(grand).toFixed(2));
 
@@ -2161,11 +2174,8 @@ function calculateDue(){
         $("#due_amount").val(exchangeRefund.toFixed(2));
     }
 
-    if(isInstantCustomer && Math.abs(paid - grand) > 0.01){
-        $("#paid_amount_warning").show();
-    }else{
-        $("#paid_amount_warning").hide();
-    }
+    // The Instant Customer note under Paid Amount is not shown (Paid starts at 0.00).
+    $("#paid_amount_warning").hide();
     let status = "due";
 
     if(isInstantCustomer){

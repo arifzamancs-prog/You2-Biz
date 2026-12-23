@@ -14,19 +14,39 @@ if(is_agent_user() || !sales_return_enabled($conn, $cid)){
 
 sales_return_schema($conn);
 $invoice_id = (int)($_GET['invoice_id'] ?? 0);
-require_branch_record_access($conn, 'invoices', $invoice_id, 'sales_return.php');
+// Edit (Sales Return list → Edit): the form opens with the return's quantities and settlement.
+$edit_id = (int)($_GET['edit'] ?? 0);
+$edit_return = $edit_id > 0 ? sales_return_get($conn, $cid, $edit_id) : null;
+if($edit_id > 0){
+    if(!$edit_return){
+        header('Location: sales_return.php');
+        exit;
+    }
+    $invoice_id = (int)$edit_return['invoice_id'];
+}
 try{
-    $branch = stock_invoice_branch($conn, $cid, $invoice_id);
+    // Edit: where the return was taken; new: where the user works now (any branch's invoice).
+    $branch = $edit_return ? (int)$edit_return['branch_id'] : sales_return_branch($conn, $cid, $invoice_id);
 }catch(RuntimeException $e){
     $_SESSION['sales_return_error'] = $e->getMessage();
     header('Location: sales_return.php');
     exit;
 }
 $GLOBALS['stock_wallet_branch_id'] = $branch;
+$return_branch_id = (int)$branch; // kept: the navbar reuses $branch
 
 $invoice = sales_return_fetch_invoice($conn, $cid, $invoice_id);
 $block_reason = sales_return_block_reason($invoice);
-$lines = $invoice && $block_reason === '' ? sales_return_lines($conn, $invoice) : [];
+if($block_reason === '' && $edit_return) $block_reason = sales_return_edit_block_reason($conn, $cid, $edit_return);
+$lines = $invoice && $block_reason === '' ? sales_return_lines($conn, $invoice, $edit_id) : [];
+$edit_qty = [];
+$edit_condition = [];
+if($edit_return){
+    foreach(sales_refund_query($conn, 'SELECT invoice_item_id, quantity, item_condition FROM sales_refund_items WHERE refund_id=?', 'i', [$edit_id])->get_result()->fetch_all(MYSQLI_ASSOC) as $edit_item){
+        $edit_qty[(int)$edit_item['invoice_item_id']] = ($edit_qty[(int)$edit_item['invoice_item_id']] ?? 0) + (int)$edit_item['quantity'];
+        $edit_condition[(int)$edit_item['invoice_item_id']] = (string)$edit_item['item_condition'];
+    }
+}
 
 if($block_reason === '' && array_sum(array_column($lines, 'returnable_qty')) <= 0){
     $block_reason = 'Everything on this invoice has already been returned.';
@@ -34,8 +54,10 @@ if($block_reason === '' && array_sum(array_column($lines, 'returnable_qty')) <= 
 
 $customer_id = (int)($invoice['customer_id'] ?? 0);
 $customer_due = sales_return_customer_due($conn, $cid, $branch, $customer_id);
+// Edit: the due this return took off is owed again once it is undone.
+if($edit_return) $customer_due = round($customer_due + (float)$edit_return['due_adjusted'], 2);
 $wallet_rows = sales_refund_query($conn, "SELECT id, wallet_name, balance FROM wallets WHERE user_id=? AND branch_id=? AND status='active' AND is_system<>2 ORDER BY is_system DESC, wallet_name", 'ii', [$cid, $branch])->get_result()->fetch_all(MYSQLI_ASSOC);
-$default_wallet_id = (int)($invoice['receive_wallet_id'] ?? 0);
+$default_wallet_id = $edit_return && (int)$edit_return['wallet_id'] > 0 ? (int)$edit_return['wallet_id'] : (int)($invoice['receive_wallet_id'] ?? 0);
 $error = $_SESSION['sales_return_error'] ?? '';
 unset($_SESSION['sales_return_error']);
 
@@ -53,7 +75,7 @@ require_once '../includes/sidebar.php';
 <div class="card">
 
 <div class="card-header d-flex align-items-center">
-    <h3 class="card-title mb-0">Sales Return</h3>
+    <h3 class="card-title mb-0"><?= $edit_return ? 'Edit Sales Return ' . sales_return_h($edit_return['credit_no']) : 'Sales Return'; ?></h3>
     <div class="ml-auto">
         <a href="sales_return.php" class="btn btn-secondary btn-sm">Back</a>
     </div>
@@ -77,6 +99,9 @@ require_once '../includes/sidebar.php';
             <tr><th style="width:40%">Invoice No</th><td><?= sales_return_h($invoice['invoice_no']); ?></td></tr>
             <tr><th>Date</th><td><?= sales_return_h(app_date($invoice['invoice_date'])); ?></td></tr>
             <tr><th>Customer</th><td><?= sales_return_h($invoice['customer_name']); ?><?= !empty($invoice['customer_code']) ? ' (ID: ' . sales_return_h($invoice['customer_code']) . ')' : ''; ?></td></tr>
+            <?php if((int)$invoice['branch_id'] !== $return_branch_id){ $branch_names = sales_refund_query($conn, 'SELECT id, branch_name, is_head_office FROM branches WHERE user_id=? AND id IN (?,?)', 'iii', [$cid, (int)$invoice['branch_id'], $return_branch_id])->get_result()->fetch_all(MYSQLI_ASSOC); $branch_name = []; foreach($branch_names as $b){ $branch_name[(int)$b['id']] = $b['is_head_office'] ? 'Head Office' : $b['branch_name']; } ?>
+            <tr><th>Branch</th><td>Sold at <strong><?= sales_return_h($branch_name[(int)$invoice['branch_id']] ?? '-'); ?></strong>, returned at <strong><?= sales_return_h($branch_name[$return_branch_id] ?? '-'); ?></strong> (stock and cash refund here)</td></tr>
+            <?php } ?>
         </table>
     </div>
     <div class="col-md-6">
@@ -99,6 +124,7 @@ require_once '../includes/sidebar.php';
 <form method="post" action="sales_return_save.php" id="salesReturnForm">
 
 <input type="hidden" name="invoice_id" value="<?= (int)$invoice['id']; ?>">
+<input type="hidden" name="edit_id" value="<?= (int)$edit_id; ?>">
 
 <div class="table-responsive">
 <table class="table table-bordered">
@@ -122,14 +148,14 @@ require_once '../includes/sidebar.php';
             <td class="text-right"><?= number_format($line['refund_unit_price'], 2); ?></td>
             <td>
                 <input type="number" name="return_qty[<?= (int)$line['id']; ?>]" class="form-control return-qty"
-                       min="0" max="<?= (int)$line['returnable_qty']; ?>" step="1" value="0"
+                       min="0" max="<?= (int)$line['returnable_qty']; ?>" step="1" value="<?= (int)($edit_qty[(int)$line['id']] ?? 0); ?>"
                        <?= (int)$line['returnable_qty'] <= 0 ? 'readonly' : ''; ?>>
                 <small class="text-muted">Max <?= (int)$line['returnable_qty']; ?></small>
             </td>
             <td>
                 <select name="item_condition[<?= (int)$line['id']; ?>]" class="form-control">
                     <option value="restock">Back to stock</option>
-                    <option value="damaged">Damaged</option>
+                    <option value="damaged" <?= ($edit_condition[(int)$line['id']] ?? '') === 'damaged' ? 'selected' : ''; ?>>Damaged</option>
                 </select>
             </td>
             <td class="text-right line-total">0.00</td>
@@ -151,7 +177,7 @@ require_once '../includes/sidebar.php';
     <div class="col-md-4">
         <div class="form-group">
             <label>Cash Refund</label>
-            <input type="number" name="cash_refund" id="cashRefund" class="form-control settle" min="0" step="0.01" value="0">
+            <input type="number" name="cash_refund" id="cashRefund" class="form-control settle" min="0" step="0.01" value="<?= $edit_return ? sales_return_h(number_format((float)$edit_return['amount'], 2, '.', '')) : '0'; ?>">
             <select name="refund_wallet_id" id="refundWallet" class="form-control mt-2">
                 <?php foreach($wallet_rows as $wallet){ ?>
                     <option value="<?= (int)$wallet['id']; ?>" <?= (int)$wallet['id'] === $default_wallet_id ? 'selected' : ''; ?>>
@@ -167,7 +193,7 @@ require_once '../includes/sidebar.php';
     <div class="col-md-4">
         <div class="form-group">
             <label>Deduct from Due</label>
-            <input type="number" name="due_adjusted" id="dueAdjusted" class="form-control settle" min="0" max="<?= sales_return_h(number_format($customer_due, 2, '.', '')); ?>" step="0.01" value="0">
+            <input type="number" name="due_adjusted" id="dueAdjusted" class="form-control settle" min="0" max="<?= sales_return_h(number_format($customer_due, 2, '.', '')); ?>" step="0.01" value="<?= $edit_return ? sales_return_h(number_format((float)$edit_return['due_adjusted'], 2, '.', '')) : '0'; ?>">
             <small class="text-muted">Customer due: <?= number_format($customer_due, 2); ?></small>
         </div>
     </div>
@@ -175,7 +201,7 @@ require_once '../includes/sidebar.php';
     <div class="col-md-4">
         <div class="form-group">
             <label>Keep as Advance</label>
-            <input type="number" name="advance_amount" id="advanceAmount" class="form-control settle" min="0" step="0.01" value="0">
+            <input type="number" name="advance_amount" id="advanceAmount" class="form-control settle" min="0" step="0.01" value="<?= $edit_return ? sales_return_h(number_format((float)$edit_return['advance_amount'], 2, '.', '')) : '0'; ?>">
             <small class="text-muted">Used against the customer's next purchase.</small>
         </div>
     </div>
@@ -186,11 +212,11 @@ require_once '../includes/sidebar.php';
 
 <div class="form-group">
     <label>Note / Reason</label>
-    <textarea name="note" class="form-control" rows="2" maxlength="1000"></textarea>
+    <textarea name="note" class="form-control" rows="2" maxlength="1000"><?= $edit_return ? sales_return_h($edit_return['reason']) : ''; ?></textarea>
 </div>
 
 <button type="submit" class="btn btn-primary" id="saveReturn">
-    <i class="fas fa-undo"></i> Save Return &amp; Print
+    <i class="fas fa-undo"></i> <?= $edit_return ? 'Update Return &amp; Print' : 'Save Return &amp; Print'; ?>
 </button>
 
 </form>
@@ -213,6 +239,7 @@ require_once '../includes/sidebar.php';
     var due = document.getElementById("dueAdjusted");
     var advance = document.getElementById("advanceAmount");
     var status = document.getElementById("settleStatus");
+    // Edit: the saved split shows first; a quantity change splits the new total again (Cash follows).
     var touched = false;
     function num(el){ return el ? (parseFloat(el.value) || 0) : 0; }
     function money(v){ return (Math.round(v * 100) / 100).toFixed(2); }

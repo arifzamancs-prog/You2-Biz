@@ -23,7 +23,8 @@ $find_matches = [];
 if($find !== ''){
     $found = sales_refund_query(
         $conn,
-        'SELECT id FROM invoices WHERE user_id=? AND invoice_no=?' . ($branch_scope > 0 ? ' AND branch_id=' . (int)$branch_scope : '') . ' LIMIT 1',
+        // Any branch's invoice: a product sold at one branch can be returned at another.
+        'SELECT id FROM invoices WHERE user_id=? AND invoice_no=? LIMIT 1',
         'is',
         [$cid, $find]
     )->get_result()->fetch_assoc();
@@ -55,7 +56,7 @@ if($find !== ''){
         "SELECT i.id, i.invoice_no, i.invoice_date, i.customer_name, i.total_amount, c.phone, c.customer_code
          FROM invoices i LEFT JOIN customers c ON c.id=i.customer_id AND c.user_id=i.user_id
          WHERE i.user_id=? AND i.accounting_status='posted' AND i.total_amount>0 AND (i.created_by_type IS NULL OR i.created_by_type<>'sales_refund')
-" . ($branch_scope > 0 ? ' AND i.branch_id=' . (int)$branch_scope : '') . '
+" . '
          AND (' . implode(' OR ', $where) . ')
          ORDER BY i.id DESC LIMIT 50',
         $types,
@@ -91,7 +92,7 @@ $recent = sales_refund_query(
     "SELECT i.invoice_no, i.customer_name, i.total_amount, c.phone FROM invoices i
      LEFT JOIN customers c ON c.id=i.customer_id AND c.user_id=i.user_id
      WHERE i.user_id=? AND i.accounting_status='posted' AND i.total_amount>0 AND (i.created_by_type IS NULL OR i.created_by_type<>'sales_refund')
-" . ($branch_scope > 0 ? ' AND i.branch_id=' . (int)$branch_scope : '') . '
+" . '
      ORDER BY i.id DESC LIMIT 300',
     'i',
     [$cid]
@@ -197,7 +198,13 @@ require_once '../includes/sidebar.php';
             <td><?= number_format((float)$row['amount'], 2); ?><?= (float)$row['amount'] > 0 && !empty($row['wallet_name']) ? '<br><small class="text-muted">' . sales_return_list_h($row['wallet_name']) . '</small>' : ''; ?></td>
             <?php if($show_due_column){ ?><td><?= number_format((float)$row['due_adjusted'], 2); ?></td><?php } ?>
             <?php if($show_advance_column){ ?><td><?= number_format((float)$row['advance_amount'], 2); ?></td><?php } ?>
-            <td><a href="sales_return_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-sm">Print</a></td>
+            <td class="text-nowrap">
+                <a href="sales_return_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-sm">Print</a>
+                <?php // Edit: a return of products (not an exchange, not the old cash-only refund). ?>
+                <?php if((float)$row['return_value'] > 0 && empty($row['exchange_invoice_id']) && (float)$row['exchange_amount'] <= 0.009 && !is_agent_user()){ ?>
+                <a href="sales_return_create.php?edit=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm">Edit</a>
+                <?php } ?>
+            </td>
         </tr>
     <?php } ?>
     </tbody>

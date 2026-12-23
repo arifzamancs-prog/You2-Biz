@@ -14,9 +14,12 @@ if(is_agent_user() || !sales_return_enabled($conn, $cid) || $_SERVER['REQUEST_ME
 // Schema work before the transaction: CREATE/ALTER TABLE would commit it.
 sales_return_schema($conn);
 $invoice_id = (int)($_POST['invoice_id'] ?? 0);
-require_branch_record_access($conn, 'invoices', $invoice_id, 'sales_return.php');
+// Edit: the return being changed (it must belong to this invoice).
+$edit_id = (int)($_POST['edit_id'] ?? 0);
 try{
-    $branch = stock_invoice_branch($conn, $cid, $invoice_id);
+    // Edit: where the return was taken; new: where the user works now (any branch's invoice).
+    $edit_branch = $edit_id > 0 ? sales_return_get($conn, $cid, $edit_id) : null;
+    $branch = $edit_branch ? (int)$edit_branch['branch_id'] : sales_return_branch($conn, $cid, $invoice_id);
 }catch(RuntimeException $e){
     $_SESSION['sales_return_error'] = $e->getMessage();
     header('Location: sales_return.php');
@@ -38,7 +41,16 @@ try{
         throw new RuntimeException($reason);
     }
 
-    $pick = sales_return_pick($conn, $invoice, $_POST['return_qty'] ?? [], $_POST['item_condition'] ?? []);
+    $edit_return = null;
+    if($edit_id > 0){
+        $edit_return = sales_return_get($conn, $cid, $edit_id, true);
+        if(!$edit_return || (int)$edit_return['invoice_id'] !== $invoice_id) throw new RuntimeException('Return not found.');
+        if(($reason = sales_return_edit_block_reason($conn, $cid, $edit_return)) !== '') throw new RuntimeException($reason);
+        // The old return is undone first; the edited one takes its place (same Return No).
+        sales_return_reverse($conn, $cid, $edit_return);
+    }
+
+    $pick = sales_return_pick($conn, $invoice, $_POST['return_qty'] ?? [], $_POST['item_condition'] ?? [], $edit_id);
 
     if((int)$invoice['customer_id'] <= 0 && ($due > 0 || $advance > 0)){
         throw new RuntimeException('Instant Customer: the return can only be refunded in cash.');
@@ -53,7 +65,7 @@ try{
 
     $actor_id = (int)($_SESSION['login_user_id'] ?? $cid);
     $actor_name = trim((string)($_SESSION['login_name'] ?? ''));
-    $return = sales_return_create($conn, $cid, $branch, $invoice, $pick, $actor_id, $actor_name, (string)($_POST['note'] ?? ''));
+    $return = sales_return_create($conn, $cid, $branch, $invoice, $pick, $actor_id, $actor_name, (string)($_POST['note'] ?? ''), $edit_return);
     sales_return_settle($conn, $cid, $branch, $invoice, $return, [
         'cash' => $cash,
         'wallet_id' => (int)($_POST['refund_wallet_id'] ?? 0),
@@ -73,6 +85,6 @@ try{
         error_log($e->getMessage());
     }
 
-    header('Location: sales_return_create.php?invoice_id=' . $invoice_id);
+    header('Location: sales_return_create.php?' . ($edit_id > 0 ? 'edit=' . $edit_id : 'invoice_id=' . $invoice_id));
     exit;
 }

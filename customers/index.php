@@ -248,9 +248,12 @@ require_once '../includes/sidebar.php';
                                 alt="<?= htmlspecialchars($row['customer_name']); ?>"
                                 class="customer-photo-thumb">
                         <?php } else { ?>
-                            <span class="customer-photo-fallback">
-                                <?= htmlspecialchars(strtoupper(substr(trim((string)$row['customer_name']), 0, 1)) ?: 'C'); ?>
-                            </span>
+                            <?php // No photo: the You2 Biz logo. ?>
+                            <img
+                                src="<?= htmlspecialchars(branding_default_logo_url()); ?>"
+                                alt="You2 Biz"
+                                class="customer-photo-thumb"
+                                style="object-fit:contain;background:#fff;padding:3px">
                         <?php } ?>
                     <?php } ?>
                 </td>

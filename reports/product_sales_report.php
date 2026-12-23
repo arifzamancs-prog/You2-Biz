@@ -31,7 +31,11 @@ $from_date = $valid_date(trim($_GET['from_date'] ?? '')) ?: date('Y-m-d');
 $to_date = $valid_date(trim($_GET['to_date'] ?? '')) ?: date('Y-m-d');
 if($from_date > $to_date){ [$from_date, $to_date] = [$to_date, $from_date]; }
 $h = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
-$link = static fn($f, $t) => '?' . http_build_query(['from_date' => $f, 'to_date' => $t]);
+// One product's own sale report (Action → Details): its invoices in the same date range.
+$detail_product_id = (int)($_GET['product_id'] ?? 0);
+$detail_variant = isset($_GET['variant']) ? trim((string)$_GET['variant']) : null;
+$detail_params = $detail_product_id > 0 ? ['product_id' => $detail_product_id] + ($detail_variant !== null ? ['variant' => $detail_variant] : []) : [];
+$link = static fn($f, $t) => '?' . http_build_query(['from_date' => $f, 'to_date' => $t] + $detail_params);
 
 $sql = "SELECT
             p.id AS product_id,
@@ -88,6 +92,39 @@ while($row = mysqli_fetch_assoc($result)){
     $grand_amount += (float)$row['total_amount'];
 }
 
+$detail_product = null;
+$detail_rows = [];
+$detail_qty = 0;
+$detail_amount = 0;
+if($detail_product_id > 0){
+    $detail_stmt = mysqli_prepare($conn, 'SELECT id, product_name, sku FROM products WHERE id=? AND user_id=? LIMIT 1');
+    mysqli_stmt_bind_param($detail_stmt, 'ii', $detail_product_id, $user_id);
+    mysqli_stmt_execute($detail_stmt);
+    $detail_product = mysqli_fetch_assoc(mysqli_stmt_get_result($detail_stmt)) ?: null;
+}
+if($detail_product){
+    $detail_sql = "SELECT i.id AS invoice_id, i.invoice_no, i.invoice_date, i.customer_name, ii.variant_name, ii.quantity, ii.unit_price, ii.total_price
+        FROM invoice_items ii
+        INNER JOIN invoices i ON i.id = ii.invoice_id
+        WHERE i.user_id=? AND ii.product_id=? AND COALESCE(i.accounting_status,'posted')='posted'" . branch_scope_sql($conn, 'i') . "
+        AND i.invoice_date BETWEEN ? AND ?" . ($detail_variant !== null ? " AND COALESCE(ii.variant_name,'')=?" : '') . "
+        ORDER BY i.invoice_date DESC, i.id DESC";
+    $detail_stmt = mysqli_prepare($conn, $detail_sql);
+    if($detail_variant !== null){
+        mysqli_stmt_bind_param($detail_stmt, 'iisss', $user_id, $detail_product_id, $from_date, $to_date, $detail_variant);
+    }else{
+        mysqli_stmt_bind_param($detail_stmt, 'iiss', $user_id, $detail_product_id, $from_date, $to_date);
+    }
+    mysqli_stmt_execute($detail_stmt);
+    $detail_rows = mysqli_fetch_all(mysqli_stmt_get_result($detail_stmt), MYSQLI_ASSOC);
+    foreach($detail_rows as $detail_row){
+        $detail_qty += (float)$detail_row['quantity'];
+        $detail_amount += (float)$detail_row['total_price'];
+    }
+}
+$detail_title = $detail_product ? product_display_name($detail_product['product_name'], (string)$detail_variant) : '';
+$report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Product Sales Report';
+
 ?>
 
 <section class="content">
@@ -95,7 +132,7 @@ while($row = mysqli_fetch_assoc($result)){
     <div class="container-fluid">
 
         <div class="card report-filter"><div class="card-header"><h3 class="card-title"><i class="fas fa-box-open mr-2"></i>Product Sales Report</h3></div><div class="card-body">
-        <form method="get"><div class="row align-items-end">
+        <form method="get"><?php foreach($detail_params as $param_key => $param_value){ ?><input type="hidden" name="<?= $h($param_key) ?>" value="<?= $h($param_value) ?>"><?php } ?><div class="row align-items-end">
             <div class="col-md-4 form-group"><label for="ps-from">From</label><input id="ps-from" type="date" name="from_date" class="form-control" value="<?= $h($from_date) ?>" max="<?= date('Y-m-d') ?>"></div>
             <div class="col-md-4 form-group"><label for="ps-to">To</label><input id="ps-to" type="date" name="to_date" class="form-control" value="<?= $h($to_date) ?>" max="<?= date('Y-m-d') ?>"></div>
             <div class="col-md-4 form-group"><button class="btn btn-primary btn-block"><i class="fas fa-search mr-1"></i>Search</button></div>
@@ -130,7 +167,7 @@ while($row = mysqli_fetch_assoc($result)){
                     |
                     Email: <?= htmlspecialchars($company_profile['email']); ?>
                 </div>
-                <div class="report-print-title">Product Sales Report</div>
+                <div class="report-print-title"><?= $h($report_title); ?></div>
                 <?php if($from_date !== '' || $to_date !== ''){ ?>
                 <div class="report-print-range">
                     Date:
@@ -141,17 +178,59 @@ while($row = mysqli_fetch_assoc($result)){
                 <?php } ?>
             </div>
 
-            <div class="card-header">
+            <div class="card-header d-flex align-items-center">
 
-                <h3 class="card-title">
+                <h3 class="card-title mb-0">
 
-                    Product Sales Report
+                    <?= $h($report_title); ?>
 
                 </h3>
+                <?php if($detail_product){ ?>
+                <a href="<?= $h('?' . http_build_query(['from_date' => $from_date, 'to_date' => $to_date])); ?>" class="btn btn-secondary btn-sm ml-auto"><i class="fas fa-arrow-left mr-1"></i>All Products</a>
+                <?php } ?>
 
             </div>
 
             <div class="card-body">
+                <?php if($detail_product){ // One product: each invoice it was sold on. ?>
+                <table id="example1" class="table table-bordered table-striped">
+                    <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Invoice No</th>
+                        <th>Customer</th>
+                        <?php if($detail_variant === null){ ?><th>Variant</th><?php } ?>
+                        <th>Qty</th>
+                        <th>Unit Price</th>
+                        <th>Total</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <?php if(!$detail_rows){ ?>
+                    <tr><td colspan="<?= $detail_variant === null ? 7 : 6; ?>" class="text-center text-muted">No sales of this product in the selected date range.</td></tr>
+                    <?php } ?>
+                    <?php foreach($detail_rows as $detail_row){ ?>
+                    <tr>
+                        <td data-order="<?= $h($detail_row['invoice_date']); ?>"><?= $h(app_date($detail_row['invoice_date'])); ?></td>
+                        <td><a href="../sales/view_invoice.php?id=<?= (int)$detail_row['invoice_id']; ?>"><?= $h($detail_row['invoice_no']); ?></a></td>
+                        <td><?= $h($detail_row['customer_name']); ?></td>
+                        <?php if($detail_variant === null){ ?><td><?= $h(trim((string)$detail_row['variant_name']) !== '' ? $detail_row['variant_name'] : '-'); ?></td><?php } ?>
+                        <td><?= number_format((float)$detail_row['quantity']); ?></td>
+                        <td><?= number_format((float)$detail_row['unit_price'], 2); ?></td>
+                        <td><?= number_format((float)$detail_row['total_price'], 2); ?></td>
+                    </tr>
+                    <?php } ?>
+                    </tbody>
+                    <tfoot>
+                    <tr>
+                        <th colspan="<?= $detail_variant === null ? 4 : 3; ?>" class="text-right">Total (<?= count($detail_rows); ?> invoice line<?= count($detail_rows) === 1 ? '' : 's'; ?>)</th>
+                        <th><?= number_format($detail_qty); ?></th>
+                        <th></th>
+                        <th><?= number_format($detail_amount, 2); ?></th>
+                    </tr>
+                    </tfoot>
+                </table>
+                <?php }else{ ?>
 
                 <table
                     id="example1"
@@ -165,6 +244,7 @@ while($row = mysqli_fetch_assoc($result)){
                         <th>Invoices</th>
                         <th>Sold Qty</th>
                         <th>Total Sale</th>
+                        <th class="report-action-column">Action</th>
 
                     </tr>
 
@@ -176,7 +256,7 @@ while($row = mysqli_fetch_assoc($result)){
 
                     <tr>
 
-                        <td colspan="4" class="text-center text-muted">
+                        <td colspan="5" class="text-center text-muted">
                             No product sales found for selected date range.
                         </td>
 
@@ -202,6 +282,10 @@ while($row = mysqli_fetch_assoc($result)){
 
                         <td>
                             <?= number_format((float)$row['total_amount'], 2); ?>
+                        </td>
+
+                        <td class="report-action-column">
+                            <a class="btn btn-info btn-xs" href="<?= $h('?' . http_build_query(['from_date' => $from_date, 'to_date' => $to_date, 'product_id' => (int)$row['product_id'], 'variant' => (string)($row['variant_name'] ?? '')])); ?>"><i class="fas fa-chart-line mr-1"></i>Sales Report</a>
                         </td>
 
                     </tr>
@@ -230,11 +314,14 @@ while($row = mysqli_fetch_assoc($result)){
                             <?= number_format($grand_amount, 2); ?>
                         </th>
 
+                        <th class="report-action-column"></th>
+
                     </tr>
 
                     </tfoot>
 
                 </table>
+                <?php } ?>
 
             </div>
 
@@ -259,7 +346,8 @@ $page_script = '
     .dataTables_length,
     .dataTables_filter,
     .dataTables_info,
-    .dataTables_paginate{
+    .dataTables_paginate,
+    .report-action-column{
         display:none !important;
     }
 

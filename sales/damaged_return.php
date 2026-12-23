@@ -36,7 +36,7 @@ $returns = mysqli_query($conn, "SELECT dr.*,p.product_name,p.sku,b.branch_name F
 require_once '../includes/header.php'; require_once '../includes/navbar.php'; require_once '../includes/sidebar.php';
 ?>
 <section class="content"><div class="container-fluid">
-<div class="card card-outline card-danger"><div class="card-header"><h3 class="card-title"><i class="fas fa-exchange-alt mr-2"></i>Return Damaged Product</h3></div><div class="card-body">
+<div class="card card-outline card-danger"><div class="card-header"><h3 class="card-title"><i class="fas fa-exchange-alt mr-2"></i>Return Damaged Product to Main Warehouse</h3></div><div class="card-body">
 <?php if($message){ ?><div class="alert alert-success"><?= htmlspecialchars($message) ?></div><?php } ?><?php if($error){ ?><div class="alert alert-danger"><?= htmlspecialchars($error) ?></div><?php } ?>
 <p class="text-muted">A submitted damaged item is locked from sales. Branch stock is deducted only when warehouse accepts it.</p>
 <form method="post"><input type="hidden" name="stock_csrf" value="<?= htmlspecialchars(stock_csrf_token()) ?>"><input type="hidden" name="request_key" value="<?= bin2hex(random_bytes(24)) ?>"><div class="form-row">
