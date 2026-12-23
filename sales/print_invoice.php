@@ -292,6 +292,8 @@ require_once '../includes/sale_by_model_helper.php';
 $print_brand_code = sale_by_model_enabled($conn, (int)$user_id);
 // The product's Model (Purchase Details) goes small under the Brand, as "[Model: ...]".
 $print_model_map = $print_brand_code ? sale_by_model_map($conn, (int)$user_id) : [];
+// No line has a Code: the Code column shows the Model instead (and Model leaves the Brand cell).
+$print_model_column = $print_brand_code && !array_filter($print_items, fn($pi) => trim((string)($pi['sku'] ?? '')) !== '');
 
 // "V1[2], V2[4]" under a joined product with variants ('' otherwise); the Code is not printed.
 function invoice_print_variant_line($item)
@@ -1505,6 +1507,14 @@ window.addEventListener('load', function () {
             // PO No. typed on the invoice: under Phone, only when filled (a challan's own PO No is above).
             require_once __DIR__ . '/../includes/invoice_po_helper.php';
             $invoice_po_no = isset($bill_challan_lines['PO No']) ? '' : invoice_po_get($conn, $user_id, $invoice_id);
+            // PO Name typed on the invoice: above PO No., only when filled.
+            $invoice_po_name = isset($bill_challan_lines['PO Name']) ? '' : invoice_po_name_get($conn, $user_id, $invoice_id);
+            if($invoice_po_name !== ''){ ?>
+            <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_po_name'); ?>>
+                <span class="label">PO Name</span>
+                <span class="value"><?= htmlspecialchars($invoice_po_name); ?></span>
+            </div>
+            <?php }
             if($invoice_po_no !== ''){ ?>
             <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_po_no'); ?>>
                 <span class="label">PO No.</span>
@@ -1547,7 +1557,7 @@ window.addEventListener('load', function () {
         <tr>
             <th style="width:7%;">SL</th>
             <th>Product</th>
-            <?php if($print_brand_code){ ?><th style="width:14%;">Brand</th><th style="width:12%;">Code</th><?php } ?>
+            <?php if($print_brand_code){ ?><th style="width:14%;">Brand</th><th style="width:12%;"><?= $print_model_column ? 'Model' : 'Code'; ?></th><?php } ?>
             <th class="text-right" style="width:15%;">Qty</th>
             <th class="text-right" style="width:18%;">Unit Price</th>
             <th class="text-right" style="width:18%;">Total</th>
@@ -1568,7 +1578,7 @@ window.addEventListener('load', function () {
                 <?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><div style="font-size:85%;color:#000"><?= htmlspecialchars($iv_line); ?></div><?php } ?>
                 <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
             </td>
-            <?php if($print_brand_code){ ?><td><?= htmlspecialchars(trim((string)($item['sub_category'] ?? ''))); ?><?php $ip_model = $print_model_map[(int)($item['product_id'] ?? 0)] ?? ''; if($ip_model !== ''){ ?><div style="font-size:80%;color:#000">[Model: <?= htmlspecialchars($ip_model); ?>]</div><?php } ?></td><td><?= htmlspecialchars(trim((string)($item['sku'] ?? ''))); ?></td><?php } ?>
+            <?php if($print_brand_code){ ?><td><?= htmlspecialchars(trim((string)($item['sub_category'] ?? ''))); ?><?php $ip_model = $print_model_map[(int)($item['product_id'] ?? 0)] ?? ''; if($ip_model !== '' && !$print_model_column){ ?><div style="font-size:80%;color:#000">[Model: <?= htmlspecialchars($ip_model); ?>]</div><?php } ?></td><td><?= htmlspecialchars($print_model_column ? $ip_model : trim((string)($item['sku'] ?? ''))); ?></td><?php } ?>
             <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
             <td class="text-right">BDT <?= number_format($item['unit_price'],2); ?></td>
             <td class="text-right">BDT <?= number_format($item['total_price'],2); ?></td>

@@ -400,6 +400,7 @@ mysqli_query(
     */
 
 if(isset($_POST['po_no'])) invoice_po_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_no']);
+if(isset($_POST['po_name'])) invoice_po_name_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_name']);
 
 $sql = "UPDATE invoices SET
 

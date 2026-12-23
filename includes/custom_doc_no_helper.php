@@ -111,8 +111,9 @@ function custom_doc_no_problem($value, $max, $label)
 
 function custom_doc_no_input_html($label, $name, $value = '', $max = 40, $class = 'input-group ml-md-2', $placeholder = 'Optional')
 {
-    return '<div class="' . htmlspecialchars($class) . '" style="max-width:260px">
+    // The number is written in capitals; the "Optional" hint stays as it is.
+    return '<style>.cdn-input::placeholder{text-transform:none}</style><div class="' . htmlspecialchars($class) . '" style="max-width:260px">
             <div class="input-group-prepend"><span class="input-group-text">' . htmlspecialchars($label) . '</span></div>
-            <input type="text" name="' . htmlspecialchars($name) . '" maxlength="' . (int)$max . '" class="form-control text-uppercase" placeholder="' . htmlspecialchars($placeholder) . '" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9_\/.\-]*" title="Letters, numbers, - _ / ." value="' . htmlspecialchars((string)$value) . '">
+            <input type="text" name="' . htmlspecialchars($name) . '" maxlength="' . (int)$max . '" class="form-control text-uppercase cdn-input" placeholder="' . htmlspecialchars($placeholder) . '" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9_\/.\-]*" title="Letters, numbers, - _ / ." value="' . htmlspecialchars((string)$value) . '">
         </div>';
 }

@@ -605,7 +605,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
             <?php
             // PO No. (and, with "Use customized Bill No." Active, Bill No.) right of Scan barcode, on its line.
             require_once '../includes/custom_doc_no_helper.php';
-            $invoice_no_boxes = invoice_po_input_html() . (custom_doc_no_enabled($conn, (int)$user_id) ? custom_doc_no_input_html('Bill No.', 'bill_no', custom_doc_no_next_bill($conn, (int)$user_id), 45) : '');
+            $invoice_no_boxes = invoice_po_name_input_html() . invoice_po_input_html() . (custom_doc_no_enabled($conn, (int)$user_id) ? custom_doc_no_input_html('Bill No.', 'bill_no', custom_doc_no_next_bill($conn, (int)$user_id), 45) : '');
             ?>
             <?= $barcode_scan_enabled ? barcode_scan_input_html($invoice_no_boxes) : '<div class="d-flex flex-wrap align-items-center mb-2">' . $invoice_no_boxes . '</div>'; ?>
             <?php if($compact_invoice_layout){ ?></div><?php } ?>

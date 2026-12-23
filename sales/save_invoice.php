@@ -793,6 +793,7 @@ try{
     // PO No. (optional) from the box right of Scan barcode.
     if(!empty($invoice_no_is_custom)) mysqli_query($conn, 'UPDATE invoices SET custom_bill_no=1 WHERE id=' . (int)$invoice_id . ' AND user_id=' . (int)$user_id);
     if(invoice_po_clean($_POST['po_no'] ?? '') !== '') invoice_po_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_no']);
+    if(invoice_po_clean($_POST['po_name'] ?? '') !== '') invoice_po_name_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_name']);
 
     // Made from a Delivery Challan or a Quotation: it is linked to this invoice (its no is the Ref).
     if((int)($_POST['from_challan_id'] ?? 0) > 0){

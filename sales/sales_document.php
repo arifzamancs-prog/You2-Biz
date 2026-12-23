@@ -89,7 +89,7 @@ $custom_no_value = (string)($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['doc
 $custom_no_next = $custom_no_on && !$doc ? custom_doc_no_next_document($conn, $user_id, $type) : '';
 if ($custom_no_value === '' && $_SERVER['REQUEST_METHOD'] !== 'POST') $custom_no_value = $custom_no_next;
 $custom_no_box = '<div class="form-group col-md-' . ($is_quotation ? '3' : '2') . '"><label>' . ($is_quotation ? 'Quotation No.' : 'Challan No.') . '</label>'
-    . '<input type="text" name="doc_no" maxlength="40" class="form-control text-uppercase" placeholder="Optional" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9_\/.\-]*" title="Letters, numbers, - _ / ." value="' . htmlspecialchars($custom_no_value) . '"></div>';
+    . '<style>.cdn-input::placeholder{text-transform:none}</style><input type="text" name="doc_no" maxlength="40" class="form-control text-uppercase cdn-input" placeholder="Optional" autocomplete="off" pattern="[A-Za-z0-9][A-Za-z0-9_\/.\-]*" title="Letters, numbers, - _ / ." value="' . htmlspecialchars($custom_no_value) . '"></div>';
 $form_items = $form['items'] ?? [];
 
 $customers = mysqli_query($conn, "SELECT id, customer_name, phone, address FROM customers WHERE user_id={$user_id} AND status='active' ORDER BY customer_name");
