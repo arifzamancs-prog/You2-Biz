@@ -268,7 +268,8 @@ require_once '../includes/sidebar.php';
         var advanceOk = !advance || num(advance) <= 0 || num(due) >= customerDue - 0.001;
         var exchangeOk = t + 0.009 >= exchangePart;
         var ok = t > 0 && exchangeOk && Math.abs(settled - t) < 0.01 && dueOk && advanceOk;
-        status.className = "alert " + (ok ? "alert-success" : (t > 0 ? "alert-warning" : "alert-secondary"));
+        // Fully settled: no box (it is not a saved message); otherwise what is still missing.
+        status.className = "alert " + (ok ? "alert-success d-none" : (t > 0 ? "alert-warning" : "alert-secondary"));
         status.textContent = t <= 0 ? "Enter the quantities to return." :
             !exchangeOk ? "The return total cannot be less than " + money(exchangePart) + " used in the exchange." :
             (!dueOk ? "The due to deduct is more than the customer owes." :

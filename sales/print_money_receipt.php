@@ -152,7 +152,7 @@ $general_top_margin = current_printing_general_top_margin($conn);
 $use_general_top_margin = should_use_general_top_margin($conn);
 $print_page_size = $custom_printing
     ? $custom_size['width'] . 'in ' . $custom_size['height'] . 'in'
-    : ($pos_printing ? printing_pos_width_css($conn) . ' auto' : 'A4');
+    : ($pos_printing ? printing_pos_page_size_css($conn) : 'A4');
 $print_page_width = $custom_printing
     ? $custom_size['width'] . 'in'
     : ($pos_printing ? printing_pos_width_css($conn) : '210mm');
@@ -393,6 +393,7 @@ th{
 }
 </style>
 <?php if(!$pos_printing){ echo printing_fit_one_page_html('.page', printing_fit_area_mm($conn)); } ?>
+<?= $pos_printing ? printing_pos_fit_script($conn, '.page', $print_page_margin) : ''; // POS: one page as tall as the receipt ?>
 </head>
 
 <body>

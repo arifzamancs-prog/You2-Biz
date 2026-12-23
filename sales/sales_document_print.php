@@ -125,9 +125,10 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
 @media print{
     body{background:#fff}.toolbar{display:none}
     .page{box-shadow:none;margin:0;width:auto;min-height:0;padding:0}
-    @page{size:<?= $pos ? '80mm auto' : 'A4'; ?>;margin:<?= $pos ? '4mm' : '12mm'; ?>}
+    @page{size:<?= $pos ? '80mm 120mm' : 'A4'; ?>;margin:<?= $pos ? '4mm' : '12mm'; ?>}
 }
 </style>
+<?= $pos ? printing_pos_fit_script($conn, '.page', '4mm') : ''; // POS: one page as tall as the receipt ?>
 <?= invoice_pad_ui_head($pad_ui); ?>
 </head>
 <body>

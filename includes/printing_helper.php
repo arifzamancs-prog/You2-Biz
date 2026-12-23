@@ -1404,3 +1404,20 @@ function company_invoice_contact_visibility($conn, $company_id)
     }
     return $visibility;
 }
+
+// POS receipt page size: `80mm auto` is not valid in Chrome (it falls back to A4 / a long sheet),
+// so the page starts at 120mm and is set to the measured height of $selector before printing.
+function printing_pos_page_size_css($conn)
+{
+    return printing_pos_width_css($conn) . ' 120mm';
+}
+
+function printing_pos_fit_script($conn, $selector, $margin_css = null)
+{
+    $margin_css = $margin_css === null ? printing_pos_margin_css($conn) : (string)$margin_css;
+    return '<script>(function(){function fit(){var r=document.querySelector(' . json_encode((string)$selector) . ');if(!r)return;'
+        . 'var h=Math.max(65,Math.ceil(r.scrollHeight*25.4/96)+12);var s=document.getElementById("pos-print-page-size");'
+        . 'if(!s){s=document.createElement("style");s.id="pos-print-page-size";document.head.appendChild(s);}'
+        . 's.textContent="@page { size: "+' . json_encode(printing_pos_width_css($conn)) . '+" "+h+"mm; margin: "+' . json_encode($margin_css) . '+"; }";}'
+        . 'window.addEventListener("load",fit);window.addEventListener("beforeprint",fit);})();</script>';
+}

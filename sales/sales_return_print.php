@@ -123,7 +123,9 @@ $general_top_margin = current_printing_general_top_margin($conn);
 $use_general_top_margin = should_use_general_top_margin($conn);
 $print_page_size = $custom_printing
     ? $custom_size['width'] . 'in ' . $custom_size['height'] . 'in'
-    : ($pos_printing ? printing_pos_width_css($conn) . ' auto' : 'A4');
+    // POS: `80mm auto` is not a valid Chrome page size (it falls back to A4 / a long page);
+    // the height is set from the measured receipt before printing (script below).
+    : ($pos_printing ? printing_pos_width_css($conn) . ' 120mm' : 'A4');
 $print_page_width = $custom_printing
     ? $custom_size['width'] . 'in'
     : ($pos_printing ? printing_pos_width_css($conn) : '210mm');
@@ -315,6 +317,25 @@ th{
 }
 </style>
 <?php if(!$pos_printing){ echo printing_fit_one_page_html('.page', printing_fit_area_mm($conn)); } ?>
+<?php if($pos_printing){ ?>
+<script>
+// POS receipt: one page exactly as tall as the receipt (as the invoice POS print does).
+function prepareReturnPosPage() {
+    const receipt = document.querySelector('.page');
+    if (!receipt) return;
+    const heightMm = Math.max(65, Math.ceil(receipt.scrollHeight * 25.4 / 96) + 12);
+    let pageStyle = document.getElementById('pos-print-page-size');
+    if (!pageStyle) {
+        pageStyle = document.createElement('style');
+        pageStyle.id = 'pos-print-page-size';
+        document.head.appendChild(pageStyle);
+    }
+    pageStyle.textContent = '@page { size: ' + <?= json_encode(printing_pos_width_css($conn)); ?> + ' ' + heightMm + 'mm; margin: ' + <?= json_encode(printing_pos_margin_css($conn)); ?> + '; }';
+}
+window.addEventListener('load', prepareReturnPosPage);
+window.addEventListener('beforeprint', prepareReturnPosPage);
+</script>
+<?php } ?>
 </head>
 
 <body>

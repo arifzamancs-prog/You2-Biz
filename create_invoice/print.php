@@ -123,7 +123,7 @@ $show_notes = should_print_invoice_notes($conn);
 $show_created_by = should_print_invoice_created_by($conn);
 $show_invoice_barcode = should_print_invoice_barcode($conn);
 $created_by_name = trim((string)($invoice['created_by_name'] ?? '')) ?: trim((string)($company_profile['name'] ?? 'System'));
-$page_size = $printing_option === 'pos' ? printing_pos_width_css($conn) . ' auto' : ($printing_option === 'custom' ? number_format((float)$custom_size['width'], 2, '.', '') . 'in ' . number_format((float)$custom_size['height'], 2, '.', '') . 'in' : 'A4');
+$page_size = $printing_option === 'pos' ? printing_pos_page_size_css($conn) : ($printing_option === 'custom' ? number_format((float)$custom_size['width'], 2, '.', '') . 'in ' . number_format((float)$custom_size['height'], 2, '.', '') . 'in' : 'A4');
 $invoice_width = $printing_option === 'pos' ? printing_pos_width_css($conn) : ($printing_option === 'custom' ? number_format((float)$custom_size['width'], 2, '.', '') . 'in' : '900px');
 ?>
 <!DOCTYPE html>
@@ -167,6 +167,7 @@ $invoice_width = $printing_option === 'pos' ? printing_pos_width_css($conn) : ($
         @media print { body { padding: 0; background: #fff; } .invoice-box { box-shadow: none; max-width: none; } .no-print { display:none; } }
     </style>
 <?php if($printing_option !== 'pos'){ echo printing_fit_one_page_html('.invoice-box', printing_fit_area_mm($conn, false), false); } ?>
+<?= $printing_option === 'pos' ? printing_pos_fit_script($conn, '.invoice-box', '0') : ''; // POS: one page as tall as the receipt ?>
 </head>
 <body>
     <div class="invoice-box"><div class="top-bar"></div><div class="invoice-content">
