@@ -172,6 +172,10 @@ require_once '../includes/sidebar.php';
 </div>
 
 <h5 class="mt-3">Settle the return</h5>
+<?php $edit_exchange = $edit_return ? round((float)$edit_return['exchange_amount'], 2) : 0.0; ?>
+<?php if($edit_exchange > 0.009){ // Exchange return: the part spent on the new invoice stays. ?>
+<div class="alert alert-info py-2">Used in Exchange (fixed): <strong><?= number_format($edit_exchange, 2); ?></strong>. The return total must be at least this; the rest is settled below.</div>
+<?php } ?>
 
 <div class="row">
     <div class="col-md-4">
@@ -241,6 +245,7 @@ require_once '../includes/sidebar.php';
     var status = document.getElementById("settleStatus");
     // Edit: the saved split shows first; a quantity change splits the new total again (Cash follows).
     var touched = false;
+    var exchangePart = <?= json_encode($edit_return ? round((float)$edit_return['exchange_amount'], 2) : 0); ?>;
     function num(el){ return el ? (parseFloat(el.value) || 0) : 0; }
     function money(v){ return (Math.round(v * 100) / 100).toFixed(2); }
     function total(){
@@ -258,20 +263,22 @@ require_once '../includes/sidebar.php';
     function check(){
         var t = total();
         document.getElementById("returnTotal").textContent = money(t);
-        var settled = Math.round((num(cash) + num(due) + num(advance)) * 100) / 100;
+        var settled = Math.round((num(cash) + num(due) + num(advance) + exchangePart) * 100) / 100;
         var dueOk = !due || num(due) <= customerDue + 0.001;
         var advanceOk = !advance || num(advance) <= 0 || num(due) >= customerDue - 0.001;
-        var ok = t > 0 && Math.abs(settled - t) < 0.01 && dueOk && advanceOk;
+        var exchangeOk = t + 0.009 >= exchangePart;
+        var ok = t > 0 && exchangeOk && Math.abs(settled - t) < 0.01 && dueOk && advanceOk;
         status.className = "alert " + (ok ? "alert-success" : (t > 0 ? "alert-warning" : "alert-secondary"));
         status.textContent = t <= 0 ? "Enter the quantities to return." :
+            !exchangeOk ? "The return total cannot be less than " + money(exchangePart) + " used in the exchange." :
             (!dueOk ? "The due to deduct is more than the customer owes." :
             (!advanceOk ? "Deduct the customer's full due before keeping an advance." :
-            (ok ? "Return " + money(t) + " is fully settled." : "Cash + Due + Advance must equal " + money(t) + " (now " + money(settled) + ").")));
+            (ok ? "Return " + money(t) + " is fully settled." : "Cash + Due + Advance" + (exchangePart > 0 ? " + Exchange" : "") + " must equal " + money(t) + " (now " + money(settled) + ").")));
         return ok;
     }
     function autoSplit(){
         if(touched){ return; }
-        var t = total();
+        var t = Math.max(total() - exchangePart, 0); // what is left after the exchange part
         var d = hasCustomer && due ? Math.min(t, customerDue) : 0;
         if(due){ due.value = money(d); }
         if(advance){ advance.value = "0.00"; }

@@ -46,6 +46,9 @@ ensure_cheque_tables($conn);
 // PO No. (optional): its column is made before the transaction (ALTER TABLE would end it).
 require_once '../includes/invoice_po_helper.php';
 invoice_po_schema($conn);
+// Sale with Any Branch: its columns before the transaction too.
+require_once '../includes/sale_any_branch_helper.php';
+sale_any_branch_schema($conn);
 mysqli_begin_transaction($conn);
 
 try{
@@ -322,6 +325,9 @@ if($due_amount <= 0){
     ==========================================
     */
 
+    // Sale with Any Branch: what the old lines brought from other branches (it is here now).
+    $any_branch_old_map = sale_any_branch_saved_map($conn, $invoice_id);
+
     // The old lines' serials go back to stock; the new lines take theirs again.
     product_serial_release_invoice($conn, $user_id, $invoice_id);
 
@@ -481,6 +487,16 @@ mysqli_stmt_bind_param(
     $variant_names = $_POST['variant_name'] ?? [];
     $positive_qty_totals = [];
 
+    // Sale with Any Branch: bring more from a branch, or send back what is no longer sold
+    // (each a new Product Send record). With the option off nothing is moved (what was brought
+    // stays at this branch).
+    $any_branch_on = sale_any_branch_enabled($conn, (int)$user_id);
+    $any_branch_sources = $any_branch_on ? (array)($_POST['source_branch_id'] ?? []) : [];
+    $any_branch_new_map = $any_branch_sources ? sale_any_branch_line_map((array)$product_ids, (array)$qtys, (array)$variant_names, $any_branch_sources, (int)$invoice_row['branch_id']) : [];
+    if($any_branch_on && ($any_branch_old_map || $any_branch_new_map)){
+        sale_any_branch_apply($conn, (int)$user_id, (int)$invoice_row['branch_id'], $any_branch_old_map, $any_branch_new_map, $invoice_no);
+    }
+
     foreach($product_ids as $key=>$product_id){
 
         if(empty($product_id)){
@@ -627,6 +643,7 @@ if(!product_variant_is_valid($conn, $product_id, $user_id, $variant_name)){
         mysqli_stmt_execute($stmt);
 
         $invoice_item_id = mysqli_insert_id($conn);
+        if($any_branch_sources && $qty > 0) sale_any_branch_mark_item($conn, $invoice_item_id, $any_branch_sources[$key] ?? 0, (int)$invoice_row['branch_id']);
 
         // Warranty and serial of this sold line (Inventory & Sales).
         if($invoice_warranty_enabled){

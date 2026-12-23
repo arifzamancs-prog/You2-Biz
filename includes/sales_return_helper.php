@@ -604,9 +604,7 @@ function sales_return_edit_block_reason($conn, $company_id, $refund)
     if(!$refund || (float)($refund['return_value'] ?? 0) <= 0 || (int)$refund['credit_invoice_id'] <= 0 || (string)($refund['credit_no'] ?? '') === ''){
         return 'This return cannot be edited.';
     }
-    if((int)($refund['exchange_invoice_id'] ?? 0) > 0 || (float)($refund['exchange_amount'] ?? 0) > 0.009){
-        return 'An exchange return cannot be edited.';
-    }
+    // An exchange return can be edited too: the part spent on the new invoice stays the same.
     $credit_id = (int)$refund['credit_invoice_id'];
     if(sales_refund_query($conn, 'SELECT 1 FROM invoice_charges WHERE invoice_id=? LIMIT 1', 'i', [$credit_id])->get_result()->fetch_row()){
         return 'An e-shop order cancellation cannot be edited.';

@@ -157,7 +157,8 @@ function fifo_inventory_distribute($conn, $user_id, $to_branch, $product_id, $qu
     } catch (Throwable $e) { if ($manage_transaction) mysqli_rollback($conn); throw $e; }
 }
 
-function fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, $damaged_quantity = 0, $receiving_branch_id = null, $received_serial_ids = null)
+// $manage_transaction false: inside the caller's transaction (Sale with Any Branch).
+function fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, $damaged_quantity = 0, $receiving_branch_id = null, $received_serial_ids = null, $manage_transaction = true)
 {
     $user_id = (int)$user_id;
     $distribution_id = (int)$distribution_id;
@@ -166,7 +167,7 @@ function fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, 
     if ($distribution_id <= 0 || $branch_id <= 0 || !is_finite($damaged_quantity) || $damaged_quantity < 0 || floor($damaged_quantity) !== $damaged_quantity) {
         throw new RuntimeException('Invalid stock receipt.');
     }
-    mysqli_begin_transaction($conn);
+    if ($manage_transaction) mysqli_begin_transaction($conn);
     try {
         $distribution = mysqli_fetch_assoc(mysqli_query($conn, "SELECT * FROM stock_distributions WHERE id={$distribution_id} AND user_id={$user_id} FOR UPDATE"));
         if (!$distribution || (int)$distribution['to_branch_id'] !== $branch_id) throw new RuntimeException('This stock request does not belong to your branch.');
@@ -197,8 +198,8 @@ function fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, 
         // Product serials sent with this transfer are now in stock at the receiving location.
         require_once __DIR__ . '/product_serial_helper.php';
         product_serial_receive_distribution($conn, $distribution_id, $branch_id, $received_serial_ids);
-        mysqli_commit($conn);
-    } catch (Throwable $e) { mysqli_rollback($conn); throw $e; }
+        if ($manage_transaction) mysqli_commit($conn);
+    } catch (Throwable $e) { if ($manage_transaction) mysqli_rollback($conn); throw $e; }
 }
 
 function ensure_fifo_inventory_tables($conn)

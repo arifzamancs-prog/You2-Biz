@@ -2235,6 +2235,11 @@ document.addEventListener("DOMContentLoaded", function(){
     . ($partner_shop_on ? partner_bring_invoice_script() : '');
 ?>
 <?= invoice_warranty_script($conn, (int)$user_id); ?>
+<?php
+// Sale with Any Branch (admin): a branch choice under each product.
+require_once '../includes/sale_any_branch_helper.php';
+if(!$exchange_invoice && sale_any_branch_enabled($conn, (int)$user_id)) $page_script = ($page_script ?? '') . sale_any_branch_script('#productTable', (int)selected_branch_id($conn, true));
+?>
 <?php if($invoice_route_sheet) $page_script = ($page_script ?? '') . '<script>jQuery.ajaxPrefilter(function(o){ if(String(o.url||"").indexOf("get_product.php") !== -1){ o.data = (o.data ? o.data + "&" : "") + "route_sheet_id=' . (int)$invoice_route_sheet['id'] . '"; } });</script>'; ?>
 <?php if($invoice_quick_customer !== '') $page_script = ($page_script ?? '') . quick_add_contact_script('customer', 'select.customer-select', ['data-customer-balance' => '0.00', 'data-customer-previous-due' => '0.00']); ?>
 

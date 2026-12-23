@@ -143,6 +143,11 @@ if((int)$invoice['customer_id'] > 0 && !customer_invoice_is_partner_customer($co
 
 /* Invoice Items */
 
+// Sale with Any Branch: each line keeps the branch its stock came from.
+require_once '../includes/sale_any_branch_helper.php';
+sale_any_branch_schema($conn);
+$sale_any_branch_on = sale_any_branch_enabled($conn, (int)$user_id);
+
 $sql = "SELECT *
         FROM invoice_items
         WHERE invoice_id=?";
@@ -447,7 +452,7 @@ require_once '../includes/sidebar.php';
                         : (float)$item['unit_price'];
                 ?>
 
-                <tr>
+                <tr data-source-branch="<?= (int)($item['source_branch_id'] ?? 0) ?: ''; ?>">
 
                     <?= $sale_by_model_on ? sale_by_model_td($sale_by_model_map) : ''; ?>
 
@@ -817,6 +822,7 @@ document.addEventListener('DOMContentLoaded', function(){
 </script>
 <?= invoice_warranty_script($conn, (int)$user_id, (int)$invoice_id); ?>
 <?php if(!empty($sale_by_model_on)){ $page_script = ($page_script ?? '') . sale_by_model_script('#edit-invoice-items', $sale_by_model_map); } ?>
+<?php if(!empty($sale_any_branch_on)){ $page_script = ($page_script ?? '') . sale_any_branch_script('#edit-invoice-items', (int)$invoice['branch_id']); } ?>
 <?php require_once '../includes/footer.php'; ?>
 <script>
 

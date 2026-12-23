@@ -66,11 +66,17 @@ try{
     $actor_id = (int)($_SESSION['login_user_id'] ?? $cid);
     $actor_name = trim((string)($_SESSION['login_name'] ?? ''));
     $return = sales_return_create($conn, $cid, $branch, $invoice, $pick, $actor_id, $actor_name, (string)($_POST['note'] ?? ''), $edit_return);
+    // Edit of an exchange return: what was spent on the new invoice stays as it was.
+    $exchange_part = $edit_return ? round((float)$edit_return['exchange_amount'], 2) : 0.0;
+    if($exchange_part > 0.009 && (float)$pick['total'] + 0.009 < $exchange_part){
+        throw new RuntimeException('The return total cannot be less than ' . number_format($exchange_part, 2) . ' used in the exchange.');
+    }
     sales_return_settle($conn, $cid, $branch, $invoice, $return, [
         'cash' => $cash,
         'wallet_id' => (int)($_POST['refund_wallet_id'] ?? 0),
         'due' => $due,
         'advance' => $advance,
+        'exchange' => $exchange_part,
     ]);
 
     $conn->commit();

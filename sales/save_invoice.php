@@ -33,6 +33,9 @@ invoice_po_schema($conn);
 // Its column is added here, before the transaction (an ALTER TABLE would commit it).
 require_once '../includes/custom_doc_no_helper.php';
 custom_doc_no_schema($conn);
+// Sale with Any Branch: its columns before the transaction too.
+require_once '../includes/sale_any_branch_helper.php';
+sale_any_branch_schema($conn);
 $branch_id = selected_branch_id($conn, true);
 // Route Sales: an invoice made from a route sheet (Add Invoice) belongs to that open sheet of
 // this branch; its goods come out of what the SR took (not reserved against itself).
@@ -643,6 +646,14 @@ try{
         $invoice_no_is_custom = true;
     }
 
+    // Sale with Any Branch (admin): lines from another branch bring their stock here first, as a
+    // received Product Send; then they are checked and sold from this branch as usual.
+    $any_branch_sources = [];
+    if(!$exchange_return && sale_any_branch_enabled($conn, (int)$user_id)){
+        $any_branch_sources = (array)($_POST['source_branch_id'] ?? []);
+        sale_any_branch_apply($conn, (int)$user_id, (int)$branch_id, [], sale_any_branch_line_map($product_ids, $qtys, $variant_names, $any_branch_sources, (int)$branch_id), $invoice_no);
+    }
+
     foreach($positive_qty_totals as $product_id => $variant_qty_totals){
         foreach($variant_qty_totals as $variant_name => $requested_qty){
             $product_snapshot = product_stock_snapshot_for_invoice(
@@ -933,6 +944,7 @@ foreach($product_ids as $key => $product_id){
     }
 
     $invoice_item_id = mysqli_insert_id($conn);
+    if($any_branch_sources && $qty > 0) sale_any_branch_mark_item($conn, $invoice_item_id, $any_branch_sources[$key] ?? 0, (int)$branch_id);
 
     // Warranty and serial of this sold line (Inventory & Sales).
     if($invoice_warranty_enabled){

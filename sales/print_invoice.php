@@ -509,7 +509,8 @@ function invoice_product_display($product_name, $quantity, $unit_price)
     $quantity_value = (float)$quantity;
 
     if((float)$unit_price == 0.0){
-        return $product_name . ($quantity_value < 0 ? ' (Return)' : ' (Given)');
+        // A free (0 price) line shows no "(Given)"; a returned one still says "(Return)".
+        return $product_name . ($quantity_value < 0 ? ' (Return)' : '');
     }
 
     return $product_name;

@@ -200,8 +200,8 @@ require_once '../includes/sidebar.php';
             <?php if($show_advance_column){ ?><td><?= number_format((float)$row['advance_amount'], 2); ?></td><?php } ?>
             <td class="text-nowrap">
                 <a href="sales_return_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-sm">Print</a>
-                <?php // Edit: a return of products (not an exchange, not the old cash-only refund). ?>
-                <?php if((float)$row['return_value'] > 0 && empty($row['exchange_invoice_id']) && (float)$row['exchange_amount'] <= 0.009 && !is_agent_user()){ ?>
+                <?php // Edit: a return of products, exchanges too (not the old cash-only refund). ?>
+                <?php if((float)$row['return_value'] > 0 && !is_agent_user()){ ?>
                 <a href="sales_return_create.php?edit=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm">Edit</a>
                 <?php } ?>
             </td>
