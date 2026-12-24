@@ -107,7 +107,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share
     } elseif (!product_share_set_status($conn, $user_id, (int)($_POST['id'] ?? 0), $share_status)) {
         echo json_encode(['success' => false, 'message' => 'Only an Active product can be hidden or shown.']);
     } else {
-        echo json_encode(['success' => true, 'hidden' => $hide, 'status' => $share_status]);
+        // The saved status: active, hide or the tags in list order ("offer,hot").
+        $saved_tags = product_share_tags($share_status);
+        echo json_encode(['success' => true, 'hidden' => $hide, 'status' => in_array($share_status, ['active', 'hide'], true) ? $share_status : implode(',', $saved_tags)]);
     }
     exit;
 }
@@ -477,41 +479,71 @@ $(function () {
         } catch(error) { $('#product-message').attr('class','alert alert-danger').text(error.message); }
         finally {button.disabled=false;}
     });
-    // Status on the shared Product List (Partner Shop companies): a small menu under the badge with
-    // Active, Hide, Hot Sale and New Arrival. New Arrival products come first on the list, then Hot Sale.
-    const shareStatuses = {active: ['Active', 'badge-success', 'Shown on the shared list.'], hide: ['Hide', 'badge-secondary', 'Hidden from the shared list.'], hot: ['Hot Sale', 'badge-danger', 'Shown near the top as Hot Sale.'], new: ['New Arrival', 'badge-primary', 'Shown at the top as New Arrival.'], offer: ['Offered', 'badge-warning', 'Shown at the very top as Offered.'], soon: ['Coming Soon', 'badge-info', 'Shown as Coming Soon.']};
+    // Status on the shared Product List (Partner Shop companies): a small menu under the badge.
+    // Active or Hide is one choice; Hot Sale, New Arrival, Offered and Coming Soon can be ticked
+    // together (each click adds or removes that tag; the menu stays open).
+    const shareStatuses = {active: ['Active', 'badge-success'], hide: ['Hide', 'badge-secondary'], hot: ['Hot Sale', 'badge-danger'], new: ['New Arrival', 'badge-primary'], offer: ['Offered', 'badge-warning'], soon: ['Coming Soon', 'badge-info']};
+    const shareTagOrder = ['offer', 'new', 'hot', 'soon'];
+    const shareTags = status => String(status || '').split(',').filter(tag => shareTagOrder.indexOf(tag) >= 0);
+    function renderShareButton(button, status) {
+        const tags = shareTags(status);
+        const keys = tags.length ? tags : [status === 'hide' ? 'hide' : 'active'];
+        button.dataset.status = tags.length ? tags.join(',') : keys[0];
+        button.className = 'border-0 bg-transparent p-0 product-share-toggle';
+        button.innerHTML = '';
+        keys.forEach(function (key) { $('<span class="badge mr-1 mb-1"></span>').addClass(shareStatuses[key][1]).text(shareStatuses[key][0]).appendTo(button); });
+        $(button).append('<i class="fas fa-caret-down text-muted"></i>');
+    }
+    $('.product-share-toggle').each(function () { renderShareButton(this, this.dataset.status); });
     const shareMenu = $('<div class="dropdown-menu shadow" style="position:absolute;display:none;z-index:2000;min-width:0"></div>').appendTo('body');
     Object.keys(shareStatuses).forEach(function (key) {
-        $('<button type="button" class="dropdown-item py-1"></button>').attr('data-status', key)
-            .append($('<span class="badge"></span>').addClass(shareStatuses[key][1]).text(shareStatuses[key][0])).appendTo(shareMenu);
+        const item = $('<button type="button" class="dropdown-item py-1 d-flex align-items-center"></button>').attr('data-status', key);
+        if (shareTagOrder.indexOf(key) >= 0) item.append('<i class="far fa-square mr-2 share-tick"></i>');
+        item.append($('<span class="badge"></span>').addClass(shareStatuses[key][1]).text(shareStatuses[key][0])).appendTo(shareMenu);
+        if (key === 'hide') shareMenu.append('<div class="dropdown-divider my-1"></div>');
     });
     let shareTarget = null;
+    function markShareMenu() {
+        const status = shareTarget ? shareTarget.dataset.status : '';
+        const tags = shareTags(status);
+        shareMenu.find('.dropdown-item').each(function () {
+            const key = this.dataset.status, isTag = shareTagOrder.indexOf(key) >= 0, on = isTag ? tags.indexOf(key) >= 0 : (!tags.length && key === status);
+            $(this).toggleClass('active', on && !isTag).find('.share-tick').attr('class', (on ? 'fas fa-check-square text-primary' : 'far fa-square') + ' mr-2 share-tick');
+        });
+    }
     $(document).on('click', '.product-share-toggle', function (event) {
         event.stopPropagation();
         if (shareTarget === this && shareMenu.is(':visible')) { shareMenu.hide(); shareTarget = null; return; }
         shareTarget = this;
         const offset = $(this).offset();
-        shareMenu.find('.dropdown-item').removeClass('active').filter('[data-status="' + this.dataset.status + '"]').addClass('active');
+        markShareMenu();
         shareMenu.css({top: offset.top + $(this).outerHeight() + 4, left: Math.max(8, Math.min(offset.left, $(window).width() - 300))}).show();
     });
     $(document).on('click', function () { shareMenu.hide(); shareTarget = null; });
     shareMenu.on('click', '.dropdown-item', async function (event) {
         event.stopPropagation();
-        const button = shareTarget, status = this.dataset.status;
-        shareMenu.hide(); shareTarget = null;
-        if (!button || status === button.dataset.status) return;
+        const button = shareTarget, key = this.dataset.status;
+        if (!button) return;
+        let status = key;
+        if (shareTagOrder.indexOf(key) >= 0) {
+            // A tag: ticked on or off, keeping the other tags; the last one off makes it Active again.
+            const tags = shareTags(button.dataset.status);
+            const next = tags.indexOf(key) >= 0 ? tags.filter(tag => tag !== key) : tags.concat([key]);
+            status = next.length ? shareTagOrder.filter(tag => next.indexOf(tag) >= 0).join(',') : 'active';
+        } else {
+            shareMenu.hide(); shareTarget = null;
+        }
+        if (status === button.dataset.status) return;
         button.disabled = true;
         try {
             const response = await fetch('index.php', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'}, body: new URLSearchParams({action: 'share_toggle', id: button.dataset.productId, status: status, csrf: $('#product-list').attr('data-csrf'), stock_csrf: $('#product-list').attr('data-stock-csrf')})});
             let data;
             try { data = await response.json(); } catch (_) { throw new Error('Unexpected server response. Reload this page and try again.'); }
             if (!response.ok || !data.success) throw new Error(data.message || 'Status could not be changed.');
-            button.dataset.status = data.status;
-            button.className = 'badge border-0 product-share-toggle ' + shareStatuses[data.status][1];
-            button.innerHTML = '';
-            button.append(shareStatuses[data.status][0] + ' ');
-            $(button).append('<i class="fas fa-caret-down ml-1"></i>');
-            $('#product-message').attr('class', 'alert alert-success').text({active: 'Product shown on the shared Product List.', hide: 'Product hidden from the shared Product List.', hot: 'Product marked Hot Sale: it is shown near the top of the shared Product List.', new: 'Product marked New Arrival: it is shown at the top of the shared Product List.', offer: 'Product marked Offered: it is shown at the very top of the shared Product List.', soon: 'Product marked Coming Soon on the shared Product List.'}[data.status]);
+            renderShareButton(button, data.status);
+            if (shareTarget === button) markShareMenu();
+            const names = shareTags(data.status).map(tag => shareStatuses[tag][0]);
+            $('#product-message').attr('class', 'alert alert-success').text(data.status === 'hide' ? 'Product hidden from the shared Product List.' : (names.length ? 'Product marked ' + names.join(' + ') + ' on the shared Product List.' : 'Product shown on the shared Product List.'));
         } catch (error) { $('#product-message').attr('class', 'alert alert-danger').text(error.message); }
         finally { button.disabled = false; }
     });

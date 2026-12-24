@@ -208,6 +208,27 @@ $total_wallet_balance = dashboard_value(
 // are returns, not sales, so they must not lower Today's / This Month's Sale.
 $sale_only_sql = " AND invoice_no NOT LIKE 'REF-%' AND total_amount >= 0";
 
+// Today's Received / Today's Due (cards in the Edit tray): what today's sales took in and left
+// owing, as the Sales Report counts them (returns left out).
+$today_received = 0.0;
+$today_due = 0.0;
+if ($dashboard_uses_sales_invoices) {
+    $today_received = dashboard_value(
+        $conn,
+        "SELECT COALESCE(SUM(paid_amount),0) FROM invoices WHERE user_id=? {$invoice_scope}
+         AND accounting_status='posted' AND invoice_date = CURDATE(){$sale_only_sql}",
+        "i",
+        [$user_id]
+    );
+    $today_due = dashboard_value(
+        $conn,
+        "SELECT COALESCE(SUM(CASE WHEN due_amount>0 THEN due_amount ELSE 0 END),0) FROM invoices WHERE user_id=? {$invoice_scope}
+         AND accounting_status='posted' AND invoice_date = CURDATE(){$sale_only_sql}",
+        "i",
+        [$user_id]
+    );
+}
+
 if ($dashboard_uses_sales_invoices) {
     $total_sales = dashboard_value(
         $conn,
@@ -1132,6 +1153,10 @@ if ($dashboard_stock_cards) {
 $dashboard_cards[] = ['key' => 'month_sale', 'href' => $dashboard_invoice_list_url, 'color' => 'success', 'icon' => 'fas fa-calendar-check', 'label' => 'This Month Sale', 'value' => 'BDT ' . number_format($month_sales_card), 'row' => 'tray'];
 $dashboard_cards[] = ['key' => 'month_expense', 'href' => 'expenses/index.php', 'color' => 'danger', 'icon' => 'fas fa-file-invoice-dollar', 'label' => 'This Month Expense', 'value' => 'BDT ' . number_format($month_expense), 'row' => 'tray'];
 $dashboard_cards[] = ['key' => 'month_purchases', 'href' => 'purchases/index.php', 'color' => 'warning', 'icon' => 'fas fa-cart-arrow-down', 'label' => 'This Month Purchases', 'value' => 'BDT ' . number_format($month_purchases), 'row' => 'tray'];
+if ($dashboard_uses_sales_invoices) {
+    $dashboard_cards[] = ['key' => 'today_received', 'href' => 'reports/sales_report.php', 'color' => 'success', 'icon' => 'fas fa-hand-holding-usd', 'label' => "Today's Received", 'value' => 'BDT ' . number_format($today_received), 'row' => 'tray'];
+    $dashboard_cards[] = ['key' => 'today_due', 'href' => 'reports/sales_report.php', 'color' => 'warning', 'icon' => 'fas fa-file-invoice', 'label' => "Today's Due", 'value' => 'BDT ' . number_format($today_due), 'row' => 'tray'];
+}
 // Staff (branch) login, Inventory & Fashion: the default card layout is
 // top: Wallet Balance, Today's Sale, Today's Expense, Products;
 // bottom: This Month Sale, This Month Expense, Low Stock, Customer Due;

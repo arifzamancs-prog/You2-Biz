@@ -762,7 +762,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
     <div class="card-body">
         <?php // Fixed share of each column (adds up to 100%), so the table keeps its shape. ?>
         <table id="partner-ledger" class="table table-bordered table-striped" style="table-layout:fixed;width:100%">
-            <colgroup><col style="width:10%"><col style="width:8%"><col style="width:18%"><col style="width:24%"><col style="width:10%"><col style="width:10%"><col style="width:13%"><col style="width:7%"></colgroup>
+            <colgroup><col style="width:10%"><col style="width:8%"><col style="width:18%"><col style="width:18%"><col style="width:10%"><col style="width:10%"><col style="width:13%"><col style="width:13%"></colgroup>
             <thead>
                 <tr>
                     <th class="ledger-date">Date</th>

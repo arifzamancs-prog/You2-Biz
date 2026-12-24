@@ -1560,6 +1560,9 @@ if($(this).val()=="instant"){
             }
             list.append(label);
         });
+        // Only one variant in stock (offered): it is ticked at once.
+        const offered = list.find(".variant-choice-input");
+        if(offered.length === 1 && !select.val()) offered.prop("checked", true).trigger("change");
     }
 
     // Stock box of a line with variants and none ticked: the stock of all its variants.

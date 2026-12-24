@@ -199,15 +199,16 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
                 $photo = $file_url('products', $product['photo_path']);
                 $search = strtolower($product['product_name'] . ' ' . implode(' ', array_keys($product['variants'])));
             ?>
-                <tr<?= in_array($product['share_tag'] ?? '', ['offer', 'new', 'hot', 'soon'], true) ? ' class="row-' . $product['share_tag'] . '"' : ''; ?> data-search="<?= htmlspecialchars($search); ?>" data-category="<?= htmlspecialchars(trim((string)($product['category_name'] ?? ''))); ?>">
+                <?php $row_tags = product_share_tags($product['share_tag'] ?? ''); // several tags at once ?>
+                <tr<?= $row_tags ? ' class="row-' . $row_tags[0] . '"' : ''; ?> data-search="<?= htmlspecialchars($search); ?>" data-category="<?= htmlspecialchars(trim((string)($product['category_name'] ?? ''))); ?>">
                     <td class="photo"><img src="<?= htmlspecialchars($photo !== '' ? $photo : $fallback_photo); ?>" alt="" loading="lazy"></td>
                     <td>
                         <?= htmlspecialchars($product['product_name']); ?>
-                        <?php if (($product['share_tag'] ?? '') === 'offer') { ?><span class="tag tag-offer">OFFER</span><?php } elseif (($product['share_tag'] ?? '') === 'new') { ?><span class="tag tag-new">NEW ARRIVAL</span><?php } elseif (($product['share_tag'] ?? '') === 'hot') { ?><span class="tag tag-hot">HOT SALE</span><?php } elseif (($product['share_tag'] ?? '') === 'soon') { ?><span class="tag tag-soon">COMING SOON</span><?php } ?>
+                        <?php foreach ($row_tags as $row_tag) { ?><span class="tag tag-<?= $row_tag; ?>"><?= ['offer' => 'OFFER', 'new' => 'NEW ARRIVAL', 'hot' => 'HOT SALE', 'soon' => 'COMING SOON'][$row_tag]; ?></span><?php } ?>
                         <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . ((float)$count > 0 ? 'Available' : 'Stock out'), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
                     </td>
                     <?php // Stock out or Coming Soon: the price shows N/A. ?>
-                    <?php $coming_soon = ($product['share_tag'] ?? '') === 'soon'; ?>
+                    <?php $coming_soon = in_array('soon', $row_tags, true); ?>
                     <?php if ($show_price) { ?><td class="num"><?= $coming_soon || ($product['tracks_stock'] && (float)$product['stock'] <= 0) ? 'N/A' : ((float)$product['sale_price'] > 0 ? 'BDT ' . number_format((float)$product['sale_price'], 2) : '-'); ?></td><?php } ?>
                     <td class="num">
                         <?php if ($coming_soon) { ?><span class="soon">Coming Soon</span>

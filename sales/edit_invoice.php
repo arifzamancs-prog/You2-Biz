@@ -1190,6 +1190,9 @@ function renderEditVariantChoices(row, variants, selected, variantStock){
         }
         list.append(label);
     });
+    // Only one variant in stock (offered) and none chosen yet: it is ticked at once.
+    const offered=list.find('.variant-choice-input');
+    if(offered.length===1 && !selected) offered.prop('checked',true).trigger('change');
 }
 
 function loadProduct(row, keepPrice){

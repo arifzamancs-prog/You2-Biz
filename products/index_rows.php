@@ -85,10 +85,12 @@
 
                     <?php if($row['status']=='active' && $can_share_hide){
                         // Status on the shared list: Active, Hide, Hot Sale or New Arrival (click to choose).
-                        $share_status = (int)($row['share_hidden'] ?? 0) === 1 ? 'hide' : (in_array($row['share_tag'] ?? '', ['hot', 'new', 'offer', 'soon'], true) ? $row['share_tag'] : 'active');
+                        // Several tags can be on at once ("offer,hot"); the page's script draws one badge each.
+                        $share_row_tags = product_share_tags($row['share_tag'] ?? '');
+                        $share_status = (int)($row['share_hidden'] ?? 0) === 1 ? 'hide' : ($share_row_tags ? implode(',', $share_row_tags) : 'active');
                         $share_badges = ['active' => ['Active', 'badge-success'], 'hide' => ['Hide', 'badge-secondary'], 'hot' => ['Hot Sale', 'badge-danger'], 'new' => ['New Arrival', 'badge-primary'], 'offer' => ['Offered', 'badge-warning'], 'soon' => ['Coming Soon', 'badge-info']]; ?>
 
-                        <button type="button" class="badge border-0 product-share-toggle <?= $share_badges[$share_status][1]; ?>" data-product-id="<?= (int)$row['id']; ?>" data-status="<?= $share_status; ?>" title="Status on the shared Product List. Click to change it." style="cursor:pointer"><?= $share_badges[$share_status][0]; ?> <i class="fas fa-caret-down ml-1"></i></button>
+                        <button type="button" class="border-0 bg-transparent p-0 product-share-toggle" data-product-id="<?= (int)$row['id']; ?>" data-status="<?= htmlspecialchars($share_status); ?>" title="Status on the shared Product List. Click to change it." style="cursor:pointer"><?php foreach(($share_row_tags && $share_status !== 'hide' ? $share_row_tags : [$share_status]) as $share_key){ ?><span class="badge mr-1 mb-1 <?= $share_badges[$share_key][1]; ?>"><?= $share_badges[$share_key][0]; ?></span><?php } ?><i class="fas fa-caret-down text-muted"></i></button>
 
                     <?php } elseif($row['status']=='active'){ ?>
 

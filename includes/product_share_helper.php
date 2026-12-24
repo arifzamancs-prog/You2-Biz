@@ -134,7 +134,7 @@ function product_share_rows($conn, $user_id)
         FROM products p
         LEFT JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id
         WHERE p.user_id={$user_id} AND p.status='active'{$hidden_sql}
-        ORDER BY (p.share_tag='offer') DESC, (p.share_tag='new') DESC, (p.share_tag='hot') DESC, (p.share_tag='soon') DESC, p.product_name ASC");
+        ORDER BY FIND_IN_SET('offer', p.share_tag) > 0 DESC, FIND_IN_SET('new', p.share_tag) > 0 DESC, FIND_IN_SET('hot', p.share_tag) > 0 DESC, FIND_IN_SET('soon', p.share_tag) > 0 DESC, p.product_name ASC");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $row['tracks_stock'] = ($row['category_type'] ?? '') !== 'non_stock';
         $row['variants'] = [];
@@ -167,23 +167,35 @@ function product_share_ensure_hidden_column($conn)
     // Offered ('offer'), New Arrival ('new') and Hot Sale ('hot') products lead the shared list, in that order.
     $column = mysqli_query($conn, "SHOW COLUMNS FROM products LIKE 'share_tag'");
     if ($column && mysqli_num_rows($column) === 0) {
-        mysqli_query($conn, "ALTER TABLE products ADD COLUMN share_tag VARCHAR(10) NOT NULL DEFAULT ''");
+        mysqli_query($conn, "ALTER TABLE products ADD COLUMN share_tag VARCHAR(40) NOT NULL DEFAULT ''");
+    } elseif ($column && ($tag_column = mysqli_fetch_assoc($column)) && stripos((string)$tag_column['Type'], 'varchar(10)') !== false) {
+        // Several tags at once ("offer,hot"): room for all four.
+        mysqli_query($conn, "ALTER TABLE products MODIFY share_tag VARCHAR(40) NOT NULL DEFAULT ''");
     }
 }
 
+// The tags of a product, in list order: offer, new, hot, soon.
+function product_share_tags($value)
+{
+    $tags = array_map('trim', explode(',', (string)$value));
+    return array_values(array_intersect(['offer', 'new', 'hot', 'soon'], $tags));
+}
+
 /*
- * Status of an Active product on the shared list: 'active' (shown), 'hide', 'hot' (Hot Sale),
- * 'new' (New Arrival), 'offer' (Offered) or 'soon' (Coming Soon). Hot Sale and New Arrival are shown, near the top. False when there is no
- * such Active product.
+ * Status of an Active product on the shared list: 'active' (shown), 'hide', or one or more tags
+ * shown together ("offer,hot"): 'hot' (Hot Sale), 'new' (New Arrival), 'offer' (Offered),
+ * 'soon' (Coming Soon); tagged products lead the list. False when there is no such Active product.
  */
 function product_share_set_status($conn, $user_id, $product_id, $status)
 {
-    if (!in_array($status, ['active', 'hide', 'hot', 'new', 'offer', 'soon'], true)) return false;
+    $status = (string)$status;
+    $tags = product_share_tags($status);
+    if (!in_array($status, ['active', 'hide'], true) && !$tags) return false;
     product_share_ensure_hidden_column($conn);
     $user_id = (int)$user_id;
     $product_id = (int)$product_id;
     $hidden = $status === 'hide' ? 1 : 0;
-    $tag = in_array($status, ['hot', 'new', 'offer', 'soon'], true) ? $status : '';
+    $tag = $hidden ? '' : implode(',', $tags);
     $stmt = mysqli_prepare($conn, "UPDATE products SET share_hidden=?, share_tag=? WHERE id=? AND user_id=? AND status='active'");
     mysqli_stmt_bind_param($stmt, 'isii', $hidden, $tag, $product_id, $user_id);
     if (!mysqli_stmt_execute($stmt)) return false;
