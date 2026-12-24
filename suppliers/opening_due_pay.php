@@ -1,10 +1,12 @@
 <?php
-// Pay a vendor's previous due (Vendors → Previous Due → Pay). GET: the form (?modal=1: only the
-// form, for the popup). POST: saves; the popup gets JSON, a full page is sent back with a message.
+// Pay a vendor's due (Vendors → Previous Due → Pay): all of it or part of it, oldest first, purchases
+// and previous due entries together (the same total as the vendor ledger). GET: the form (?modal=1:
+// only the form, for the popup). POST: saves; the popup gets JSON, a full page is sent back with a message.
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/wallet_helper.php';
 require_once '../includes/supplier_opening_due_helper.php';
+require_once '../includes/expense_helper.php';
 
 $user_id = (int)$_SESSION['user_id'];
 $modal = ($_GET['modal'] ?? $_POST['modal'] ?? '') === '1';
@@ -17,11 +19,12 @@ if (is_agent_user() || !manager_has_permission('suppliers') || !manager_can_modi
     exit;
 }
 ensure_supplier_opening_due_tables($conn); // before the transaction (CREATE/ALTER would commit it)
+ensure_expense_support_tables($conn, $user_id);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     mysqli_begin_transaction($conn);
     try {
-        $ids = supplier_opening_due_pay($conn, $user_id, $supplier_id, (float)($_POST['amount'] ?? 0), (int)($_POST['wallet_id'] ?? 0), trim(mb_substr((string)($_POST['note'] ?? ''), 0, 255)));
+        $ids = vendor_due_pay_all($conn, $user_id, $supplier_id, (float)($_POST['amount'] ?? 0), (int)($_POST['wallet_id'] ?? 0), trim(mb_substr((string)($_POST['note'] ?? ''), 0, 255)));
         mysqli_commit($conn);
         $first = (int)($ids[0] ?? 0);
         // Several entries paid at once: one voucher with a line for each (?lines=).
@@ -47,32 +50,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $vendor = mysqli_fetch_assoc(mysqli_query($conn, 'SELECT id, supplier_name, phone FROM suppliers WHERE id=' . $supplier_id . ' AND user_id=' . $user_id . ' LIMIT 1'));
-$entries = $vendor ? supplier_opening_due_open_entries($conn, $user_id, $supplier_id) : [];
-$open = array_sum(array_map(fn($row) => (float)$row['due_amount'], $entries));
+$entries = $vendor ? vendor_due_open_items($conn, $user_id, $supplier_id) : [];
+$open = round(array_sum(array_column($entries, 'due')), 2);
 $wallets = active_wallets_result($conn, $user_id);
 
 if (!$modal) {
     require_once '../includes/header.php';
     require_once '../includes/navbar.php';
     require_once '../includes/sidebar.php';
-    echo '<section class="content pt-3"><div class="container-fluid"><div class="card"><div class="card-header py-2"><h3 class="card-title"><i class="fas fa-hand-holding-usd mr-2"></i>Pay Previous Due</h3></div><div class="card-body py-3">';
+    echo '<section class="content pt-3"><div class="container-fluid"><div class="card"><div class="card-header py-2"><h3 class="card-title"><i class="fas fa-hand-holding-usd mr-2"></i>Pay Due</h3></div><div class="card-body py-3">';
 }
 
 if (!$vendor || !$entries) {
-    echo '<div class="alert alert-info mb-0">This ' . $h(strtolower(supplier_display_text('Supplier'))) . ' has no previous due to pay.</div>';
+    echo '<div class="alert alert-info mb-0">This ' . $h(strtolower(supplier_display_text('Supplier'))) . ' has nothing due to pay.</div>';
 } else { ?>
 <form method="post" action="opening_due_pay.php" class="vendor-due-pay-form">
     <input type="hidden" name="supplier_id" value="<?= (int)$supplier_id; ?>">
     <?php if ($modal) { ?><input type="hidden" name="modal" value="1"><?php } ?>
     <div class="row">
         <div class="col-md-8"><div class="form-group mb-2"><label class="mb-1"><?= $h(supplier_display_text('Supplier')); ?></label><input type="text" class="form-control" value="<?= $h($vendor['supplier_name'] . (trim((string)$vendor['phone']) !== '' ? ' (' . $vendor['phone'] . ')' : '')); ?>" readonly></div></div>
-        <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1">Previous Due</label><input type="text" class="form-control font-weight-bold text-danger" value="<?= number_format($open, 2); ?>" readonly></div></div>
+        <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1">Total Due</label><input type="text" class="form-control font-weight-bold text-danger" value="<?= number_format($open, 2); ?>" readonly></div></div>
     </div>
     <label class="mb-1">Due Entries <small class="text-muted">(paid oldest first)</small></label>
     <div class="table-responsive mb-2" style="max-height:180px;overflow-y:auto">
         <table class="table table-sm table-bordered mb-0">
             <thead><tr><th>Reference</th><th>Date</th><th class="text-right">Due</th></tr></thead>
-            <tbody><?php foreach ($entries as $entry) { ?><tr><td><?= $h($entry['due_no']); ?></td><td><?= $h(app_date($entry['entry_date'])); ?></td><td class="text-right"><?= number_format((float)$entry['due_amount'], 2); ?></td></tr><?php } ?></tbody>
+            <tbody><?php foreach ($entries as $entry) { ?><tr><td><?= $h($entry['ref']); ?> <small class="text-muted"><?= $entry['type'] === 'purchase' ? 'Purchase' : 'Previous Due'; ?></small></td><td><?= $h(app_date($entry['date'])); ?></td><td class="text-right"><?= number_format($entry['due'], 2); ?></td></tr><?php } ?></tbody>
         </table>
     </div>
     <div class="row">

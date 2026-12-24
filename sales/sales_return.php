@@ -86,6 +86,14 @@ $returns = sales_refund_query(
     [$cid]
 )->get_result()->fetch_all(MYSQLI_ASSOC);
 $show_due_column = (bool)array_filter($returns, fn($row) => (float)$row['due_adjusted'] > 0.009);
+// A return of several invoices: every invoice it took lines from (id => invoice no).
+$return_invoices = [];
+if($returns){
+    $return_ids = implode(',', array_map(fn($row) => (int)$row['id'], $returns));
+    foreach(sales_refund_query($conn, 'SELECT DISTINCT ri.refund_id, i.id, i.invoice_no FROM sales_refund_items ri JOIN invoice_items ii ON ii.id=ri.invoice_item_id JOIN invoices i ON i.id=ii.invoice_id WHERE ri.refund_id IN (' . $return_ids . ') ORDER BY i.id')->get_result()->fetch_all(MYSQLI_ASSOC) as $ri_row){
+        $return_invoices[(int)$ri_row['refund_id']][(int)$ri_row['id']] = $ri_row['invoice_no'];
+    }
+}
 $show_advance_column = (bool)array_filter($returns, fn($row) => (float)$row['advance_amount'] > 0.009);
 $recent = sales_refund_query(
     $conn,
@@ -121,6 +129,18 @@ require_once '../includes/sidebar.php';
 
 <?php if($message !== ''){ ?>
     <div class="alert alert-danger"><?= sales_return_list_h($message); ?></div>
+<?php } ?>
+<?php // Several invoices returned together: one return each, with its Print button (shows once).
+$multi_saved = array_map('intval', (array)($_SESSION['sales_return_saved'] ?? []));
+unset($_SESSION['sales_return_saved']);
+if($multi_saved){
+    $multi_rows = sales_refund_query($conn, 'SELECT r.id, cn.invoice_no AS credit_no, i.invoice_no FROM sales_refunds r LEFT JOIN invoices cn ON cn.id=r.credit_invoice_id LEFT JOIN invoices i ON i.id=r.invoice_id WHERE r.user_id=? AND r.id IN (' . implode(',', $multi_saved) . ') ORDER BY r.id', 'i', [(int)$_SESSION['user_id']])->get_result()->fetch_all(MYSQLI_ASSOC);
+?>
+    <div class="alert alert-success">
+        <strong><?= count($multi_rows); ?> returns saved.</strong>
+        <?php foreach($multi_rows as $multi_row){ ?><a href="sales_return_print.php?id=<?= (int)$multi_row['id']; ?>" target="_blank" class="btn btn-sm btn-light ml-2" style="color:#155724;text-decoration:none"><i class="fas fa-print"></i> <?= sales_return_list_h(($multi_row['credit_no'] ?: 'Return') . ' (' . $multi_row['invoice_no'] . ')'); ?></a><?php } ?>
+    </div>
+    <script>if (window.history.replaceState) history.replaceState(null, '', 'sales_return.php');</script>
 <?php } ?>
 <?php if($find_error !== ''){ ?>
     <div class="alert alert-danger"><?= sales_return_list_h($find_error); ?></div>
@@ -192,7 +212,7 @@ require_once '../includes/sidebar.php';
                 <?php } ?>
             </td>
             <td><?= sales_return_list_h(app_date($row['created_at'])); ?></td>
-            <td><a href="view_invoice.php?id=<?= (int)$row['invoice_id']; ?>"><?= sales_return_list_h($row['invoice_no']); ?></a></td>
+            <td><?php $row_invoices = $return_invoices[(int)$row['id']] ?? [(int)$row['invoice_id'] => $row['invoice_no']]; foreach($row_invoices as $row_invoice_id => $row_invoice_no){ ?><a href="view_invoice.php?id=<?= (int)$row_invoice_id; ?>" class="d-block"><?= sales_return_list_h($row_invoice_no); ?></a><?php } ?></td>
             <td><?= sales_return_list_h($row['customer_name']); ?><?= !empty($row['customer_code']) ? ' (ID: ' . sales_return_list_h($row['customer_code']) . ')' : ''; ?></td>
             <td><?= number_format($value, 2); ?></td>
             <td><?= number_format((float)$row['amount'], 2); ?><?= (float)$row['amount'] > 0 && !empty($row['wallet_name']) ? '<br><small class="text-muted">' . sales_return_list_h($row['wallet_name']) . '</small>' : ''; ?></td>

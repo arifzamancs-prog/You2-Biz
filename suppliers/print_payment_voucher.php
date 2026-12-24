@@ -123,5 +123,5 @@ $voucher_no = 'SPV-' . str_pad((string)$payment_id, 6, '0', STR_PAD_LEFT);
 <tr><td><strong>Remaining Due</strong></td><td class="right"><strong>BDT <?= number_format($voucher_remaining_due, 2); ?></strong></td></tr>
 <?php } ?>
 </tbody></table>
-<?php if(trim((string)$payment['note']) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($payment['note']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer></main>
+<?php if(trim((string)$payment['note']) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($payment['note']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer><div style="text-align:center;margin-top:18px;padding-top:8px;border-top:1px solid #e5eaf1;font-size:11px;color:#94a3b8">Powered by You2 Technologies</div></main>
 </body></html>

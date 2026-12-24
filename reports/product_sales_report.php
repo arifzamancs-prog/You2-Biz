@@ -122,6 +122,33 @@ if($detail_product){
         $detail_amount += (float)$detail_row['total_price'];
     }
 }
+// One product: its present stock now (all branches, from the FIFO batches; below zero = sold at zero
+// stock and not filled yet), with the value at cost.
+$detail_stock = [];
+$detail_stock_total = 0.0;
+$detail_stock_value = 0.0;
+if($detail_product){
+    $stock_sql = "SELECT b.id AS branch_id, b.branch_name, SUM(sb.remaining_quantity) AS qty, SUM(CASE WHEN sb.remaining_quantity > 0 THEN sb.remaining_quantity * sb.unit_cost ELSE 0 END) AS value
+        FROM stock_batches sb
+        INNER JOIN branches b ON b.id = sb.branch_id AND b.user_id = sb.user_id
+        WHERE sb.user_id=? AND sb.product_id=?" . ($detail_variant !== null ? " AND COALESCE(sb.variant_name,'')=?" : '') . "
+        GROUP BY b.id, b.branch_name
+        HAVING ABS(SUM(sb.remaining_quantity)) > 0.0001
+        ORDER BY b.branch_name";
+    $stock_stmt = mysqli_prepare($conn, $stock_sql);
+    if($detail_variant !== null){
+        mysqli_stmt_bind_param($stock_stmt, 'iis', $user_id, $detail_product_id, $detail_variant);
+    }else{
+        mysqli_stmt_bind_param($stock_stmt, 'ii', $user_id, $detail_product_id);
+    }
+    mysqli_stmt_execute($stock_stmt);
+    $detail_stock = mysqli_fetch_all(mysqli_stmt_get_result($stock_stmt), MYSQLI_ASSOC);
+    foreach($detail_stock as $stock_row){
+        $detail_stock_total += (float)$stock_row['qty'];
+        $detail_stock_value += (float)$stock_row['value'];
+    }
+}
+$stock_qty_text = fn($qty) => rtrim(rtrim(number_format((float)$qty, 2, '.', ','), '0'), '.');
 $detail_title = $detail_product ? product_display_name($detail_product['product_name'], (string)$detail_variant) : '';
 $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Product Sales Report';
 
@@ -192,7 +219,16 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
             </div>
 
             <div class="card-body">
-                <?php if($detail_product){ // One product: each invoice it was sold on. ?>
+                <?php if($detail_product){ // One product: its present stock, then each invoice it was sold on. ?>
+                <div class="d-flex flex-wrap align-items-center mb-3 p-2 border rounded bg-light" style="gap:.5rem">
+                    <strong class="mr-1"><i class="fas fa-boxes mr-1 text-primary"></i>Present Stock:</strong>
+                    <span class="badge badge-<?= $detail_stock_total > 0 ? 'success' : ($detail_stock_total < 0 ? 'danger' : 'secondary'); ?>" style="font-size:.9rem"><?= $h($stock_qty_text($detail_stock_total)); ?> pcs</span>
+                    <?php foreach($detail_stock as $stock_row){ ?>
+                    <span class="badge badge-light border" style="font-size:.85rem"><?= $h($stock_row['branch_name']); ?>: <strong class="<?= (float)$stock_row['qty'] < 0 ? 'text-danger' : ''; ?>"><?= $h($stock_qty_text($stock_row['qty'])); ?></strong></span>
+                    <?php } ?>
+                    <?php if(!$detail_stock){ ?><span class="text-muted small">Out of stock</span><?php } ?>
+                    <span class="ml-auto small text-muted">Stock value (cost): <strong class="text-dark"><?= $h(number_format($detail_stock_value, 2)); ?></strong></span>
+                </div>
                 <table id="example1" class="table table-bordered table-striped">
                     <thead>
                     <tr>

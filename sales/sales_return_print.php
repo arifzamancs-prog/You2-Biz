@@ -5,6 +5,7 @@ require_once '../includes/db.php';
 require_once '../includes/printing_helper.php';
 require_once '../includes/branch_helper.php';
 require_once '../includes/sales_return_helper.php';
+require_once '../includes/amount_words_helper.php';
 
 $cid = (int)$_SESSION['user_id'];
 $user_id = $cid;
@@ -60,9 +61,9 @@ $return = [
 // Returned lines: from the return itself, or from the credit note for refunds made on the older Refund page.
 $items = sales_refund_query(
     $conn,
-    'SELECT oi.product_id, oi.variant_name, p.product_name, ri.quantity, ri.unit_price, ri.total_amount, ri.item_condition
-     FROM sales_refund_items ri JOIN invoice_items oi ON oi.id=ri.invoice_item_id LEFT JOIN products p ON p.id=oi.product_id
-     WHERE ri.refund_id=? ORDER BY ri.id',
+    'SELECT oi.product_id, oi.variant_name, p.product_name, ri.quantity, ri.unit_price, ri.total_amount, ri.item_condition, si.id AS source_invoice_id, si.invoice_no AS source_invoice_no, si.invoice_date AS source_invoice_date
+     FROM sales_refund_items ri JOIN invoice_items oi ON oi.id=ri.invoice_item_id LEFT JOIN products p ON p.id=oi.product_id LEFT JOIN invoices si ON si.id=oi.invoice_id
+     WHERE ri.refund_id=? ORDER BY si.id, ri.id',
     'i',
     [$refund_id]
 )->get_result()->fetch_all(MYSQLI_ASSOC);
@@ -77,6 +78,13 @@ if((float)$row['return_value'] <= 0){
     )->get_result()->fetch_all(MYSQLI_ASSOC);
 }
 
+// The invoices the returned lines came from (one return may hold several invoices of the customer).
+$source_invoices = [];
+foreach($items as $item){
+    if(!empty($item['source_invoice_id'])) $source_invoices[(int)$item['source_invoice_id']] = ['no' => (string)$item['source_invoice_no'], 'date' => (string)$item['source_invoice_date']];
+}
+if(!$source_invoices) $source_invoices[(int)$row['invoice_id']] = ['no' => (string)$row['invoice_no'], 'date' => (string)$row['invoice_date']];
+$several_invoices = count($source_invoices) > 1;
 $is_exchange = !empty($row['exchange_invoice_id']);
 $new_items = $is_exchange
     ? sales_refund_query($conn, 'SELECT ii.*, p.product_name FROM invoice_items ii LEFT JOIN products p ON p.id=ii.product_id WHERE ii.invoice_id=? ORDER BY ii.id', 'i', [(int)$row['exchange_invoice_id']])->get_result()->fetch_all(MYSQLI_ASSOC)
@@ -345,6 +353,127 @@ window.addEventListener('beforeprint', prepareReturnPosPage);
     <button class="btn" onclick="window.print()">Print</button>
 </div>
 
+<?php if(!$pos_printing){ // A4 / custom size: letterhead, boxes, lines, amount in words, settlement, signatures. ?>
+<style>
+.rp{color:#1f2937;font-size:13px}
+.rp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:14px;border-bottom:3px solid #b91c1c}
+.rp-co{display:flex;align-items:center;gap:14px}
+.rp-co img{max-height:64px;max-width:90px;object-fit:contain}
+.rp-co h1{font-size:24px;margin:0 0 3px;color:#0f172a}
+.rp-sub{color:#64748b;font-size:12px;line-height:1.5}
+.rp-badge{text-align:right}
+.rp-title{display:inline-block;background:#b91c1c;color:#fff;font-weight:800;letter-spacing:2px;font-size:15px;padding:7px 16px;border-radius:4px}
+.rp-meta{margin-top:8px;font-size:12px;color:#475569;line-height:1.7}
+.rp-meta b{color:#0f172a}
+.rp-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}
+.rp-box{border:1px solid #dbe3ee;border-radius:6px;padding:11px 14px;background:#fafcff}
+.rp-label{font-size:10.5px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:700;margin-bottom:5px}
+.rp-value{font-size:15px;font-weight:700;color:#0f172a}
+.rp-small{font-size:12px;color:#475569;margin-top:2px}
+.rp-table{width:100%;border-collapse:collapse;margin-top:18px}
+.rp-table th{background:#0f172a;color:#fff;font-size:11.5px;text-transform:uppercase;letter-spacing:.5px;padding:8px 10px;text-align:left;border:0}
+.rp-table td{padding:8px 10px;border-bottom:1px solid #e5eaf1;font-size:13px}
+.rp-table tr:nth-child(even) td{background:#f8fafc}
+.rp-table .r{text-align:right}
+.rp-tag{display:inline-block;font-size:10.5px;background:#fee2e2;color:#b91c1c;border-radius:3px;padding:0 5px;margin-left:4px}
+.rp-bottom{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-top:16px}
+.rp-words{flex:1;border-left:4px solid #b91c1c;background:#fdf2f2;padding:10px 12px;border-radius:0 6px 6px 0}
+.rp-words .rp-value{font-size:13.5px;font-style:italic;font-weight:600}
+.rp-sum{width:290px;border:1px solid #dbe3ee;border-radius:6px;overflow:hidden}
+.rp-sum div{display:flex;justify-content:space-between;padding:7px 12px;font-size:13px;border-bottom:1px solid #e5eaf1}
+.rp-sum div span{color:#475569}
+.rp-sum .rp-total{background:#b91c1c;color:#fff;font-weight:800;font-size:15px;border-bottom:0}
+.rp-sum .rp-total span{color:#fff}
+.rp-sub-title{margin-top:18px;font-weight:700;color:#0f172a;font-size:13.5px}
+.rp-note{margin-top:14px;font-size:12.5px;color:#334155;background:#fafafa;border:1px dashed #cbd5e1;border-radius:6px;padding:8px 12px}
+.rp-seal{margin-top:16px;text-align:right}.rp-seal img{max-height:100px;max-width:100%;object-fit:contain}
+.rp-sign{display:flex;justify-content:space-between;margin-top:50px}
+.rp-sign span{min-width:190px;border-top:1px solid #334155;padding-top:5px;text-align:center;font-size:12px;color:#334155}
+.rp-foot{margin-top:18px;padding-top:8px;border-top:1px solid #e5eaf1;text-align:center;font-size:10.5px;color:#94a3b8}
+</style>
+<main class="page rp">
+    <header class="rp-head">
+        <div class="rp-co">
+            <?php if($show_general_company_logo){ ?><img src="<?= htmlspecialchars($company_logo_url); ?>" alt="Company Logo"><?php } ?>
+            <div>
+                <h1><?= htmlspecialchars($account_name); ?></h1>
+                <div class="rp-sub">
+                    <?php if(!empty($account_address) && $account_address != 'None'){ ?><?= htmlspecialchars($account_address); ?><br><?php } ?>
+                    <?php if(!empty($account_phone)){ ?>Phone: <?= htmlspecialchars($account_phone); ?><?php } ?>
+                </div>
+            </div>
+        </div>
+        <div class="rp-badge">
+            <div class="rp-title"><?= $is_exchange ? 'EXCHANGE' : 'SALES RETURN'; ?></div>
+            <div class="rp-meta">Return No: <b><?= htmlspecialchars($return['return_no']); ?></b><br>Date: <b><?= htmlspecialchars(app_datetime($return['created_at'])); ?></b></div>
+        </div>
+    </header>
+
+    <section class="rp-grid">
+        <div class="rp-box">
+            <div class="rp-label">Customer</div>
+            <div class="rp-value"><?= htmlspecialchars(contact_name_with_code($return['customer_name'], $return['customer_code'] ?? '')); ?></div>
+            <?php if(!empty($return['phone'])){ ?><div class="rp-small">Phone: <?= htmlspecialchars($return['phone']); ?></div><?php } ?>
+        </div>
+        <div class="rp-box">
+            <div class="rp-label"><?= $several_invoices ? 'Returned From Invoices' : 'Returned From Invoice'; ?></div>
+            <?php foreach($source_invoices as $source){ ?><div class="rp-value" style="font-size:14px"><?= htmlspecialchars($source['no']); ?> <span class="rp-small" style="font-weight:400">(<?= htmlspecialchars(app_date($source['date'])); ?>)</span></div><?php } ?>
+        </div>
+    </section>
+
+    <table class="rp-table">
+        <thead><tr><th style="width:40px">SL</th><th><?= $is_exchange ? 'Returned Product' : 'Product'; ?></th><?php if($several_invoices){ ?><th>Invoice</th><?php } ?><th class="r">Qty</th><th class="r">Unit Price</th><th class="r">Total (BDT)</th></tr></thead>
+        <tbody>
+        <?php foreach($items as $rp_i => $item){ ?>
+            <tr>
+                <td><?= $rp_i + 1; ?></td>
+                <td><?= htmlspecialchars(product_display_name($item['product_name'] ?? 'Product', $item['variant_name'] ?? '')); ?><?php if($item['item_condition'] === 'damaged'){ ?><span class="rp-tag">Damaged</span><?php } ?></td>
+                <?php if($several_invoices){ ?><td><?= htmlspecialchars((string)($item['source_invoice_no'] ?? '')); ?></td><?php } ?>
+                <td class="r"><?= (int)$item['quantity']; ?></td>
+                <td class="r"><?= number_format((float)$item['unit_price'], 2); ?></td>
+                <td class="r"><?= number_format((float)$item['total_amount'], 2); ?></td>
+            </tr>
+        <?php } ?>
+        </tbody>
+    </table>
+
+    <?php if($is_exchange){ ?>
+    <div class="rp-sub-title">New Invoice <?= htmlspecialchars((string)$return['exchange_invoice_no']); ?></div>
+    <table class="rp-table" style="margin-top:6px">
+        <thead><tr><th style="width:40px">SL</th><th>New Product</th><th class="r">Qty</th><th class="r">Unit Price</th><th class="r">Total (BDT)</th></tr></thead>
+        <tbody>
+        <?php foreach($new_items as $rp_i => $item){ ?>
+            <tr><td><?= $rp_i + 1; ?></td><td><?= htmlspecialchars(product_display_name($item['product_name'] ?? 'Product', $item['variant_name'] ?? '')); ?></td><td class="r"><?= (int)$item['quantity']; ?></td><td class="r"><?= number_format((float)$item['unit_price'], 2); ?></td><td class="r"><?= number_format((float)$item['total_price'], 2); ?></td></tr>
+        <?php } ?>
+        </tbody>
+    </table>
+    <?php } ?>
+
+    <section class="rp-bottom">
+        <div class="rp-words">
+            <div class="rp-label">Return Amount in Words</div>
+            <div class="rp-value"><?= htmlspecialchars(amount_in_words_bd((float)$return['total_amount'])); ?></div>
+        </div>
+        <div class="rp-sum">
+            <?php if($is_exchange){ ?>
+                <div><span>New Invoice Total</span><b>BDT <?= number_format((float)$return['exchange_invoice_total'], 2); ?></b></div>
+                <div><span>Exchange Credit</span><b>BDT -<?= number_format((float)$return['total_amount'], 2); ?></b></div>
+                <?php if($exchange_cash_paid > 0){ ?><div><span>Customer Paid</span><b>BDT <?= number_format($exchange_cash_paid, 2); ?></b></div><?php } ?>
+            <?php } else { ?>
+                <?php if((float)$return['due_adjusted'] > 0){ ?><div><span>Deducted from Due</span><b>BDT <?= number_format((float)$return['due_adjusted'], 2); ?></b></div><?php } ?>
+                <?php if((float)$return['advance_amount'] > 0){ ?><div><span>Kept as Advance</span><b>BDT <?= number_format((float)$return['advance_amount'], 2); ?></b></div><?php } ?>
+            <?php } ?>
+            <?php if((float)$return['cash_refund'] > 0){ ?><div><span>Cash Refund<?= !empty($return['wallet_name']) ? ' (' . htmlspecialchars($return['wallet_name']) . ')' : ''; ?></span><b>BDT <?= number_format((float)$return['cash_refund'], 2); ?></b></div><?php } ?>
+            <?php if($is_exchange && (float)$return['exchange_invoice_due'] > 0.009){ ?><div class="rp-total"><span>Due</span><span>BDT <?= number_format((float)$return['exchange_invoice_due'], 2); ?></span></div><?php } elseif(!$is_exchange){ ?><div class="rp-total"><span>Return Total</span><span>BDT <?= number_format((float)$return['total_amount'], 2); ?></span></div><?php } ?>
+        </div>
+    </section>
+
+    <?php if(!empty($return['note'])){ ?><div class="rp-note"><b>Note:</b> <?= nl2br(htmlspecialchars($return['note'])); ?></div><?php } ?>
+    <?php if($show_general_company_seal){ ?><div class="rp-seal"><img src="<?= htmlspecialchars($company_seal_url); ?>" alt="Company Seal"></div><?php } ?>
+    <div class="rp-sign"><span>Customer Signature</span><span>Authorized Signature</span></div>
+    <footer class="rp-foot">Powered by You2 Technologies</footer>
+</main>
+<?php }else{ ?>
 <main class="page">
     <div class="<?= $pos_printing ? 'text-center' : ''; ?>">
         <div class="company-head">
@@ -373,7 +502,7 @@ window.addEventListener('beforeprint', prepareReturnPosPage);
     </div>
     <div class="line">
         <span>Invoice No</span>
-        <span><?= htmlspecialchars((string)$return['invoice_no']); ?> (<?= htmlspecialchars(app_date($return['invoice_date'])); ?>)</span>
+        <span><?= htmlspecialchars(implode(', ', array_map(fn($source) => $source['no'], $source_invoices))); ?><?php if(!$several_invoices){ ?> (<?= htmlspecialchars(app_date($return['invoice_date'])); ?>)<?php } ?></span>
     </div>
     <div class="line">
         <span>Customer</span>
@@ -513,6 +642,7 @@ window.addEventListener('beforeprint', prepareReturnPosPage);
     <?php } ?>
 <?= printing_powered_by_html(); ?>
 </main>
+<?php } ?>
 
 </body>
 </html>

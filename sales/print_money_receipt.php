@@ -122,6 +122,31 @@ if($customer_id > 0){
     $remaining_due = (float)(mysqli_fetch_assoc(mysqli_stmt_get_result($stmt))['due'] ?? 0);
 }
 
+// "Two Thousand Two Hundred Fifty Taka Only" (lakh / crore, as written in Bangladesh), and paisa.
+if(!function_exists('money_receipt_words')){
+    function money_receipt_words($amount)
+    {
+        $ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+        $tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+        $two = function ($n) use ($ones, $tens) { return $n < 20 ? $ones[$n] : trim($tens[intdiv($n, 10)] . ' ' . $ones[$n % 10]); };
+        $three = function ($n) use ($ones, $two) { $h = intdiv($n, 100); $r = $n % 100; return trim(($h ? $ones[$h] . ' Hundred' : '') . ($r ? ' ' . $two($r) : '')); };
+        $amount = round(abs((float)$amount), 2);
+        $taka = (int)floor($amount);
+        $paisa = (int)round(($amount - $taka) * 100);
+        $parts = [];
+        $crore = intdiv($taka, 10000000); $taka %= 10000000;
+        $lakh = intdiv($taka, 100000); $taka %= 100000;
+        $thousand = intdiv($taka, 1000); $taka %= 1000;
+        if ($crore) $parts[] = trim(str_replace(' Taka Only', '', money_receipt_words($crore))) . ' Crore';
+        if ($lakh) $parts[] = $two($lakh) . ' Lakh';
+        if ($thousand) $parts[] = $two($thousand) . ' Thousand';
+        if ($taka) $parts[] = $three($taka);
+        $words = trim(implode(' ', array_filter($parts)));
+        if ($words === '') $words = 'Zero';
+        return $words . ' Taka' . ($paisa ? ' and ' . $two($paisa) . ' Paisa' : '') . ' Only';
+    }
+}
+
 if(!function_exists('contact_name_with_code')){
     function contact_name_with_code($name, $code)
     {
@@ -222,7 +247,7 @@ if(($_GET['style'] ?? '') === 'voucher'){
 <tr><td>Received Now</td><td class="right">BDT <?= number_format((float)$receipt['amount'], 2); ?></td></tr>
 <tr><td><strong>Remaining Due</strong></td><td class="right"><strong>BDT <?= number_format(max($voucher_previous_due - (float)$receipt['amount'], 0), 2); ?></strong></td></tr>
 </tbody></table><?php } ?>
-<?php if(trim((string)($receipt['note'] ?? '')) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($receipt['note']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer></main>
+<?php if(trim((string)($receipt['note'] ?? '')) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($receipt['note']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer><div style="text-align:center;margin-top:18px;padding-top:8px;border-top:1px solid #e5eaf1;font-size:11px;color:#94a3b8">Powered by You2 Technologies</div></main>
 </body></html>
 <?php
     exit;
@@ -403,6 +428,121 @@ th{
     <button class="btn" onclick="window.print()">Print</button>
 </div>
 
+<?php if(!$pos_printing){
+    // A4 / custom size: letterhead, receipt box, received-from and payment boxes, references,
+    // amount in words, totals and signatures.
+    $mr_date = app_datetime($receipt['created_at']);
+    $mr_from = $customer ? contact_name_with_code($customer['customer_name'], $customer['customer_code'] ?? '') : 'Customer';
+    // Due just before this receipt (registered customer), so an old receipt still shows its own figures.
+    $mr_previous_due = null;
+    $mr_remaining_due = $remaining_due;
+    if($customer_id > 0){
+        $mr_first = mysqli_fetch_row(mysqli_query($conn, "SELECT MIN(id), MIN(created_at) FROM customer_payments WHERE user_id=" . (int)$user_id . " AND receipt_no='" . mysqli_real_escape_string($conn, $receipt_no) . "'"));
+        $mr_first_id = (int)($mr_first[0] ?? 0);
+        $mr_at = mysqli_real_escape_string($conn, (string)($mr_first[1] ?? date('Y-m-d H:i:s')));
+        $mr_due_row = mysqli_fetch_row(mysqli_query($conn, "SELECT
+            COALESCE((SELECT SUM(total_amount) FROM invoices WHERE user_id=" . (int)$user_id . " AND customer_id={$customer_id} AND accounting_status='posted' AND created_at<='{$mr_at}'),0)
+            + COALESCE((SELECT SUM(amount) FROM customer_opening_dues WHERE user_id=" . (int)$user_id . " AND customer_id={$customer_id} AND created_at<='{$mr_at}'),0)
+            - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE user_id=" . (int)$user_id . " AND customer_id={$customer_id} AND id<{$mr_first_id}),0)"));
+        $mr_previous_due = max(round((float)($mr_due_row[0] ?? 0), 2), 0);
+        $mr_remaining_due = max(round($mr_previous_due - (float)$receipt['amount'], 2), 0);
+    }
+?>
+<style>
+.mr{color:#1f2937;font-size:13px}
+.mr-head{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:14px;border-bottom:3px solid #1d4ed8}
+.mr-co{display:flex;align-items:center;gap:14px}
+.mr-co img{max-height:64px;max-width:90px;object-fit:contain}
+.mr-co h1{font-size:24px;margin:0 0 3px;color:#0f172a;letter-spacing:.2px}
+.mr-co .mr-sub{color:#64748b;font-size:12px;line-height:1.5}
+.mr-badge{text-align:right}
+.mr-badge .mr-title{display:inline-block;background:#1d4ed8;color:#fff;font-weight:800;letter-spacing:2px;font-size:15px;padding:7px 16px;border-radius:4px}
+.mr-badge .mr-meta{margin-top:8px;font-size:12px;color:#475569;line-height:1.7}
+.mr-badge .mr-meta b{color:#0f172a}
+.mr-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:18px}
+.mr-box{border:1px solid #dbe3ee;border-radius:6px;padding:11px 14px;background:#fafcff}
+.mr-label{font-size:10.5px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:700;margin-bottom:5px}
+.mr-value{font-size:15px;font-weight:700;color:#0f172a}
+.mr-small{font-size:12px;color:#475569;margin-top:2px}
+.mr-kv{display:flex;justify-content:space-between;font-size:12.5px;padding:2px 0}
+.mr-kv span{color:#64748b}
+.mr-table{width:100%;border-collapse:collapse;margin-top:18px}
+.mr-table th{background:#0f172a;color:#fff;font-size:11.5px;text-transform:uppercase;letter-spacing:.5px;padding:8px 10px;text-align:left;border:0}
+.mr-table td{padding:8px 10px;border-bottom:1px solid #e5eaf1;font-size:13px}
+.mr-table tr:nth-child(even) td{background:#f8fafc}
+.mr-table .r{text-align:right}
+.mr-bottom{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-top:16px}
+.mr-words{flex:1;border-left:4px solid #1d4ed8;background:#f1f5fd;padding:10px 12px;border-radius:0 6px 6px 0}
+.mr-words .mr-value{font-size:13.5px;font-style:italic;font-weight:600}
+.mr-sum{width:270px;border:1px solid #dbe3ee;border-radius:6px;overflow:hidden}
+.mr-sum div{display:flex;justify-content:space-between;padding:7px 12px;font-size:13px;border-bottom:1px solid #e5eaf1}
+.mr-sum div span{color:#475569}
+.mr-sum .mr-total{background:#1d4ed8;color:#fff;font-weight:800;font-size:15px;border-bottom:0}
+.mr-sum .mr-total span{color:#fff}
+.mr-sum .mr-due b{color:#b91c1c}
+.mr-note{margin-top:14px;font-size:12.5px;color:#334155;background:#fafafa;border:1px dashed #cbd5e1;border-radius:6px;padding:8px 12px;white-space:pre-line}
+.mr-sign{display:flex;justify-content:space-between;margin-top:56px}
+.mr-sign span{min-width:190px;border-top:1px solid #334155;padding-top:5px;text-align:center;font-size:12px;color:#334155}
+.mr-foot{margin-top:18px;padding-top:8px;border-top:1px solid #e5eaf1;text-align:center;font-size:10.5px;color:#94a3b8}
+</style>
+<main class="page mr">
+    <header class="mr-head">
+        <div class="mr-co">
+            <?php if($show_general_company_logo){ ?><img src="<?= htmlspecialchars($company_logo_url); ?>" alt="Company Logo"><?php } ?>
+            <div>
+                <h1><?= htmlspecialchars($account_name); ?></h1>
+                <div class="mr-sub">
+                    <?php if(!empty($account_address) && $account_address != 'None'){ ?><?= htmlspecialchars($account_address); ?><br><?php } ?>
+                    <?php if(!empty($account_phone)){ ?>Phone: <?= htmlspecialchars($account_phone); ?><?php } ?>
+                </div>
+            </div>
+        </div>
+        <div class="mr-badge">
+            <div class="mr-title">MONEY RECEIPT</div>
+            <div class="mr-meta">Receipt No: <b><?= htmlspecialchars($receipt_no); ?></b><br>Date: <b><?= htmlspecialchars($mr_date); ?></b></div>
+        </div>
+    </header>
+
+    <section class="mr-grid">
+        <div class="mr-box">
+            <div class="mr-label">Received From</div>
+            <div class="mr-value"><?= htmlspecialchars($mr_from); ?></div>
+            <?php if(!empty($customer['phone'])){ ?><div class="mr-small">Phone: <?= htmlspecialchars($customer['phone']); ?></div><?php } ?>
+        </div>
+        <div class="mr-box">
+            <div class="mr-label">Payment Details</div>
+            <div class="mr-kv"><span>Received In</span><b><?= htmlspecialchars((string)$receipt['wallet_name']); ?></b></div>
+            <div class="mr-kv"><span>Received At</span><b><?= htmlspecialchars($receipt['branch_name']); ?></b></div>
+        </div>
+    </section>
+
+    <table class="mr-table">
+        <thead><tr><th style="width:44px">SL</th><th>Due Reference</th><th>Branch</th><th class="r">Amount (BDT)</th></tr></thead>
+        <tbody>
+        <?php foreach($lines as $mr_i => $line){ ?>
+            <tr><td><?= $mr_i + 1; ?></td><td><?= htmlspecialchars($line['reference_no'] !== '' ? $line['reference_no'] : 'Previous due'); ?></td><td><?= htmlspecialchars($line['branch_name']); ?></td><td class="r"><?= number_format((float)$line['amount'], 2); ?></td></tr>
+        <?php } ?>
+        </tbody>
+    </table>
+
+    <section class="mr-bottom">
+        <div class="mr-words">
+            <div class="mr-label">Amount in Words</div>
+            <div class="mr-value"><?= htmlspecialchars(money_receipt_words((float)$receipt['amount'])); ?></div>
+        </div>
+        <div class="mr-sum">
+            <?php if($mr_previous_due !== null){ ?><div><span>Previous Due</span><b>BDT <?= number_format($mr_previous_due, 2); ?></b></div><?php } ?>
+            <div class="mr-total"><span>Total Received</span><span>BDT <?= number_format((float)$receipt['amount'], 2); ?></span></div>
+            <?php if($mr_remaining_due !== null){ ?><div class="mr-due"><span>Remaining Due</span><b>BDT <?= number_format($mr_remaining_due, 2); ?></b></div><?php } ?>
+        </div>
+    </section>
+
+    <?php if(trim((string)($receipt['note'] ?? '')) !== ''){ ?><div class="mr-note"><b>Note:</b> <?= htmlspecialchars((string)$receipt['note']); ?></div><?php } ?>
+
+    <div class="mr-sign"><span>Customer Signature</span><span>Authorized Signature</span></div>
+    <footer class="mr-foot"><span>Powered by You2 Technologies</span></footer>
+</main>
+<?php }else{ ?>
 <main class="page">
     <div class="<?= $pos_printing ? 'text-center' : ''; ?>">
         <div class="company-head">
@@ -491,6 +631,7 @@ th{
         <p class="text-center muted" style="margin-top:12px;">Thank you</p>
     <?php } ?>
 </main>
+<?php } ?>
 
 <script>
 window.addEventListener("load", function(){ window.print(); });

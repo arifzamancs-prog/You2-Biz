@@ -216,7 +216,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                 $latest_customer_invoice[$row_customer_id] = latest_existing_customer_invoice_id($conn, $user_id, $row_customer_id);
                             }
                             $can_modify_invoice = (int)$row['id'] > 0
-                                && ($row_customer_id <= 0 || $latest_customer_invoice[$row_customer_id] === (int)$row['id']);
+                                && ($row_customer_id <= 0 || $latest_customer_invoice[$row_customer_id] === (int)$row['id'] || invoice_edit_any_enabled($conn, (int)$user_id)); // Edit Any Invoice: every invoice
 
                             // An invoice linked to a refund, return or exchange is locked (edit/delete refuse it too).
                             if($can_modify_invoice){

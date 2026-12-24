@@ -110,7 +110,7 @@ $outstanding_amount_total = $customer_balance_before_invoice < 0
 $display_paid_amount = (float)$invoice['paid_amount'];
 // Partner Shop: only the money taken with this invoice itself; what a later invoice or a receipt
 // paid on it stays the partner's payment when saved.
-if(!invoice_is_pending($invoice) && customer_invoice_is_partner_customer($conn, $user_id, (int)$invoice['customer_id'])){
+if(!invoice_is_pending($invoice) && customer_invoice_unhook_foreign_payments($conn, $user_id, (int)$invoice['customer_id'])){
     $display_paid_amount = max(0, round($display_paid_amount - customer_invoice_foreign_payment_total($conn, $user_id, $invoice_id), 2));
 }
 // An invoice made on Create Invoice (Cash Box) is edited with Receive / Return as well.
@@ -308,6 +308,10 @@ require_once '../includes/sidebar.php';
 
 <div class="card-body">
 
+        <?php // Edit Any Invoice: saving undoes this invoice's returns (they are removed).
+        if(invoice_edit_any_enabled($conn, (int)$user_id) && ($edit_any_returns = invoice_edit_any_return_numbers($conn, (int)$user_id, $invoice_id))){ ?>
+            <div class="alert alert-warning py-2"><i class="fas fa-exclamation-triangle mr-1"></i>This invoice has returns (<?= htmlspecialchars(implode(', ', $edit_any_returns)); ?>). Saving will undo and remove them: the stock and refunded money go back as before the return.</div>
+        <?php } ?>
         <?php if(!empty($_SESSION['error'])){ ?>
             <div class="alert alert-danger">
                 <?= htmlspecialchars($_SESSION['error']); ?>

@@ -46,6 +46,17 @@ function due_print_amount($value)
 // A negative entry is the customer's advance: the company owes them this amount.
 $is_advance = $amount < 0;
 $status = $is_advance ? 'Advance' : ($due <= 0.009 ? 'Paid' : ($paid > 0.009 ? 'Partial' : 'Due'));
+
+// The customer's account now, the same figures as the Customer Ledger (invoices + previous due
+// entries, all payments): total due, paid and still due. Every line is in the Customer Ledger.
+$customer_id = (int)$entry['customer_id'];
+$sum_row = mysqli_fetch_row(mysqli_query($conn, "SELECT
+    COALESCE((SELECT SUM(total_amount) FROM invoices WHERE user_id={$user_id} AND customer_id={$customer_id} AND accounting_status='posted'),0)
+    + COALESCE((SELECT SUM(amount) FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}),0),
+    COALESCE((SELECT SUM(amount) FROM customer_payments WHERE user_id={$user_id} AND customer_id={$customer_id}),0)")) ?: [0, 0];
+$all_total = (float)$sum_row[0];
+$all_paid = (float)$sum_row[1];
+$all_due = round($all_total - $all_paid, 2);
 ?>
 <!doctype html><html><head><meta charset="utf-8"><title>Previous Due <?= htmlspecialchars($entry['due_no']); ?></title>
 <style>
@@ -62,10 +73,11 @@ $status = $is_advance ? 'Advance' : ($due <= 0.009 ? 'Paid' : ($paid > 0.009 ? '
 <?php }else{ ?>
 <tbody><tr><td>Previous due brought forward</td><td class="right">BDT <?= due_print_amount($amount); ?></td></tr></tbody></table>
 <table class="details" style="width:50%;margin-left:auto;margin-top:14px"><tbody>
-<tr><td>Total</td><td class="right">BDT <?= due_print_amount($amount); ?></td></tr>
-<tr><td>Paid</td><td class="right">BDT <?= due_print_amount($paid); ?></td></tr>
-<tr><td><strong>Due</strong></td><td class="right amount">BDT <?= due_print_amount($due); ?></td></tr>
+<tr><td>Customer Total Due</td><td class="right">BDT <?= due_print_amount($all_total); ?></td></tr>
+<tr><td>Paid</td><td class="right">BDT <?= due_print_amount($all_paid); ?></td></tr>
+<tr><td><strong><?= $all_due < -0.009 ? 'Advance' : 'Remaining Due'; ?></strong></td><td class="right amount">BDT <?= due_print_amount(abs($all_due)); ?></td></tr>
 </tbody></table>
+<div class="muted" style="text-align:right;margin-top:6px">Customer account now (same as the Customer Ledger, where every invoice, due and payment is listed).</div>
 <?php } ?>
-<?php if(trim((string)$entry['notes']) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($entry['notes']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer></main>
+<?php if(trim((string)$entry['notes']) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($entry['notes']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer><div style="text-align:center;margin-top:18px;padding-top:8px;border-top:1px solid #e5eaf1;font-size:11px;color:#94a3b8">Powered by You2 Technologies</div></main>
 </body></html>

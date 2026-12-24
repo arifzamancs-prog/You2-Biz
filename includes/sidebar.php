@@ -670,7 +670,7 @@ unset($_SESSION['company_switch_notice']);
                             [
                                 // My company switch and mother / child companies.
                                 'href' => app_path('super_admin/company_switch.php'),
-                                'label' => 'Company Switch',
+                                'label' => 'Company Settings',
                                 'icon' => 'fas fa-random',
                             ],
                             [

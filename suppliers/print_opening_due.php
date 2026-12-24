@@ -66,5 +66,5 @@ $status = $is_advance ? 'Advance' : ($due <= 0.009 ? 'Paid' : ($paid > 0.009 ? '
 <tr><td><strong>Due</strong></td><td class="right amount">BDT <?= due_print_amount($due); ?></td></tr>
 </tbody></table>
 <?php } ?>
-<?php if(trim((string)$entry['notes']) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($entry['notes']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer></main>
+<?php if(trim((string)$entry['notes']) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($entry['notes']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer><div style="text-align:center;margin-top:18px;padding-top:8px;border-top:1px solid #e5eaf1;font-size:11px;color:#94a3b8">Powered by You2 Technologies</div></main>
 </body></html>

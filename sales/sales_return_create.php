@@ -14,6 +14,9 @@ if(is_agent_user() || !sales_return_enabled($conn, $cid)){
 
 sales_return_schema($conn);
 $invoice_id = (int)($_GET['invoice_id'] ?? 0);
+// Several invoices of one customer returned at once (?invoice_ids=12,15,…): the first is the main one.
+$multi_ids = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($_GET['invoice_ids'] ?? ''))))));
+if($multi_ids) $invoice_id = $multi_ids[0];
 // Edit (Sales Return list → Edit): the form opens with the return's quantities and settlement.
 $edit_id = (int)($_GET['edit'] ?? 0);
 $edit_return = $edit_id > 0 ? sales_return_get($conn, $cid, $edit_id) : null;
@@ -23,6 +26,9 @@ if($edit_id > 0){
         exit;
     }
     $invoice_id = (int)$edit_return['invoice_id'];
+    // A return of several invoices opens with all of them.
+    $edit_invoice_ids = sales_return_invoice_ids($conn, $edit_id);
+    if(count(array_unique(array_merge([$invoice_id], $edit_invoice_ids))) > 1) $multi_ids = array_values(array_unique(array_merge([$invoice_id], $edit_invoice_ids)));
 }
 try{
     // Edit: where the return was taken; new: where the user works now (any branch's invoice).
@@ -53,6 +59,36 @@ if($block_reason === '' && array_sum(array_column($lines, 'returnable_qty')) <= 
 }
 
 $customer_id = (int)($invoice['customer_id'] ?? 0);
+
+// The other invoices added to this return (same registered customer, not editing).
+$extra_blocks = [];
+$extra_notes = [];
+if($customer_id > 0 && $block_reason === '' && count($multi_ids) > 1){
+    foreach(array_slice($multi_ids, 1) as $extra_id){
+        $extra_invoice = sales_return_fetch_invoice($conn, $cid, $extra_id);
+        if(!$extra_invoice || (int)$extra_invoice['customer_id'] !== $customer_id){ $extra_notes[] = 'An invoice of another customer was left out.'; continue; }
+        if(($extra_reason = sales_return_block_reason($extra_invoice)) !== ''){ $extra_notes[] = $extra_invoice['invoice_no'] . ': ' . $extra_reason; continue; }
+        if(!$edit_return && sales_return_branch($conn, $cid, $extra_id) !== (int)$branch){ $extra_notes[] = $extra_invoice['invoice_no'] . ': returned at another branch, take it separately.'; continue; }
+        $extra_lines = sales_return_lines($conn, $extra_invoice, $edit_id);
+        if(array_sum(array_column($extra_lines, 'returnable_qty')) <= 0){ $extra_notes[] = $extra_invoice['invoice_no'] . ': everything has already been returned.'; continue; }
+        $extra_blocks[] = ['invoice' => $extra_invoice, 'lines' => $extra_lines];
+    }
+}
+$multi_mode = (bool)$extra_blocks;
+$return_ids_now = array_merge([(int)$invoice_id], array_map(fn($b) => (int)$b['invoice']['id'], $extra_blocks));
+// Invoices of this customer that can be added (newest first).
+$addable_invoices = [];
+if(!$edit_return && $customer_id > 0 && $block_reason === ''){
+    $addable_invoices = sales_refund_query(
+        $conn,
+        "SELECT id, invoice_no, invoice_date, total_amount FROM invoices
+         WHERE user_id=? AND customer_id=? AND accounting_status='posted' AND total_amount > 0
+         AND COALESCE(created_by_type,'') <> 'sales_refund' AND id NOT IN (" . implode(',', $return_ids_now) . ")
+         ORDER BY invoice_date DESC, id DESC LIMIT 100",
+        'ii',
+        [$cid, $customer_id]
+    )->get_result()->fetch_all(MYSQLI_ASSOC);
+}
 $customer_due = sales_return_customer_due($conn, $cid, $branch, $customer_id);
 // Edit: the due this return took off is owed again once it is undone.
 if($edit_return) $customer_due = round($customer_due + (float)$edit_return['due_adjusted'], 2);
@@ -115,17 +151,52 @@ require_once '../includes/sidebar.php';
     </div>
 </div>
 
+<?php foreach($extra_notes as $extra_note){ ?><div class="alert alert-warning py-2"><?= sales_return_h($extra_note); ?></div><?php } ?>
+<?php if($addable_invoices){ // Return from more invoices of this customer at the same time. ?>
+<div class="form-inline mb-3" style="gap:.5rem">
+    <label class="mb-0 font-weight-bold" for="addReturnInvoice">Return from another invoice of this customer:</label>
+    <select id="addReturnInvoice" class="form-control form-control-sm" style="min-width:280px">
+        <option value="">Select invoice</option>
+        <?php foreach($addable_invoices as $addable){ ?><option value="<?= (int)$addable['id']; ?>"><?= sales_return_h($addable['invoice_no'] . ' · ' . app_date($addable['invoice_date']) . ' · ' . number_format((float)$addable['total_amount'], 2)); ?></option><?php } ?>
+    </select>
+    <button type="button" class="btn btn-sm btn-outline-primary" id="addReturnInvoiceBtn"><i class="fas fa-plus mr-1"></i>Add</button>
+</div>
+<script>
+document.getElementById('addReturnInvoiceBtn').addEventListener('click', function(){
+    var id = document.getElementById('addReturnInvoice').value;
+    if(!id){ return; }
+    window.location.href = 'sales_return_create.php?invoice_ids=' + <?= json_encode(implode(',', $return_ids_now)); ?> + ',' + id;
+});
+</script>
+<?php } ?>
+
 <?php if($block_reason !== ''){ ?>
 
     <div class="alert alert-warning"><?= sales_return_h($block_reason); ?></div>
 
 <?php }else{ ?>
 
-<form method="post" action="sales_return_save.php" id="salesReturnForm">
+<form method="post" action="<?= $multi_mode ? 'sales_return_save_multi.php' : 'sales_return_save.php'; ?>" id="salesReturnForm">
 
 <input type="hidden" name="invoice_id" value="<?= (int)$invoice['id']; ?>">
 <input type="hidden" name="edit_id" value="<?= (int)$edit_id; ?>">
+<?php if($multi_mode){ ?><input type="hidden" name="invoice_ids" value="<?= sales_return_h(implode(',', $return_ids_now)); ?>"><?php } ?>
 
+<?php
+// One table per invoice (several invoices: each with its own heading); the field names carry the
+// invoice when several are returned together: return_qty[invoice][item].
+$return_blocks = array_merge([['invoice' => $invoice, 'lines' => $lines]], $extra_blocks);
+foreach($return_blocks as $block_index => $block){
+    $block_invoice = $block['invoice'];
+    $name_prefix = $multi_mode ? '[' . (int)$block_invoice['id'] . ']' : '';
+?>
+<?php if($multi_mode){ ?>
+<div class="d-flex align-items-center mt-2 mb-1" style="gap:.5rem">
+    <strong>Invoice <?= sales_return_h($block_invoice['invoice_no']); ?></strong>
+    <span class="text-muted small"><?= sales_return_h(app_date($block_invoice['invoice_date'])); ?> · Total <?= number_format((float)$block_invoice['total_amount'], 2); ?> · Paid <?= number_format((float)$block_invoice['paid_amount'], 2); ?></span>
+    <?php if($block_index > 0 && !$edit_return){ ?><a class="btn btn-xs btn-outline-danger ml-auto" href="sales_return_create.php?invoice_ids=<?= sales_return_h(implode(',', array_diff($return_ids_now, [(int)$block_invoice['id']]))); ?>" title="Leave this invoice out">&times; Remove</a><?php } ?>
+</div>
+<?php } ?>
 <div class="table-responsive">
 <table class="table table-bordered">
     <thead>
@@ -140,20 +211,20 @@ require_once '../includes/sidebar.php';
     </tr>
     </thead>
     <tbody>
-    <?php foreach($lines as $line){ ?>
+    <?php foreach($block['lines'] as $line){ ?>
         <tr class="return-line" data-price="<?= sales_return_h(number_format($line['refund_unit_price'], 2, '.', '')); ?>">
             <td><?= sales_return_h(sales_return_line_label($line)); ?><?php if(trim((string)($line['serial_no'] ?? '')) !== ''){ ?><div class="small text-muted"><i class="fas fa-barcode mr-1"></i>Serial / IMEI: <?= sales_return_h($line['serial_no']); ?></div><?php } ?></td>
             <td class="text-right"><?= (int)$line['sold_qty']; ?></td>
             <td class="text-right"><?= (int)$line['returned_qty']; ?></td>
             <td class="text-right"><?= number_format($line['refund_unit_price'], 2); ?></td>
             <td>
-                <input type="number" name="return_qty[<?= (int)$line['id']; ?>]" class="form-control return-qty"
+                <input type="number" name="return_qty<?= $name_prefix; ?>[<?= (int)$line['id']; ?>]" class="form-control return-qty"
                        min="0" max="<?= (int)$line['returnable_qty']; ?>" step="1" value="<?= (int)($edit_qty[(int)$line['id']] ?? 0); ?>"
                        <?= (int)$line['returnable_qty'] <= 0 ? 'readonly' : ''; ?>>
                 <small class="text-muted">Max <?= (int)$line['returnable_qty']; ?></small>
             </td>
             <td>
-                <select name="item_condition[<?= (int)$line['id']; ?>]" class="form-control">
+                <select name="item_condition<?= $name_prefix; ?>[<?= (int)$line['id']; ?>]" class="form-control">
                     <option value="restock">Back to stock</option>
                     <option value="damaged" <?= ($edit_condition[(int)$line['id']] ?? '') === 'damaged' ? 'selected' : ''; ?>>Damaged</option>
                 </select>
@@ -162,14 +233,20 @@ require_once '../includes/sidebar.php';
         </tr>
     <?php } ?>
     </tbody>
+    <?php if(!$multi_mode){ ?>
     <tfoot>
     <tr>
         <th colspan="6" class="text-right">Return Total</th>
         <th class="text-right" id="returnTotal">0.00</th>
     </tr>
     </tfoot>
+    <?php } ?>
 </table>
 </div>
+<?php } ?>
+<?php if($multi_mode){ ?>
+<div class="d-flex justify-content-end align-items-center border rounded px-3 py-2 bg-light" style="gap:1rem"><strong>Return Total (<?= count($return_blocks); ?> invoices)</strong><strong id="returnTotal" style="min-width:110px;text-align:right">0.00</strong></div>
+<?php } ?>
 
 <h5 class="mt-3">Settle the return</h5>
 <?php $edit_exchange = $edit_return ? round((float)$edit_return['exchange_amount'], 2) : 0.0; ?>

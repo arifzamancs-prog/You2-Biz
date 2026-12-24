@@ -143,6 +143,7 @@ function sales_return_lines($conn, $invoice, $exclude_refund_id = 0)
         $row['returned_qty'] = (int)$row['returned_qty'];
         $row['returnable_qty'] = max(0, $sold - (int)$row['returned_qty']);
         $row['refund_unit_price'] = round(((float)$row['total_price'] / max(1, $sold)) * $ratio, 2);
+        $row['invoice_no'] = (string)($invoice['invoice_no'] ?? '');
         $lines[(int)$row['id']] = $row;
     }
 
@@ -259,7 +260,9 @@ function sales_return_create($conn, $company_id, $branch_id, $invoice, $pick, $a
     $refund_id = (int)$conn->insert_id;
     $number = 'REF-' . $refund_id . '-' . bin2hex(random_bytes(4));
     }
-    $cn_note = 'Return ' . $number . ' for ' . $invoice['invoice_no'] . ($note !== '' ? ': ' . $note : '');
+    // One return may hold lines of several invoices of the customer (Sales Return → another invoice).
+    $pick_invoice_nos = array_values(array_unique(array_filter(array_map(fn($row) => (string)($row['line']['invoice_no'] ?? ''), $pick['lines']))));
+    $cn_note = 'Return ' . $number . ' for ' . ($pick_invoice_nos ? implode(', ', $pick_invoice_nos) : $invoice['invoice_no']) . ($note !== '' ? ': ' . $note : '');
 
     // The credit note starts fully unsettled (due = -value); step 2 settles it.
     if($reuse){
@@ -497,10 +500,17 @@ function sales_return_list_for_invoice($conn, $company_id, $invoice_id)
          LEFT JOIN wallets w ON w.id=r.wallet_id
          LEFT JOIN invoices cn ON cn.id=r.credit_invoice_id
          LEFT JOIN invoices xi ON xi.id=r.exchange_invoice_id
-         WHERE r.user_id=? AND r.invoice_id=? ORDER BY r.id DESC',
-        'ii',
-        [(int)$company_id, (int)$invoice_id]
+         WHERE r.user_id=? AND (r.invoice_id=? OR r.id IN (SELECT ri.refund_id FROM sales_refund_items ri JOIN invoice_items ii ON ii.id=ri.invoice_item_id WHERE ii.invoice_id=?)) ORDER BY r.id DESC',
+        'iii',
+        [(int)$company_id, (int)$invoice_id, (int)$invoice_id]
     )->get_result()->fetch_all(MYSQLI_ASSOC);
+}
+
+// The invoices a return took lines from (one return may hold several invoices of the customer).
+function sales_return_invoice_ids($conn, $refund_id)
+{
+    $rows = sales_refund_query($conn, 'SELECT DISTINCT ii.invoice_id FROM sales_refund_items ri JOIN invoice_items ii ON ii.id=ri.invoice_item_id WHERE ri.refund_id=? ORDER BY ii.invoice_id', 'i', [(int)$refund_id])->get_result()->fetch_all(MYSQLI_NUM);
+    return array_map(fn($row) => (int)$row[0], $rows);
 }
 
 // '', 'partial', 'returned' or 'exchanged' for badges.

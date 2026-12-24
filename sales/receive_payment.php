@@ -142,7 +142,7 @@ while($row = mysqli_fetch_assoc($instant_due)){
 <div class="alert alert-success">
     Due Payment Received Successfully.
     <?php if(!empty($_GET['receipt'])){ ?>
-        <a href="print_money_receipt.php?no=<?= urlencode((string)$_GET['receipt']); ?>" target="_blank" class="btn btn-sm btn-light ml-2">
+        <a href="print_money_receipt.php?no=<?= urlencode((string)$_GET['receipt']); ?>" target="_blank" class="btn btn-sm btn-light ml-2" style="color:#155724;text-decoration:none">
             <i class="fas fa-print"></i> Print Money Receipt
         </a>
     <?php } ?>

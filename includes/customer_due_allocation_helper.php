@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/customer_opening_due_helper.php';
+require_once __DIR__ . '/invoice_edit_any_helper.php';
 
 function returnable_product_system_enabled()
 {
@@ -179,6 +180,10 @@ function can_modify_customer_invoice($conn, $user_id, $invoice_id, $customer_id)
 
     // Partner Shop: every invoice can be changed from the Partner Ledger (see below).
     if(customer_invoice_is_partner_customer($conn, $user_id, $customer_id)){
+        return true;
+    }
+    // Edit Any Invoice (Super Admin): the company admin may change any invoice.
+    if(invoice_edit_any_enabled($conn, $user_id)){
         return true;
     }
 
@@ -836,6 +841,13 @@ function customer_invoice_is_partner_customer($conn, $user_id, $customer_id)
         require_once __DIR__ . '/partner_shop_flag_helper.php';
     }
     return partner_shop_for_contact($conn, (int)$user_id, 'customer', (int)$customer_id) !== null;
+}
+
+// Partner Shop or Edit Any Invoice: an older invoice may change, so what was paid on it from
+// elsewhere is unhooked when it is saved or deleted (it stays the customer's payment).
+function customer_invoice_unhook_foreign_payments($conn, $user_id, $customer_id)
+{
+    return customer_invoice_is_partner_customer($conn, $user_id, $customer_id) || ((int)$customer_id > 0 && invoice_edit_any_enabled($conn, $user_id));
 }
 
 // Payments on this invoice that came from elsewhere: the previous due taken with another

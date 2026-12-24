@@ -73,11 +73,11 @@ $money = static function ($value) { $value = round((float)$value, 2); return num
 <div class="card"><div class="card-body">
 <div class="table-responsive">
 <table id="previous-due-report" class="table table-bordered table-striped mb-0">
-<thead><tr><th style="width:110px">Date</th><th style="width:20%">Reference</th><th style="width:30%">Customer</th><th class="text-right" style="width:11%">Total</th><th class="text-right" style="width:11%">Paid</th><th class="text-right" style="width:11%">Due</th><th>Action</th></tr></thead>
+<thead><tr><th style="width:110px">Date</th><th style="width:26%">Reference</th><th style="width:20%">Customer</th><th class="text-right" style="width:11%">Total</th><th class="text-right" style="width:11%">Paid</th><th class="text-right" style="width:11%">Due</th><th>Action</th></tr></thead>
 <tbody>
 <?php foreach ($rows as $row) { $advance = (float)$row['amount'] < 0; ?>
 <tr>
-    <td data-order="<?= $h($row['entry_date']) ?>"><?= $h(app_date($row['entry_date'])) ?></td>
+    <td class="text-nowrap" data-order="<?= $h($row['entry_date']) ?>"><?= $h(app_date($row['entry_date'])) ?></td>
     <td><a href="<?= $h(app_path('sales/print_opening_due.php?id=' . (int)$row['id'])) ?>" target="_blank" title="Print"><?= $h($row['due_no']) ?></a><?php if (trim((string)$row['notes']) !== '') { ?><br><small class="text-muted"><?= $h($row['notes']) ?></small><?php } ?></td>
     <td><?= $h($row['customer_name']) ?><?php if (trim((string)$row['phone']) !== '') { ?><br><small class="text-muted"><?= $h($row['phone']) ?></small><?php } ?></td>
     <td class="text-right"><?= $h($money($row['amount'])) ?></td>

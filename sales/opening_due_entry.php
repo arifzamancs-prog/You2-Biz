@@ -31,18 +31,34 @@ function opening_due_amount_text($value)
     return number_format($value, abs($value - round($value)) < 0.005 ? 0 : 2);
 }
 
-$recent_entries = mysqli_query(
+// One line per customer, the same figures as the Customer Ledger: everything the customer owes
+// (invoices + previous due entries, a new entry adds to it), everything paid, and what is still
+// due. Only customers with something due (or an advance). Pay takes all of it or part of it.
+// Each previous due entry: Reports → Customer Due Report (More).
+$customer_dues = mysqli_query(
     $conn,
-    "SELECT od.id, od.customer_id, od.due_no, od.entry_date, od.amount, od.paid_amount, od.due_amount,
-            c.customer_name, c.phone
-     FROM customer_opening_dues od
-     INNER JOIN customers c
-        ON c.id = od.customer_id
-        AND c.user_id = od.user_id
-     WHERE od.user_id={$user_id}" . stock_customer_scope($conn, 'od') . "
-     ORDER BY od.id DESC
-     LIMIT 7"
-); // The last 7 here; the full history is Reports → Previous Due Report (More).
+    "SELECT * FROM (
+        SELECT c.id AS customer_id, c.customer_name, c.phone,
+               COALESCE(od.entry_count, 0) AS entry_count, od.last_date, od.last_id,
+               COALESCE(inv.total, 0) + COALESCE(od.total, 0) AS total_amount,
+               COALESCE(pay.paid, 0) AS paid_amount,
+               COALESCE(inv.total, 0) + COALESCE(od.total, 0) - COALESCE(pay.paid, 0) AS balance
+        FROM customers c
+        LEFT JOIN (SELECT customer_id, SUM(total_amount) AS total FROM invoices WHERE user_id={$user_id} AND accounting_status='posted' GROUP BY customer_id) inv ON inv.customer_id = c.id
+        LEFT JOIN (SELECT customer_id, SUM(amount) AS total, COUNT(id) AS entry_count, MAX(entry_date) AS last_date, MAX(id) AS last_id FROM customer_opening_dues WHERE user_id={$user_id} GROUP BY customer_id) od ON od.customer_id = c.id
+        LEFT JOIN (SELECT customer_id, SUM(amount) AS paid FROM customer_payments WHERE user_id={$user_id} GROUP BY customer_id) pay ON pay.customer_id = c.id
+        WHERE c.user_id={$user_id}
+     ) t
+     WHERE ABS(t.balance) > 0.009
+     ORDER BY (t.balance > 0.009) DESC, t.last_id DESC, t.customer_name"
+);
+// A Partner Shop's customer is paid from its Partner Ledger (both sides together), not the popup.
+$partner_of_customer = [];
+$partner_table = mysqli_query($conn, "SHOW TABLES LIKE 'partner_shops'");
+if($partner_table && mysqli_num_rows($partner_table) > 0){
+    $partner_rows = mysqli_query($conn, "SELECT id, customer_id FROM partner_shops WHERE user_id={$user_id} AND status='active' AND customer_id > 0");
+    while($partner_rows && ($partner_row = mysqli_fetch_assoc($partner_rows))) $partner_of_customer[(int)$partner_row['customer_id']] = (int)$partner_row['id'];
+}
 
 ?>
 
@@ -59,8 +75,10 @@ $recent_entries = mysqli_query(
         <?php if(isset($_GET['paid'])){ ?>
             <div class="alert alert-success">
                 Payment received<?= trim((string)$_GET['paid']) !== '' ? ' (Receipt ' . htmlspecialchars((string)$_GET['paid']) . ')' : ''; ?>.
-                <?php if(trim((string)$_GET['paid']) !== ''){ ?><a href="print_money_receipt.php?no=<?= urlencode((string)$_GET['paid']); ?>" target="_blank" class="btn btn-sm btn-light ml-2"><i class="fas fa-print"></i> Print Receipt</a><?php } ?>
+                <?php if(trim((string)$_GET['paid']) !== ''){ ?><a href="print_money_receipt.php?no=<?= urlencode((string)$_GET['paid']); ?>" target="_blank" class="btn btn-sm btn-light ml-2" style="color:#155724;text-decoration:none"><i class="fas fa-print"></i> Print Receipt</a><?php } ?>
             </div>
+            <?php // The message shows once: a reload does not bring it back. ?>
+            <script>if (window.history.replaceState) history.replaceState(null, '', 'opening_due_entry.php' + location.hash);</script>
         <?php } ?>
 
         <?php if(!empty($_SESSION['error'])){ ?>
@@ -70,13 +88,15 @@ $recent_entries = mysqli_query(
         <?php unset($_SESSION['error']); } ?>
 
         <div class="row">
-            <div class="col-lg-3">
+            <div class="col-md-5 col-lg-4 col-xl-3">
+                <?php // Short form: tighter spacing and a 2-line note. ?>
+                <style>.od-form .form-group{margin-bottom:.55rem}.od-form label{margin-bottom:.15rem}</style>
                 <div class="card">
-                    <div class="card-header">
+                    <div class="card-header py-2">
                         <h3 class="card-title">Add Previous Due</h3>
                     </div>
-                    <div class="card-body">
-                        <form method="post" action="opening_due_save.php">
+                    <div class="card-body py-2">
+                        <form method="post" action="opening_due_save.php" class="od-form">
                             <div class="form-group">
                                 <label>Customer</label>
                                 <select name="customer_id" class="form-control customer-select" required>
@@ -89,24 +109,15 @@ $recent_entries = mysqli_query(
                                 </select>
                             </div>
 
-                            <div class="form-group">
-                                <label>Due Amount <small class="text-muted font-weight-normal">(negative = advance: the customer is to get money back)</small></label>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    name="amount"
-                                    class="form-control"
-                                    required>
-                            </div>
-
-                            <div class="form-group">
-                                <label>Entry Date</label>
-                                <input
-                                    type="date"
-                                    name="entry_date"
-                                    value="<?= htmlspecialchars(date('Y-m-d')); ?>"
-                                    class="form-control"
-                                    required>
+                            <div class="form-row">
+                                <div class="form-group col-12">
+                                    <label>Due Amount</label>
+                                    <input type="number" step="0.01" name="amount" class="form-control" required>
+                                </div>
+                                <div class="form-group col-12">
+                                    <label>Entry Date</label>
+                                    <input type="date" name="entry_date" value="<?= htmlspecialchars(date('Y-m-d')); ?>" class="form-control" required>
+                                </div>
                             </div>
 
                             <div class="form-group">
@@ -114,7 +125,7 @@ $recent_entries = mysqli_query(
                                 <textarea
                                     name="notes"
                                     class="form-control"
-                                    rows="3"
+                                    rows="2"
                                     placeholder="Optional note"></textarea>
                             </div>
 
@@ -126,43 +137,41 @@ $recent_entries = mysqli_query(
                 </div>
             </div>
 
-            <div class="col-lg-auto" style="max-width:100%">
+            <?php // Beside the form at any zoom: the column shrinks (the table scrolls inside) instead of dropping below. ?>
+            <div class="col-md col-lg" style="min-width:0">
                 <div class="card">
                     <div class="card-header d-flex align-items-center">
-                        <h3 class="card-title">Recent Previous Due Entries</h3>
-                        <a href="<?= htmlspecialchars(app_path('reports/previous_due_report.php')); ?>" class="btn btn-outline-primary btn-sm ml-auto" title="Full history">More <i class="fas fa-angle-double-right ml-1"></i></a>
+                        <h3 class="card-title">Customer Due</h3>
+                        <a href="<?= htmlspecialchars(app_path('reports/previous_due_report.php')); ?>" class="btn btn-outline-primary btn-sm ml-auto" title="Every entry">More <i class="fas fa-angle-double-right ml-1"></i></a>
                     </div>
                     <div class="card-body">
                         <div class="table-responsive">
                         <table id="recent-previous-due" class="table table-bordered table-striped mb-0 text-nowrap">
                             <thead>
                                 <tr>
-                                    <th>Date</th>
-                                    <th>Reference</th>
-                                    <th style="min-width:200px">Customer</th>
-                                    <th style="min-width:100px">Total</th>
-                                    <th style="min-width:100px">Paid</th>
-                                    <th style="min-width:100px">Due</th>
+                                    <th>Customer</th>
+                                    <th>Total Due</th>
+                                    <th>Paid</th>
+                                    <th>Due</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php while($row = mysqli_fetch_assoc($recent_entries)){ ?>
+                                <?php while($row = mysqli_fetch_assoc($customer_dues)){ $row_balance = round((float)$row['balance'], 2); $row_due = max($row_balance, 0); ?>
                                     <tr>
-                                        <td><?= app_date($row['entry_date']); ?></td>
-                                        <td><a href="print_opening_due.php?id=<?= (int)$row['id']; ?>" target="_blank" title="Print"><?= htmlspecialchars($row['due_no']); ?></a></td>
                                         <td>
-                                            <?= htmlspecialchars($row['customer_name']); ?>
-                                            <br>
-                                            <small class="text-muted"><?= htmlspecialchars($row['phone']); ?></small>
+                                            <strong><?= htmlspecialchars($row['customer_name']); ?></strong><?php if(trim((string)$row['phone']) !== ''){ ?>, <span class="text-muted">Phone: <?= htmlspecialchars($row['phone']); ?></span><?php } ?>
                                         </td>
-                                        <td><?= opening_due_amount_text($row['amount']); ?></td>
+                                        <td><?= opening_due_amount_text($row['total_amount']); ?></td>
                                         <td><?= opening_due_amount_text($row['paid_amount']); ?></td>
-                                        <td><?php if((float)$row['amount'] < 0){ ?><span class="text-success font-weight-bold" title="Advance: the customer is to get this back">Advance <?= opening_due_amount_text(abs((float)$row['amount'])); ?></span><?php }else{ ?><?= opening_due_amount_text($row['due_amount']); ?><?php } ?></td>
-                                        <td class="text-nowrap"><?php // Pay: the customer's due payment in a popup; Ledger: the customer's ledger (the Reference opens the print). ?><?php if((float)$row['due_amount'] > 0.009){ ?><a href="payment_entry.php?customer_id=<?= (int)$row['customer_id']; ?>" class="btn btn-primary btn-sm opening-due-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Receive payment">Pay</a><?php }elseif((float)$row['amount'] > 0){ ?><span class="badge badge-success">Paid</span><?php } ?> <a href="<?= htmlspecialchars(app_path('customers/customer_ledger.php?id=' . (int)$row['customer_id'])); ?>" class="btn btn-success btn-sm" title="Customer ledger">Ledger</a></td>
+                                        <td>
+                                            <strong class="<?= $row_due > 0.009 ? 'text-danger' : ''; ?>"><?= opening_due_amount_text($row_due); ?></strong>
+                                            <?php if($row_balance < -0.009){ ?><br><small class="text-success font-weight-bold" title="Advance: the customer is to get this back">Advance <?= opening_due_amount_text(abs($row_balance)); ?></small><?php } ?>
+                                        </td>
+                                        <td class="text-nowrap"><?php // Pay: all of the customer's due, or part of it, in a popup; Ledger: the customer's ledger. ?><?php $row_partner = $partner_of_customer[(int)$row['customer_id']] ?? 0; if($row_due > 0.009 && $row_partner > 0){ ?><a href="partner_ledger.php?id=<?= $row_partner; ?>" class="btn btn-primary btn-sm" title="Partner Shop: receive from its Partner Ledger">Pay</a><?php }elseif($row_due > 0.009){ ?><a href="payment_entry.php?customer_id=<?= (int)$row['customer_id']; ?>" class="btn btn-primary btn-sm opening-due-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Receive payment">Pay</a><?php }elseif((float)$row['total_amount'] > 0){ ?><span class="badge badge-success">Paid</span><?php } ?> <a href="<?= htmlspecialchars(app_path('customers/customer_ledger.php?id=' . (int)$row['customer_id'])); ?>" class="btn btn-success btn-sm" title="Customer ledger">Ledger</a></td>
                                     </tr>
                                 <?php } ?>
-                                <?php if(mysqli_num_rows($recent_entries) === 0){ ?><tr><td colspan="7" class="text-center text-muted">No previous due entries yet.</td></tr><?php } ?>
+                                <?php if(mysqli_num_rows($customer_dues) === 0){ ?><tr><td colspan="5" class="text-center text-muted">Nobody has anything due.</td></tr><?php } ?>
                             </tbody>
                         </table>
                         </div>
@@ -191,6 +200,10 @@ $recent_entries = mysqli_query(
 
 <script>
 $(function(){
+    // Customer Due list: instant search and Show entries (keeps the order: those with due first).
+    if ($.fn.DataTable && $('#recent-previous-due tbody td[colspan]').length === 0) {
+        $('#recent-previous-due').DataTable({order: [], pageLength: 10, autoWidth: false, columnDefs: [{targets: -1, orderable: false, searchable: false}]});
+    }
     $('.customer-select').select2({
         theme: 'bootstrap4',
         width: '100%',

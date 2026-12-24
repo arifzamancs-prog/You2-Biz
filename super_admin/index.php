@@ -42,6 +42,11 @@ ensure_multi_branch_column($conn);
 ensure_partner_shop_flag_column($conn);
 ensure_negative_stock_column($conn);
 route_sales_schema($conn);
+require_once '../includes/invoice_edit_any_helper.php';
+invoice_edit_any_schema($conn);
+// Company profile website (also made by the company's Profile page).
+$sa_website_column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'website'");
+if ($sa_website_column && mysqli_num_rows($sa_website_column) === 0) mysqli_query($conn, "ALTER TABLE users ADD COLUMN website VARCHAR(255) NOT NULL DEFAULT ''");
 // Ledger Documents: checked here every time (not cached), as the company list reads the column.
 $ld_column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'ledger_documents_enabled'");
 if ($ld_column && mysqli_num_rows($ld_column) === 0) {
@@ -693,6 +698,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         super_admin_flash_and_redirect('Sell at Zero Stock is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
+    // Edit Any Invoice: the company admin may edit / delete any invoice (not only a customer's last).
+    if ($form_action === 'update_invoice_edit_any') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['invoice_edit_any_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Edit Any Invoice status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $stmt = mysqli_prepare($conn, "UPDATE users SET invoice_edit_any_enabled=? WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
+        if (!mysqli_stmt_execute($stmt)) {
+            super_admin_flash_and_redirect('Unable to update Edit Any Invoice.', 'danger');
+        }
+        super_admin_flash_and_redirect('Edit Any Invoice is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
     // Ledger Documents (customer, vendor and staff ledger files): off until turned on here.
     if ($form_action === 'update_ledger_documents') {
         if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
@@ -1192,6 +1215,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if(mysqli_stmt_execute($contact_stmt)){
+            // Company profile: address and website.
+            if(isset($_POST['company_address']) || isset($_POST['company_website'])){
+                $company_address = mb_substr(trim((string)($_POST['company_address'] ?? '')), 0, 500);
+                $company_website = substr(trim((string)($_POST['company_website'] ?? '')), 0, 255);
+                $profile_stmt = mysqli_prepare($conn, "UPDATE users SET address=?, website=? WHERE id=? AND role='admin' LIMIT 1");
+                if($profile_stmt){
+                    mysqli_stmt_bind_param($profile_stmt, 'ssi', $company_address, $company_website, $company_id);
+                    mysqli_stmt_execute($profile_stmt);
+                }
+            }
             super_admin_flash_and_redirect(
                 $password_reset_requested
                     ? 'Company profile updated and password changed successfully.'
@@ -1481,10 +1514,14 @@ $sa_list = [
     'br' => in_array((string)($_GET['br'] ?? ''), ['0', '1'], true) ? (string)$_GET['br'] : '',
     'eshop' => in_array((string)($_GET['eshop'] ?? ''), ['0', '1'], true) ? (string)$_GET['eshop'] : '',
     'q' => trim((string)($_GET['q'] ?? '')),
-    // One company at first (fast page); a search shows its results (25 a page). No Show option.
-    'per' => trim((string)($_GET['q'] ?? '')) !== '' ? 25 : 1,
+    'per' => 1, // set below: 1 company with no filter (fast page), 10 a page once filtered / searched
     'pg' => max(1, (int)($_GET['pg'] ?? 1)),
 ];
+// Filtered (a summary card, a drop-down or a search): 10 companies a page with Previous / pages / Next;
+// otherwise one company and no paging (the fastest dashboard).
+$sa_filtered = $sa_list['card'] !== 'all' || $sa_list['type'] !== '' || $sa_list['mb'] !== '' || $sa_list['br'] !== '' || $sa_list['eshop'] !== '' || $sa_list['q'] !== '';
+$sa_list['per'] = $sa_filtered ? 10 : 1;
+if (!$sa_filtered) $sa_list['pg'] = 1;
 $sa_eshop_join = '';
 $sa_eshop_col = '0';
 try{
@@ -1521,7 +1558,7 @@ while($sa_light && ($sa_item = mysqli_fetch_assoc($sa_light))){
     }elseif($sa_card !== 'all' && sa_subscription_state($sa_item) !== $sa_card){
         continue;
     }
-    if($sa_list['type'] !== '' && normalize_company_type($sa_item['company_type'] ?? 'Housing') !== $sa_list['type']) continue;
+    if($sa_list['type'] !== '' && $sa_list['type'] !== 'all' && normalize_company_type($sa_item['company_type'] ?? 'Housing') !== $sa_list['type']) continue;
     if($sa_list['mb'] !== '' && (!empty($sa_item['multi_branch_enabled']) ? '1' : '0') !== $sa_list['mb']) continue;
     if($sa_list['br'] !== '' && (!empty($sa_item['bill_reminder_enabled']) ? '1' : '0') !== $sa_list['br']) continue;
     if($sa_list['eshop'] !== '' && (!empty($sa_item['eshop_on']) ? '1' : '0') !== $sa_list['eshop']) continue;
@@ -1554,10 +1591,13 @@ $sql = "SELECT
             u.multi_branch_enabled,
             u.partner_shop_enabled,
             u.negative_stock_enabled,
+            u.invoice_edit_any_enabled,
             u.route_sales_enabled,
             u.ledger_documents_enabled,
             u.air_ticket_enabled,
             u.email,
+            u.address AS company_address,
+            u.website AS company_website,
             u.phone,
             u.email_verified,
             u.bill_reminder_enabled,
@@ -1599,10 +1639,13 @@ $sql = "SELECT
             u.multi_branch_enabled,
             u.partner_shop_enabled,
             u.negative_stock_enabled,
+            u.invoice_edit_any_enabled,
             u.route_sales_enabled,
             u.ledger_documents_enabled,
             u.air_ticket_enabled,
             u.email,
+            u.address,
+            u.website,
             u.phone,
             u.email_verified,
             u.bill_reminder_enabled,
@@ -2148,13 +2191,17 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 
+<?php // Companies: no heading row (space); the total sits beside Search. ?>
+<?php if ($sa_filtered) { // A reload of the page drops the filters / search (back to the one-company view). ?>
+<script>
+(function () {
+    var nav = window.performance && performance.getEntriesByType ? performance.getEntriesByType('navigation')[0] : null;
+    var reloaded = nav ? nav.type === 'reload' : (window.performance && performance.navigation && performance.navigation.type === 1);
+    if (reloaded) location.replace(<?= json_encode(app_path('super_admin/index.php')) ?>);
+})();
+</script>
+<?php } ?>
 <div class="card">
-    <div class="card-header">
-        <h3 class="card-title">
-            <i class="fas fa-building mr-1"></i> Companies
-        </h3>
-    </div>
-
     <div class="card-body">
         <?php // Company list filters (combined with the summary card filter above). ?>
         <form method="get" id="sa-list-form" class="form-row align-items-end sa-list-filters mb-2" data-no-ajax="true">
@@ -2163,7 +2210,8 @@ document.addEventListener('DOMContentLoaded', function () {
             <div class="col-6 col-md-2 mb-2">
                 <label class="small text-muted mb-1" for="sa-filter-type">Company Type</label>
                 <select id="sa-filter-type" name="type" class="form-control form-control-sm<?= $sa_list['type'] !== '' ? ' border-primary' : '' ?>">
-                    <option value="">All types</option>
+                    <option value="">None</option>
+                    <option value="all"<?= $sa_list['type'] === 'all' ? ' selected' : '' ?>>All (every category)</option>
                     <?php foreach (company_type_options() as $type_key => $type_label) { ?>
                     <option value="<?= htmlspecialchars($type_key) ?>"<?= $sa_list['type'] === (string)$type_key ? ' selected' : '' ?>><?= htmlspecialchars($type_label) ?></option>
                     <?php } ?>
@@ -2173,14 +2221,14 @@ document.addEventListener('DOMContentLoaded', function () {
             <div class="col-6 col-md-2 mb-2">
                 <label class="small text-muted mb-1" for="sa-filter-<?= $sa_filter_key ?>"><?= htmlspecialchars($sa_filter_label) ?></label>
                 <select id="sa-filter-<?= $sa_filter_key ?>" name="<?= $sa_filter_key ?>" class="form-control form-control-sm<?= $sa_list[$sa_filter_key] !== '' ? ' border-primary' : '' ?>">
-                    <option value="">All</option>
+                    <option value="">None</option>
                     <option value="1"<?= $sa_list[$sa_filter_key] === '1' ? ' selected' : '' ?>>Active</option>
                     <option value="0"<?= $sa_list[$sa_filter_key] === '0' ? ' selected' : '' ?>>Inactive</option>
                 </select>
             </div>
             <?php } ?>
             <div class="col-12 col-md mb-2">
-                <label class="small text-muted mb-1" for="sa-filter-q">Search</label>
+                <label class="small text-muted mb-1 d-flex" for="sa-filter-q">Search<?php if ($sa_filtered) { // only after a filter or a search ?> <span class="ml-auto font-weight-bold text-dark">Search result: <?= str_pad((string)(int)$sa_list['total'], 2, '0', STR_PAD_LEFT); ?></span><?php } ?></label>
                 <div class="input-group input-group-sm">
                     <input type="search" id="sa-filter-q" name="q" value="<?= htmlspecialchars($sa_list['q']) ?>" class="form-control" placeholder="Name, email, phone or ID">
                     <div class="input-group-append"><button type="submit" class="btn btn-primary" title="Search"><i class="fas fa-search"></i></button></div>
@@ -2190,6 +2238,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 <button type="button" class="btn btn-sm btn-outline-secondary sa-filter-reset" id="sa-filter-clear" data-href="<?= htmlspecialchars(app_path('super_admin/index.php')) ?>" title="Reset filters" aria-label="Reset filters"><i class="fas fa-undo-alt"></i></button>
             </div>
         </form>
+        <div id="sa-list-wrap">
         <div class="table-responsive"><table data-no-quick-load id="sa-company-list" class="table table-bordered table-hover sa-company-table">
             <thead>
                 <tr>
@@ -2227,7 +2276,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                 <div class="sa-avatar"><?php if ($sa_avatar_file !== '' && is_file(dirname(__DIR__) . '/uploads/avatars/' . $sa_avatar_file)) { ?><img src="<?= htmlspecialchars(app_path('uploads/avatars/' . rawurlencode($sa_avatar_file))); ?>" alt=""><?php } else { ?><?= htmlspecialchars($company_initial !== '' ? $company_initial : '?'); ?><?php } ?></div>
                                 <div>
                                     <div class="sa-company-name">
-                                        <?= htmlspecialchars($row['name']); ?>
+                                        <?= htmlspecialchars($row['name']); ?> <span class="text-muted font-weight-normal" style="font-size:.85rem">[ID: <?= (int)$row['id']; ?>]</span>
                                         <?php if(!empty($row['is_online'])){ ?><span class="sa-live" title="Online now"><span class="sa-live-dot"></span>Live</span><?php } ?>
                                         <?php if($is_single_user_license_company){ ?>
                                             <span class="text-warning ml-1" title="Single User Licence Activated">
@@ -2369,6 +2418,22 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </div>
                                     </div>
                                 </form>
+                                <?php // Edit Any Invoice: the company admin may edit / delete every invoice. Off until turned on here. ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_invoice_edit_any">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label title="The company admin can edit or delete any invoice (not only a customer's last one).">Edit Any Invoice</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="invoice_edit_any_enabled" class="form-control">
+                                            <option value="1" <?= !empty($row['invoice_edit_any_enabled']) ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= empty($row['invoice_edit_any_enabled']) ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Edit Any Invoice"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
                                 <?php } ?>
                             </div>
                         </td>
@@ -2400,10 +2465,13 @@ document.addEventListener('DOMContentLoaded', function () {
                                     <input
                                         type="text"
                                         name="company_phone"
-                                        class="form-control form-control-sm company-profile-input"
+                                        class="form-control form-control-sm company-profile-input mb-1"
                                         value="<?= htmlspecialchars($row['phone']); ?>"
                                         placeholder="Phone"
                                         required>
+                                    <?php // Company profile (as on the company's own Profile page): address and website. ?>
+                                    <textarea name="company_address" class="form-control form-control-sm mb-1" rows="2" maxlength="500" placeholder="Address"><?= htmlspecialchars((string)(($row['company_address'] ?? '') === 'None' ? '' : ($row['company_address'] ?? ''))); ?></textarea>
+                                    <input type="text" name="company_website" class="form-control form-control-sm" maxlength="255" value="<?= htmlspecialchars((string)($row['company_website'] ?? '')); ?>" placeholder="Website (e.g. www.example.com)">
                                     <small class="text-muted d-block mt-2 mb-1">Leave password fields blank to keep the current password.</small>
                                     <input
                                         type="password"
@@ -2803,34 +2871,70 @@ document.addEventListener('DOMContentLoaded', function () {
         $sa_from = $sa_list['total'] ? ($sa_list['pg'] - 1) * $sa_list['per'] + 1 : 0;
         $sa_to = min($sa_list['total'], $sa_list['pg'] * $sa_list['per']);
         ?>
-        <div class="d-flex flex-wrap justify-content-between align-items-center mt-2" id="sa-list-footer">
-            <?php // No "Showing x to y of z" line: one company per page, with Previous / More / Next. ?>
-            <div></div>
-            <?php if ($sa_list['pages'] > 1) { ?>
+        <div class="d-flex flex-wrap justify-content-end align-items-center mt-2" id="sa-list-footer">
+            <?php // Paging only for a filtered list (no filter: one company, nothing to page). ?>
+            <?php if ($sa_filtered && $sa_list['pages'] > 1) { ?>
             <ul class="pagination pagination-sm mb-2">
-                <li class="page-item<?= $sa_list['pg'] <= 1 ? ' disabled' : '' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => max(1, $sa_list['pg'] - 1)])) ?>">Previous</a></li>
+                <li class="page-item<?= $sa_list['pg'] <= 1 ? ' disabled' : '' ?>"><a class="page-link" data-page="<?= max(1, $sa_list['pg'] - 1) ?>" href="<?= htmlspecialchars($sa_list_url(['pg' => max(1, $sa_list['pg'] - 1)])) ?>">Previous</a></li>
                 <?php
                 $sa_last_shown = 0;
                 for ($sa_p = 1; $sa_p <= $sa_list['pages']; $sa_p++) {
                     if ($sa_p !== 1 && $sa_p !== $sa_list['pages'] && abs($sa_p - $sa_list['pg']) > 2) continue;
                     if ($sa_last_shown && $sa_p > $sa_last_shown + 1) { ?>
-                <li class="page-item disabled sa-page-extra d-none"><span class="page-link">&hellip;</span></li>
+                <li class="page-item disabled"><span class="page-link">&hellip;</span></li>
                     <?php } $sa_last_shown = $sa_p; ?>
-                <?php // Only the current page shows; More shows the other page numbers. ?>
-                <li class="page-item<?= $sa_p === $sa_list['pg'] ? ' active' : ' sa-page-extra d-none' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => $sa_p])) ?>"><?= $sa_p ?></a></li>
+                <li class="page-item<?= $sa_p === $sa_list['pg'] ? ' active' : '' ?>"><a class="page-link" data-page="<?= $sa_p ?>" href="<?= htmlspecialchars($sa_list_url(['pg' => $sa_p])) ?>"><?= $sa_p ?></a></li>
                 <?php } ?>
-                <li class="page-item" id="sa-page-more-item"><a class="page-link" href="#" id="sa-page-more" title="Show the other pages">More <i class="fas fa-angle-double-right ml-1"></i></a></li>
-                <li class="page-item<?= $sa_list['pg'] >= $sa_list['pages'] ? ' disabled' : '' ?>"><a class="page-link" href="<?= htmlspecialchars($sa_list_url(['pg' => min($sa_list['pages'], $sa_list['pg'] + 1)])) ?>">Next</a></li>
+                <li class="page-item<?= $sa_list['pg'] >= $sa_list['pages'] ? ' disabled' : '' ?>"><a class="page-link" data-page="<?= min($sa_list['pages'], $sa_list['pg'] + 1) ?>" href="<?= htmlspecialchars($sa_list_url(['pg' => min($sa_list['pages'], $sa_list['pg'] + 1)])) ?>">Next</a></li>
             </ul>
-            <script>
-            document.getElementById('sa-page-more').addEventListener('click', function (event) {
-                event.preventDefault();
-                document.querySelectorAll('.sa-page-extra').forEach(function (item) { item.classList.remove('d-none'); });
-                document.getElementById('sa-page-more-item').classList.add('d-none');
-            });
-            </script>
             <?php } ?>
         </div>
+        </div>
+        <?php if ($sa_filtered && $sa_list['pages'] > 1) { ?>
+        <script>
+        // The other pages load in the background after this one, so Previous / a page / Next opens at once.
+        (function () {
+            var wrap = document.getElementById('sa-list-wrap');
+            if (!wrap || !window.fetch || !window.DOMParser) return;
+            var pages = <?= (int)$sa_list['pages'] ?>, current = <?= (int)$sa_list['pg'] ?>, cache = {};
+            var urls = <?= json_encode(array_map(fn($p) => $sa_list_url(['pg' => $p]), range(1, min((int)$sa_list['pages'], 30)))) ?>;
+            cache[current] = wrap.innerHTML;
+            function show(page) {
+                wrap.innerHTML = cache[page];
+                current = page;
+                wrap.querySelectorAll('select[name="subscription_status"]').forEach(function (select) {
+                    select.dispatchEvent(new CustomEvent('change', {bubbles: true, detail: {initial: true}}));
+                });
+                var top = wrap.getBoundingClientRect().top + window.pageYOffset - 70;
+                if (window.pageYOffset > top) window.scrollTo(0, top);
+            }
+            wrap.addEventListener('click', function (event) {
+                var link = event.target.closest('a[data-page]');
+                if (!link) return;
+                var page = parseInt(link.getAttribute('data-page'), 10);
+                if (!cache[page] || event.ctrlKey || event.metaKey) return; // not loaded yet: open the page
+                event.preventDefault();
+                if (page === current) return;
+                show(page);
+                if (window.history.pushState) history.pushState({saPage: page}, '', link.getAttribute('href'));
+            });
+            window.addEventListener('popstate', function (event) { if (event.state && event.state.saPage && cache[event.state.saPage]) show(event.state.saPage); });
+            if (window.history.replaceState) history.replaceState({saPage: current}, '', location.href);
+            // One page after another, after the page has finished loading.
+            var queue = [];
+            for (var p = 1; p <= urls.length; p++) if (p !== current) queue.push(p);
+            function next() {
+                var page = queue.shift();
+                if (!page) return;
+                fetch(urls[page - 1], {credentials: 'same-origin'}).then(function (r) { return r.text(); }).then(function (html) {
+                    var part = new DOMParser().parseFromString(html, 'text/html').getElementById('sa-list-wrap');
+                    if (part) cache[page] = part.innerHTML;
+                }).catch(function () {}).then(next);
+            }
+            window.addEventListener('load', function () { setTimeout(next, 300); });
+        })();
+        </script>
+        <?php } ?>
     </div>
 </div>
 

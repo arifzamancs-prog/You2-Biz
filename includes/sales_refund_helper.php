@@ -27,7 +27,15 @@ function sales_refund_protect_invoice($conn,$cid,$id) {
     // The Invoice List calls this for every row, so the schema is looked up once per request.
     static $has_table = false, $has_exchange = false;
     if (!$has_table && !($has_table = (bool)$conn->query("SHOW TABLES LIKE 'sales_refunds'")->num_rows)) return;
-    $row=sales_refund_query($conn,'SELECT id FROM sales_refunds WHERE user_id=? AND (invoice_id=? OR credit_invoice_id=?) LIMIT 1','iii',[$cid,$id,$id])->get_result()->fetch_assoc();
+    // Edit Any Invoice (Super Admin): the invoice may change; its returns are undone on save / delete
+    // (invoice_edit_any_drop_returns). A credit note itself is still changed from Sales Return.
+    require_once __DIR__ . '/invoice_edit_any_helper.php';
+    if (invoice_edit_any_enabled($conn, $cid)) {
+        if (!sales_refund_query($conn,'SELECT id FROM sales_refunds WHERE user_id=? AND credit_invoice_id=? LIMIT 1','ii',[$cid,$id])->get_result()->fetch_assoc()) return;
+    }
+    $row=sales_refund_query($conn,'SELECT id FROM sales_refunds WHERE user_id=? AND (invoice_id=? OR credit_invoice_id=?) LIMIT 1','iii',[$cid,$id,$id])->get_result()->fetch_assoc()
+        // A return of several invoices holds this invoice's lines.
+        ?: sales_refund_query($conn,'SELECT r.id FROM sales_refunds r JOIN sales_refund_items ri ON ri.refund_id=r.id JOIN invoice_items ii ON ii.id=ri.invoice_item_id WHERE r.user_id=? AND ii.invoice_id=? LIMIT 1','ii',[$cid,$id])->get_result()->fetch_assoc();
     // Sales Return: the new invoice of an exchange, or an invoice whose due a return paid off.
     if (!$row && !$has_exchange) $has_exchange = (bool)$conn->query("SHOW COLUMNS FROM sales_refunds LIKE 'exchange_invoice_id'")->num_rows;
     if (!$row && $has_exchange) {

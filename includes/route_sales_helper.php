@@ -307,6 +307,9 @@ function route_sales_expense($conn, $user_id, $branch_id, $wallet_id, $category_
 // An invoice of a settled route sheet stays as it was settled: '' when it may change, else why not.
 function route_sales_invoice_lock_message($conn, $user_id, $invoice_id)
 {
+    // Edit Any Invoice (Super Admin): not locked.
+    require_once __DIR__ . '/invoice_edit_any_helper.php';
+    if (invoice_edit_any_enabled($conn, $user_id)) return '';
     $column = mysqli_query($conn, "SHOW COLUMNS FROM invoices LIKE 'route_sheet_id'");
     if (!$column || mysqli_num_rows($column) === 0) return '';
     $row = mysqli_fetch_row(mysqli_query($conn, 'SELECT rs.sheet_no FROM invoices i INNER JOIN route_sheets rs ON rs.id = i.route_sheet_id WHERE i.id=' . (int)$invoice_id . ' AND i.user_id=' . (int)$user_id . " AND rs.status='settled' LIMIT 1"));

@@ -138,6 +138,99 @@ function supplier_opening_due_pay($conn, $user_id, $supplier_id, $amount, $walle
     return $ids;
 }
 
+// A vendor's open dues, oldest first: purchases with a due and previous due entries.
+// Each: type (purchase / opening_due), id, ref, date, paid, due.
+function vendor_due_open_items($conn, $user_id, $supplier_id, $for_update = false)
+{
+    $user_id = (int)$user_id;
+    $supplier_id = (int)$supplier_id;
+    $lock = $for_update ? ' FOR UPDATE' : '';
+    $items = [];
+    $result = mysqli_query($conn, "SELECT id, purchase_no, purchase_date, created_at, paid_amount, due_amount FROM purchases WHERE user_id={$user_id} AND supplier_id={$supplier_id} AND due_amount > 0.009 ORDER BY purchase_date ASC, id ASC{$lock}");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $items[] = ['type' => 'purchase', 'id' => (int)$row['id'], 'ref' => (string)$row['purchase_no'], 'date' => (string)($row['purchase_date'] ?: substr((string)$row['created_at'], 0, 10)), 'paid' => (float)$row['paid_amount'], 'due' => (float)$row['due_amount']];
+    }
+    $result = mysqli_query($conn, "SELECT id, due_no, entry_date, paid_amount, due_amount FROM supplier_opening_dues WHERE user_id={$user_id} AND supplier_id={$supplier_id} AND due_amount > 0.009 ORDER BY entry_date ASC, id ASC{$lock}");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $items[] = ['type' => 'opening_due', 'id' => (int)$row['id'], 'ref' => (string)$row['due_no'], 'date' => (string)$row['entry_date'], 'paid' => (float)$row['paid_amount'], 'due' => (float)$row['due_amount']];
+    }
+    usort($items, fn($x, $y) => [$x['date'], $x['type'] === 'purchase' ? 0 : 1, $x['id']] <=> [$y['date'], $y['type'] === 'purchase' ? 0 : 1, $y['id']]);
+    return $items;
+}
+
+/*
+ * Pays a vendor's dues from one wallet, oldest first: purchases (as a purchase payment: the
+ * purchase's paid / due, a supplier payment, wallet and the Supplier Payment expense) and previous
+ * due entries (as a previous-due payment, no expense). Call inside a transaction; run
+ * ensure_expense_support_tables() before it. Returns the supplier_payments ids made.
+ */
+function vendor_due_pay_all($conn, $user_id, $supplier_id, $amount, $wallet_id, $note = '')
+{
+    require_once __DIR__ . '/wallet_helper.php';
+    require_once __DIR__ . '/transaction_helper.php';
+    require_once __DIR__ . '/expense_helper.php';
+    $user_id = (int)$user_id;
+    $supplier_id = (int)$supplier_id;
+    $wallet_id = (int)$wallet_id;
+    $amount = round((float)$amount, 2);
+    if (!is_finite($amount) || $amount <= 0) throw new Exception('Invalid amount.');
+
+    $items = vendor_due_open_items($conn, $user_id, $supplier_id, true);
+    $open = round(array_sum(array_column($items, 'due')), 2);
+    if (!$items) throw new Exception('This vendor has nothing due.');
+    if ($amount > $open + 0.009) throw new Exception('Amount is more than the due (' . number_format($open, 2) . ').');
+
+    $branch_id = (int)stock_customer_branch($conn);
+    $stmt = mysqli_prepare($conn, "SELECT balance FROM wallets WHERE id=? AND user_id=? AND status='active' FOR UPDATE");
+    mysqli_stmt_bind_param($stmt, 'ii', $wallet_id, $user_id);
+    mysqli_stmt_execute($stmt);
+    $wallet = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+    if (!$wallet) throw new Exception('Wallet not found.');
+    stock_require_wallet($conn, $wallet_id, $user_id, $branch_id);
+    if ($amount > (float)$wallet['balance'] + 0.009) throw new Exception('Insufficient wallet balance.');
+
+    $vendor = mysqli_fetch_row(mysqli_query($conn, 'SELECT supplier_name FROM suppliers WHERE id=' . $supplier_id . ' AND user_id=' . $user_id . ' LIMIT 1'));
+    $txn_no = generate_short_unique_txn_no($conn, 'SPAY');
+    $date = date('Y-m-d');
+    $left = $amount;
+    $ids = [];
+    $line = 0;
+    foreach ($items as $item) {
+        if ($left <= 0.009) break;
+        $part = round(min($left, $item['due']), 2);
+        $paid = round($item['paid'] + $part, 2);
+        $due = round($item['due'] - $part, 2);
+        $status = $due <= 0.009 ? 'paid' : 'partial';
+        if ($due <= 0.009) $due = 0.0;
+        $line++;
+        $line_txn = $line === 1 ? $txn_no : $txn_no . '-' . $line;
+        if ($item['type'] === 'purchase') {
+            mysqli_query($conn, "UPDATE purchases SET paid_amount={$paid}, due_amount={$due}, payment_status='{$status}' WHERE id={$item['id']} AND user_id={$user_id}");
+            $label = supplier_display_text('Supplier Due Payment - ') . $item['ref'];
+            $ins = mysqli_prepare($conn, 'INSERT INTO supplier_payments (branch_id, user_id, supplier_id, purchase_id, wallet_id, amount, payment_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+            mysqli_stmt_bind_param($ins, 'iiiiidss', $branch_id, $user_id, $supplier_id, $item['id'], $wallet_id, $part, $date, $note);
+            if (!mysqli_stmt_execute($ins)) throw new Exception('Could not save the payment.');
+            $payment_id = (int)mysqli_insert_id($conn);
+            debit_wallet($conn, $wallet_id, $user_id, $part);
+            record_wallet_transaction($conn, $line_txn, $user_id, $wallet_id, 'supplier_payment', $payment_id, $part, $label, $date);
+            record_supplier_payment_expense($conn, $user_id, $wallet_id, $part, $date, $label, 'supplier_payment', $payment_id);
+        } else {
+            mysqli_query($conn, "UPDATE supplier_opening_dues SET paid_amount={$paid}, due_amount={$due}, status='{$status}' WHERE id={$item['id']} AND user_id={$user_id}");
+            $line_note = trim('Previous Due Payment - ' . $item['ref'] . ($note !== '' ? ' - ' . $note : ''));
+            $zero = 0;
+            $ins = mysqli_prepare($conn, 'INSERT INTO supplier_payments (branch_id, user_id, supplier_id, purchase_id, opening_due_id, wallet_id, amount, payment_date, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            mysqli_stmt_bind_param($ins, 'iiiiiidss', $branch_id, $user_id, $supplier_id, $zero, $item['id'], $wallet_id, $part, $date, $line_note);
+            if (!mysqli_stmt_execute($ins)) throw new Exception('Could not save the payment.');
+            $payment_id = (int)mysqli_insert_id($conn);
+            debit_wallet($conn, $wallet_id, $user_id, $part);
+            record_wallet_transaction($conn, $line_txn, $user_id, $wallet_id, 'supplier_payment', $payment_id, $part,
+                supplier_display_text('Supplier') . ' Previous Due Payment - ' . $item['ref'] . ' - ' . (string)($vendor[0] ?? ''), $date);
+        }
+        $ids[] = $payment_id;
+        $left = round($left - $part, 2);
+    }
+    return $ids;
+}
 // A deleted previous-due payment gives its amount back to the entry it paid.
 function supplier_opening_due_unpay($conn, $user_id, array $payment)
 {

@@ -173,6 +173,8 @@ AND user_id={$user_id} FOR UPDATE"
 
 $invoice_row = mysqli_fetch_assoc($invoice_sql);
 sales_refund_protect_invoice($conn,(int)$user_id,$invoice_id);
+// Edit Any Invoice: its returns are undone and removed before its lines change.
+if(invoice_edit_any_enabled($conn, (int)$user_id)) invoice_edit_any_drop_returns($conn, (int)$user_id, $invoice_id);
 
 if(!$invoice_row){
     throw new Exception("Invoice Not Found.");
@@ -256,7 +258,7 @@ if($uses_cheque){
 
 // Partner Shop: what a later invoice or a receipt paid on this one is unhooked first and stays
 // the partner's payment (a credit that this invoice may use again below); the wallet keeps it.
-if($is_posted && customer_invoice_is_partner_customer($conn, $user_id, $old_customer_id)){
+if($is_posted && customer_invoice_unhook_foreign_payments($conn, $user_id, $old_customer_id)){
     $old_paid_amount = max(0, round($old_paid_amount - customer_invoice_detach_foreign_payments($conn, $user_id, $invoice_id), 2));
 }
 
