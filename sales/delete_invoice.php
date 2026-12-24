@@ -347,7 +347,8 @@ recycle_bin_finish($conn, $recycle);
 
 mysqli_commit($conn);
 
-header("Location: invoice_list.php");
+// Deleted from Create Invoice (Recent 5 Invoices): back there.
+header("Location: " . (($_GET['return'] ?? '') === 'create' ? 'create_invoice.php' : 'invoice_list.php'));
 exit;
 
 } catch (Throwable $e) {

@@ -97,7 +97,7 @@ require_once '../includes/sidebar.php';
     .barcode-label .bl-bars{flex:1 1 auto;min-height:0;width:100%;margin:.4mm 0;overflow:hidden;display:flex;align-items:stretch;justify-content:center}
     .barcode-label .bl-bars svg{flex:0 0 auto;height:100%}
     .barcode-label .bl-code{letter-spacing:.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;flex:0 0 auto}
-    .barcode-label .bl-price{font-weight:700}
+    .barcode-label .bl-price{font-weight:800;font-size:1.25em;line-height:1.15}
     .barcode-label .bl-extra{flex:0 0 auto;font-size:1em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
     .barcode-grid{display:grid;box-sizing:border-box}
     #barcode-items td{vertical-align:middle}

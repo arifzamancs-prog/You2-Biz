@@ -1097,7 +1097,8 @@ $('form[action="update_invoice.php"]').on('submit', function(e){
         return false;
     }
 
-    if(isInstantCustomer && Math.abs(paid - grandTotal) > 0.01){
+    // A pending invoice may keep less than the total (even 0) until Pay & Print.
+    if(isInstantCustomer && <?= invoice_is_pending($invoice) ? 'false' : 'true'; ?> && Math.abs(paid - grandTotal) > 0.01){
         alert('For instant customers, the Paid Amount must be equal to the Grand Total.');
         e.preventDefault();
         return false;

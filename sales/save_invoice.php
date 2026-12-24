@@ -585,8 +585,13 @@ try{
         : 0;
     $outstanding_amount_total = abs(min($customer_balance_before_invoice, 0));
 
-    if($customer_id === 0 && abs($paid_amount - $grand_total) > 0.01){
+    // Instant customer: paid in full when the sale is posted (Pay & Print). Save Invoice (pending)
+    // may keep any amount up to the total, even 0; Pay & Print on it later takes the full amount.
+    if($customer_id === 0 && $should_post && abs($paid_amount - $grand_total) > 0.01){
         throw new Exception("For instant customers, the Paid Amount must be equal to the Grand Total.");
+    }
+    if($customer_id === 0 && !$should_post && $paid_amount > $grand_total + 0.01){
+        throw new Exception("Paid Amount cannot exceed the Grand Total.");
     }
     // Existing customers may overpay; any extra amount becomes outstanding payable credit.
 

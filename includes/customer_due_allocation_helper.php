@@ -178,25 +178,16 @@ function can_modify_customer_invoice($conn, $user_id, $invoice_id, $customer_id)
         return true;
     }
 
-    // Partner Shop: every invoice can be changed from the Partner Ledger (see below).
-    if(customer_invoice_is_partner_customer($conn, $user_id, $customer_id)){
-        return true;
-    }
-    // Edit Any Invoice (Super Admin): the company admin may change any invoice.
-    if(invoice_edit_any_enabled($conn, $user_id)){
-        return true;
-    }
-
-    return latest_existing_customer_invoice_id(
-        $conn,
-        $user_id,
-        $customer_id
-    ) === (int)$invoice_id;
+    // Any invoice of an existing customer can be edited or deleted (the user's decision, 2026-12-24:
+    // the old "only the customer's last invoice" rule is gone). Payments that came onto an older
+    // invoice from elsewhere are unhooked on save / delete (customer_invoice_unhook_foreign_payments).
+    return true;
 }
 
 function customer_invoice_modify_lock_message()
 {
-    return "For existing customers, only the last invoice can be edited or deleted.";
+    // Now only a return / refund (or an exchange) on the invoice keeps it locked.
+    return "This invoice has a return or refund, so it cannot be edited or deleted.";
 }
 
 function customer_source_invoice_payment_total(
@@ -847,7 +838,8 @@ function customer_invoice_is_partner_customer($conn, $user_id, $customer_id)
 // elsewhere is unhooked when it is saved or deleted (it stays the customer's payment).
 function customer_invoice_unhook_foreign_payments($conn, $user_id, $customer_id)
 {
-    return customer_invoice_is_partner_customer($conn, $user_id, $customer_id) || ((int)$customer_id > 0 && invoice_edit_any_enabled($conn, $user_id));
+    // Every existing customer's invoice may change now, not only the last one.
+    return (int)$customer_id > 0;
 }
 
 // Payments on this invoice that came from elsewhere: the previous due taken with another

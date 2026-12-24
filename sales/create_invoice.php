@@ -192,8 +192,8 @@ $recent_editable = function ($invoice) use ($conn, $user_id, $recent_can_edit) {
 // Inventory & Sales and Fashion Retail do not need the Due column in Recent Invoices.
 $recent_show_due = !in_array(project_package_company_type($conn, $user_id), ['Stock Product', 'Fashion house'], true);
 $recent_widths = $recent_show_due
-    ? ['22%', '11%', '16%', '11%', '11%', '10%', '8%', '11%']
-    : ['26%', '12%', '18%', '12%', '12%', '0', '9%', '11%'];
+    ? ['18%', '11%', '18%', '10%', '10%', '9%', '8%', '16%']   // Action: Edit / Print / Delete on one line
+    : ['20%', '12%', '20%', '11%', '11%', '0', '8%', '18%'];
 
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
@@ -1176,6 +1176,9 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                         <?php } elseif (!$recent_pending) { ?>
                             <a href="print_invoice.php?id=<?= (int)$recent['id']; ?>" target="_blank" class="btn btn-success btn-sm">Print</a>
                         <?php } ?>
+                        <?php if ($recent_editable($recent)) { // Delete (same rule as Edit); comes back here after. ?>
+                            <a href="delete_invoice.php?id=<?= (int)$recent['id']; ?>&return=create" class="btn btn-danger btn-sm" onclick="return confirm('Are you sure you want to delete this invoice?');">Delete</a>
+                        <?php } ?>
                     </td>
                 </tr>
             <?php } ?>
@@ -1311,8 +1314,9 @@ if($(this).val()=="instant"){
         const grandTotal = Math.max(exchangePayableTotal(parseFloat($("#grand_total").val()) || 0), 0);
         let paidTotal = parseFloat($("#paid_amount").val()) || 0;
         const isInstantCustomer = $("#customer_type").val() === "instant";
-        // Instant Customer pays in full: Paid left at 0.00 is taken as the Grand Total on saving.
-        if(isInstantCustomer && !paidAmountAutoFill && !exchangeMode && paidTotal <= 0.009 && grandTotal > 0){
+        // Instant Customer pays in full on Pay & Print: Paid left at 0.00 is taken as the Grand Total.
+        // Save Invoice (pending) keeps what was entered, even 0; Pay & Print on it later takes the full amount.
+        if(isInstantCustomer && currentAction === "print" && !paidAmountAutoFill && !exchangeMode && paidTotal <= 0.009 && grandTotal > 0){
             paidTotal = grandTotal;
             $("#paid_amount").val(grandTotal.toFixed(2));
             calculateDue();
@@ -1330,8 +1334,13 @@ if($(this).val()=="instant"){
             return false;
         }
 
-        if(isInstantCustomer && Math.abs(paidTotal - grandTotal) > 0.01){
+        if(isInstantCustomer && currentAction === "print" && Math.abs(paidTotal - grandTotal) > 0.01){
             alert("For instant customers, the Paid Amount must be equal to the Grand Total.");
+            e.preventDefault();
+            return false;
+        }
+        if(isInstantCustomer && currentAction !== "print" && paidTotal > grandTotal + 0.01){
+            alert("Paid Amount cannot exceed the Grand Total.");
             e.preventDefault();
             return false;
         }
@@ -1448,6 +1457,7 @@ if($(this).val()=="instant"){
         if(invoice.print_url){
             $("<a>").attr({href: invoice.print_url, target: "_blank"}).addClass("btn btn-success btn-sm ml-1").text(invoice.status === "Pending" ? "Pay & Print" : "Print").appendTo(actions);
         }
+        if (' . ($recent_can_edit ? 'true' : 'false') . ') $("<a>").attr("href", "delete_invoice.php?id=" + invoice.id + "&return=create").addClass("btn btn-danger btn-sm ml-1").text("Delete").on("click", function(){ return confirm("Are you sure you want to delete this invoice?"); }).appendTo(actions);
         actions.appendTo(row);
         body.prepend(row);
         body.children("tr").slice(5).remove();

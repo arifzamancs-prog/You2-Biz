@@ -207,16 +207,11 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                         require_once '../includes/sales_document_helper.php';
                         $invoice_challan_on = manager_can_modify() && sales_documents_enabled($conn, (int)$user_id);
 
-                        // The latest invoice of each customer is read once per customer, not once per row
-                        // (same rule as can_modify_customer_invoice()).
-                        $latest_customer_invoice = [];
                         foreach($invoice_rows as $row){
                             $row_customer_id = (int)$row['customer_id'];
-                            if($row_customer_id > 0 && !isset($latest_customer_invoice[$row_customer_id])){
-                                $latest_customer_invoice[$row_customer_id] = latest_existing_customer_invoice_id($conn, $user_id, $row_customer_id);
-                            }
-                            $can_modify_invoice = (int)$row['id'] > 0
-                                && ($row_customer_id <= 0 || $latest_customer_invoice[$row_customer_id] === (int)$row['id'] || invoice_edit_any_enabled($conn, (int)$user_id)); // Edit Any Invoice: every invoice
+                            // Every invoice can be edited / deleted (no "customer's last invoice only" rule);
+                            // a return / refund on it still locks it below.
+                            $can_modify_invoice = (int)$row['id'] > 0;
 
                             // An invoice linked to a refund, return or exchange is locked (edit/delete refuse it too).
                             if($can_modify_invoice){

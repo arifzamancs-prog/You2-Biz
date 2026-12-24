@@ -217,7 +217,64 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
     .partner-stat strong{font-size:1.15rem}
     #partner-ledger .amount,#partner-profit .amount{width:1%;white-space:nowrap;text-align:right}
     #partner-ledger .ledger-date,#partner-profit .ledger-date{width:1%;white-space:nowrap}
+    /* Variant tick boxes with stock, as on Create Invoice (Bring / Give Product). */
+    .variant-choice-list{min-width:150px}
+    .variant-choice{display:flex;align-items:center;gap:7px;margin:0;padding:6px 8px;border:1px solid #ced4da;border-radius:4px;background:#fff;cursor:pointer;font-weight:400}
+    .variant-choice:hover{border-color:#78a8f8;background:#f4f8ff}
+    .variant-choice-input{width:15px;height:15px;margin:0;accent-color:#0d6efd}
+    .variant-choice-input:checked+span{font-weight:700;color:#0d6efd}
 </style>
+<script>
+// Bring / Give Product: the variant drop-down shown as tick boxes with each variant's stock (this
+// branch), as on Create Invoice. The hidden select keeps the value; ticking one hides the others.
+// hideZero: a variant with no stock is not offered (Give Product).
+window.partnerVariantTiles = function (select, stockOf, hideZero) {
+    var list = document.createElement('div');
+    list.className = 'variant-choice-list';
+    select.classList.add('d-none');
+    select.parentNode.insertBefore(list, select.nextSibling);
+    var seq = 0;
+    function sync() {
+        list.querySelectorAll('.variant-choice-input').forEach(function (input) {
+            input.checked = input.value === select.value;
+            input.closest('.variant-choice').classList.toggle('d-none', !!select.value && !input.checked);
+        });
+    }
+    function render() {
+        list.innerHTML = '';
+        seq++;
+        Array.prototype.forEach.call(select.options, function (option, i) {
+            if (option.value === '') return;
+            var id = select.id + '_tile_' + seq + '_' + i;
+            var label = document.createElement('label');
+            label.className = 'variant-choice mb-1';
+            label.setAttribute('for', id);
+            var input = document.createElement('input');
+            input.type = 'checkbox'; input.id = id; input.value = option.value; input.className = 'variant-choice-input';
+            input.addEventListener('change', function () {
+                select.value = this.checked ? this.value : '';
+                select.dispatchEvent(new Event('change', {bubbles: true}));
+                sync();
+            });
+            var name = document.createElement('span'); name.textContent = option.textContent;
+            label.appendChild(input); label.appendChild(name);
+            var stock = stockOf ? stockOf(option.value) : null;
+            if (hideZero && stock !== null && stock !== undefined && stock <= 0) return;
+            if (stock !== null && stock !== undefined) {
+                var small = document.createElement('small');
+                small.className = 'ml-auto ' + (stock > 0 ? 'text-muted' : 'text-danger');
+                small.textContent = (Math.round(stock * 100) / 100).toString();
+                label.appendChild(small);
+            }
+            list.appendChild(label);
+        });
+        sync();
+    }
+    new MutationObserver(render).observe(select, {childList: true});
+    select.addEventListener('change', sync);
+    render();
+};
+</script>
 
 <div class="card">
     <div class="card-header py-2">
@@ -360,7 +417,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
             function choose(keepCost) {
                 var item = products[product.value] || null;
                 var keep = variant.dataset.selected || '';
-                variant.innerHTML = '';
+                variant.innerHTML = '<option value=""></option>'; // nothing ticked until a variant is chosen
                 (item ? item.variants : []).forEach(function (name) { var o = document.createElement('option'); o.value = name; o.textContent = name; if (name === keep) o.selected = true; variant.appendChild(o); });
                 variant.dataset.selected = '';
                 variantWrap.classList.toggle('d-none', !(item && item.variants.length));
@@ -370,6 +427,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                 showStock();
                 showTotal();
             }
+            partnerVariantTiles(variant, function (name) { var item = products[product.value]; return item ? ((item.stock[thisBranch] || {})[name] || 0) : null; });
             product.addEventListener('change', function () { choose(false); });
             variant.addEventListener('change', showStock);
             qty.addEventListener('input', showTotal);
@@ -573,7 +631,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
             function showTotal() { var t = (parseFloat(qty.value) || 0) * (parseFloat(price.value) || 0); total.value = t ? t.toFixed(2) : ''; }
             function choose() {
                 var item = products[product.value] || null;
-                variant.innerHTML = '';
+                variant.innerHTML = '<option value=""></option>'; // nothing ticked until a variant is chosen
                 (item ? item.variants : []).forEach(function (name) { variant.appendChild(new Option(name, name)); });
                 el('variant_wrap').classList.toggle('d-none', !(item && item.variants.length));
                 el('serial_wrap').classList.toggle('d-none', !(item && item.serial));
@@ -581,6 +639,8 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                 showStock();
                 showTotal();
             }
+            // A variant with no stock here is not offered (unless Sell at Zero Stock is on).
+            partnerVariantTiles(variant, function (name) { var item = products[product.value]; return item ? hereFor(item, name) : null; }, <?php require_once __DIR__ . '/../includes/negative_stock_helper.php'; echo negative_stock_enabled($conn, (int)$user_id) ? 'false' : 'true'; ?>);
             product.addEventListener('change', choose);
             variant.addEventListener('change', showStock);
             qty.addEventListener('input', showTotal);
@@ -598,6 +658,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
             function currentLine() {
                 var item = products[product.value] || null, n = parseFloat(qty.value), each = parseFloat(price.value);
                 if (!item) return 'Select the product.';
+                if (item.variants.length && !variant.value) return 'Select the variant.';
                 if (!(n >= 1) || Math.floor(n) !== n) return 'Quantity must be a whole number of at least 1.';
                 if (!(each >= 0) || price.value === '') return 'Enter the price.';
                 return {id: item.id, variant: item.variants.length ? variant.value : '', qty: n, price: each, serials: item.serial ? el('serials').value : ''};
@@ -785,7 +846,7 @@ $type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 
                         <?php // ▲ red: the due grew; ▼ green: it went down. data-order keeps sorting by the amount. ?>
                         <td class="amount" data-order="<?= number_format((float)$row['we_owe'], 2, '.', ''); ?>"><?= partner_owe_amount_html($row['we_owe'], $row); ?></td>
                         <td class="amount" data-order="<?= number_format((float)$row['they_owe'], 2, '.', ''); ?>"><?= partner_owe_amount_html($row['they_owe'], $row); ?></td>
-                        <td class="amount <?= $row['net'] > 0.004 ? 'text-success' : ($row['net'] < -0.004 ? 'text-danger' : ''); ?>"><?= abs($row['net']) < 0.005 ? '0.00' : ($row['net'] > 0 ? 'They owe ' : 'You owe ') . number_format(abs($row['net']), 2); ?></td>
+                        <td class="amount <?= $row['net'] > 0.004 ? 'text-success' : ($row['net'] < -0.004 ? 'text-danger' : ''); ?>"><?php // Balance on two lines (who owes, then the amount) so it stays inside its column. ?><?php if(abs($row['net']) < 0.005){ ?>0.00<?php }else{ ?><small class="d-block"><?= $row['net'] > 0 ? 'They owe' : 'You owe'; ?></small><?= number_format(abs($row['net']), 2); ?><?php } ?></td>
                         <td class="text-center">
                             <?php
                             // Del works only from this partner's branch, for those who may change records,

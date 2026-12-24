@@ -284,8 +284,12 @@ $customer_balance_before_invoice += customer_source_invoice_all_payment_total(
 $previous_due_total = max($customer_balance_before_invoice, 0);
 $outstanding_amount_total = abs(min($customer_balance_before_invoice, 0));
 
-if($customer_id === 0 && abs($paid_amount - $grand_total) > 0.01){
+// Instant customer: paid in full once posted; a pending invoice may keep less (even 0) until Pay & Print.
+if($customer_id === 0 && $is_posted && abs($paid_amount - $grand_total) > 0.01){
     throw new Exception("For instant customers, the Paid Amount must be equal to the Grand Total.");
+}
+if($customer_id === 0 && !$is_posted && $paid_amount > $grand_total + 0.01){
+    throw new Exception("Paid Amount cannot exceed the Grand Total.");
 }
 // Existing customers may overpay; any extra amount becomes outstanding payable credit.
 

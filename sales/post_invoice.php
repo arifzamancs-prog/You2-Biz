@@ -210,6 +210,19 @@ try{
             throw new Exception("Paid Amount cannot exceed current sale.");
         }
     }
+    // Instant customer saved with less than the total (even 0): Pay & Print takes the full amount
+    // into the invoice's receive wallet, so an instant sale never stays due.
+    if((int)$invoice['customer_id'] <= 0 && $invoice_total > 0 && $paid_amount < $invoice_total - 0.01){
+        if(wallet_splits_get($conn, $user_id, 'invoice', $invoice_id)){
+            throw new Exception("An instant customer must pay the full amount. Edit the invoice and set the Paid Amount.");
+        }
+        $paid_amount = $invoice_total;
+        $new_due_amount = 0.0;
+        $new_payment_status = 'paid';
+        $paid_stmt = mysqli_prepare($conn, 'UPDATE invoices SET paid_amount=? WHERE id=? AND user_id=?');
+        mysqli_stmt_bind_param($paid_stmt, 'dii', $paid_amount, $invoice_id, $user_id);
+        mysqli_stmt_execute($paid_stmt);
+    }
 
     if((int)$invoice['customer_id'] > 0){
         $customer_balance_before_invoice = customer_signed_balance_total(
