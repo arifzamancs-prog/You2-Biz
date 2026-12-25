@@ -99,7 +99,7 @@ function ls_mark_end($session_id, $by)
 
 function ls_remove_session_files($session_id)
 {
-    foreach (['agent.json', 'client.json', 'agent.alive', 'client.alive'] as $name) @unlink(ls_session_file($session_id, $name));
+    foreach (['agent.json', 'client.json', 'agent.alive', 'client.alive', 'view.json'] as $name) @unlink(ls_session_file($session_id, $name));
 }
 
 // The session this browser is in (client or agent), while it is still running.

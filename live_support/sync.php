@@ -34,6 +34,8 @@ if (!empty($in['visible']) && is_array($in['state'] ?? null)) {
         'ptr' => null,
         'clicks' => [],
         'sy' => max(0, min(1, round((float)($state['sy'] ?? 0), 3))),
+        // The agent has Live View open: the user's page sends its picture (live_support/view.php).
+        'lv' => !empty($state['lv']) ? 1 : 0,
     ];
     // Who leads: the side that opened its page (nav) or scrolled (scr) last is followed by the other.
     // A newly opened page does not lead the scroll (it starts at the top).

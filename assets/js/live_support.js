@@ -51,6 +51,12 @@
         + '@keyframes ls-ring{from{transform:scale(.3);opacity:1}to{transform:scale(1.6);opacity:0}}'
         + '.ls-edge{position:fixed;left:50%;transform:translateX(-50%);z-index:19993;background:#e8590c;color:#fff;font-size:12px;font-weight:600;padding:3px 12px;border-radius:12px;cursor:pointer;display:none}'
         + '.ls-toast{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:20001;background:#343a40;color:#fff;padding:8px 16px;border-radius:8px;font-size:13.5px;box-shadow:0 6px 18px rgba(0,0,0,.25)}'
+        + '.ls-btn-view{background:#fff;color:#0d6efd;padding:3px 12px;font-size:12.5px}'
+        + '.ls-view{position:fixed;right:12px;bottom:56px;width:min(900px,62vw);height:72vh;z-index:19992;background:#fff;border-radius:10px;box-shadow:0 12px 40px rgba(0,0,0,.35);display:flex;flex-direction:column;overflow:hidden}'
+        + '.ls-view.ls-view-max{left:12px;right:12px;top:12px;width:auto;height:auto}'
+        + '.ls-view-head{display:flex;align-items:center;gap:8px;background:#343a40;color:#fff;padding:5px 10px;font-size:13px}'
+        + '.ls-view-state{opacity:.8;font-size:12px}.ls-view-btn{margin-left:auto;border:0;background:none;color:#fff;font-size:18px;line-height:1;cursor:pointer;padding:0 4px}.ls-view-x{margin-left:4px;font-size:22px}'
+        + '.ls-view-body{flex:1;position:relative;overflow:hidden;background:#f4f6f9}.ls-view-body iframe{border:0;position:absolute;left:0;top:0;transform-origin:0 0;background:#f4f6f9}'
         + '@media print{.ls-ui{display:none!important}}';
     var styled = false;
     function addStyle() {
@@ -159,6 +165,7 @@
             '<span class="ls-dot"></span><strong>Live Support</strong>'
             + (agent ? '<span>· helping ' + esc(S.other) + (S.company ? ' (' + esc(S.company) + ')' : '') + '</span>' : '<span>is connected</span>')
             + '<span class="ls-where"></span>'
+            + (agent ? '<button type="button" class="ls-btn ls-btn-view"><i class="fas fa-desktop mr-1"></i>User\'s screen</button>' : '')
             + '<button type="button" class="ls-btn ls-btn-end">End</button>');
         ptr = el('div', 'ls-ui ls-ptr',
             '<svg width="20" height="22" viewBox="0 0 20 22"><path d="M2 1l15 11-6.5 1.2L14 20l-3 1.3-3.4-6.9L2 18z" fill="#e8590c" stroke="#fff" stroke-width="1.5"/></svg>'
@@ -168,6 +175,7 @@
         document.body.appendChild(ptr);
         document.body.appendChild(edge);
         bar.querySelector('.ls-btn-end').onclick = endSession;
+        if (agent) bar.querySelector('.ls-btn-view').onclick = viewToggle;
 
         document.addEventListener('mousemove', function (e) { mouse = {x: e.clientX, y: e.clientY}; }, {passive: true});
         document.documentElement.addEventListener('mouseleave', function () { mouse = null; });
@@ -194,9 +202,10 @@
             pointer = spot(target, mouse.x, mouse.y);
         }
         var body = {s: S.id, side: S.side, t: S.t, visible: visible ? 1 : 0, state: {
-            url: here(), title: document.title.replace(/\s*[|\-–]\s*You2.*$/i, ''), ptr: pointer, sy: scrollRatio(),
+            url: here(), title: document.title.replace(/\s*[|\-–]\s*You2.*$/i, ''), ptr: pointer, sy: scrollRatio(), lv: VIEW.open ? 1 : 0,
             clicks: clicks.map(function (c) { return {n: c.n, p: c.p, x: c.x, y: c.y}; })
         }};
+        if (S.side === 'client') lvTick();
         fetch(base + 'sync.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: JSON.stringify(body), headers: {'Content-Type': 'application/json'}})
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) { if (d) show(d); })
@@ -217,10 +226,183 @@
     }
     var navigating = false;
 
+    /* ---------- Live View: the user's page, live, for the agent ---------- */
+    // User's side: while the agent watches, a picture of the page content (with what is typed, the
+    // lines added by a scan …) is sent when something changed, at most once a second. Long option
+    // lists are cut to the chosen option; scripts, hidden fields and passwords are never sent.
+    var LV = {on: false, dirty: true, last: 0, sending: false, observer: null, head: '', headSent: ''};
+    function lvRoot() { return document.querySelector('.content-wrapper') || document.body; }
+    function lvDirty(e) { if (!e || !e.target || !e.target.closest || !e.target.closest('.ls-ui')) LV.dirty = true; }
+    function lvWanted(on) {
+        if (on === LV.on) return;
+        LV.on = on;
+        if (on) {
+            LV.dirty = true;
+            LV.headSent = '';
+            try {
+                LV.observer = new MutationObserver(function (list) {
+                    for (var i = 0; i < list.length; i++) {
+                        var t = list[i].target;
+                        var node = t.nodeType === 1 ? t : t.parentElement;
+                        if (!node || !node.closest || !node.closest('.ls-ui')) { LV.dirty = true; return; }
+                    }
+                });
+                LV.observer.observe(lvRoot(), {subtree: true, childList: true, attributes: true, characterData: true});
+            } catch (e) {}
+            document.addEventListener('input', lvDirty, true);
+            document.addEventListener('change', lvDirty, true);
+        } else {
+            if (LV.observer) LV.observer.disconnect();
+            LV.observer = null;
+            document.removeEventListener('input', lvDirty, true);
+            document.removeEventListener('change', lvDirty, true);
+        }
+    }
+    var VOID = {AREA: 1, BASE: 1, BR: 1, COL: 1, EMBED: 1, HR: 1, IMG: 1, INPUT: 1, LINK: 1, META: 1, SOURCE: 1, TRACK: 1, WBR: 1};
+    var SKIP = {SCRIPT: 1, NOSCRIPT: 1, IFRAME: 1, TEMPLATE: 1, OBJECT: 1, EMBED: 1, LINK: 1, META: 1, BASE: 1};
+    function attr(value) { return String(value).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+    function text(value) { return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    function serialize(node, out) {
+        if (node.nodeType === 3) { out.push(text(node.nodeValue)); return; }
+        if (node.nodeType !== 1) return;
+        var tag = node.tagName.toUpperCase();
+        if (SKIP[tag] || (node.classList && node.classList.contains('ls-ui'))) return;
+        if (tag === 'INPUT' && String(node.type).toLowerCase() === 'hidden') return;
+        if (tag === 'CANVAS') { out.push('<div style="width:' + node.offsetWidth + 'px;height:' + node.offsetHeight + 'px;background:#f1f3f5"></div>'); return; }
+        if (node.namespaceURI === 'http://www.w3.org/2000/svg') { out.push(node.outerHTML.replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '')); return; }
+        var name = tag.toLowerCase();
+        out.push('<' + name);
+        for (var i = 0; i < node.attributes.length; i++) {
+            var a = node.attributes[i], an = a.name.toLowerCase();
+            if (an.indexOf('on') === 0 || an === 'value' || an === 'checked' || an === 'selected' || an === 'autofocus') continue;
+            out.push(' ' + an + '="' + attr(a.value) + '"');
+        }
+        if (tag === 'INPUT') {
+            var type = String(node.type).toLowerCase();
+            if (type === 'checkbox' || type === 'radio') { if (node.checked) out.push(' checked'); }
+            else out.push(' value="' + attr(type === 'password' ? (node.value ? '••••••' : '') : node.value) + '"');
+        }
+        out.push('>');
+        if (VOID[tag]) return;
+        if (tag === 'TEXTAREA') out.push(text(node.value));
+        else if (tag === 'SELECT') {
+            [].forEach.call(node.options, function (o) { if (o.selected) out.push('<option selected>' + text(o.text) + '</option>'); });
+        } else {
+            for (var c = node.firstChild; c; c = c.nextSibling) serialize(c, out);
+        }
+        out.push('</' + name + '>');
+    }
+    function lvHead() {
+        var parts = [];
+        [].forEach.call(document.querySelectorAll('link[rel~="stylesheet"][href], style'), function (n) {
+            if (n.closest && n.closest('.ls-ui')) return;
+            if (n.tagName === 'LINK') parts.push('<link rel="stylesheet" href="' + attr(n.href) + '">');
+            else parts.push('<style>' + n.textContent + '</style>');
+        });
+        return parts.join('');
+    }
+    function lvTick() {
+        if (!LV.on || !LV.dirty || LV.sending || Date.now() - LV.last < 1000 || document.visibilityState !== 'visible') return;
+        LV.dirty = false;
+        LV.last = Date.now();
+        var root = lvRoot(), out = [], payload;
+        try {
+            serialize(root, out);
+            payload = {s: S.id, t: S.t, html: out.join(''), w: root.offsetWidth || window.innerWidth, sy: scrollRatio(), url: here(), title: document.title};
+            if (payload.html.length > 1400000) payload.html = '<div style="padding:30px;font:16px Arial">This page is too large to show live.</div>';
+            var head = lvHead();
+            if (head !== LV.headSent) { payload.head = head; LV.headSent = head; }
+        } catch (e) { return; }
+        LV.sending = true;
+        fetch(base + 'view.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: JSON.stringify(payload), headers: {'Content-Type': 'application/json'}})
+            .catch(function () { LV.headSent = ''; })
+            .then(function () { LV.sending = false; });
+    }
+
+    // Agent's side: "User's screen" opens a panel with that picture, refreshed every second.
+    // It is shown in a sandboxed frame (no scripts run there) and scaled to fit the panel.
+    var VIEW = {open: false, panel: null, frame: null, version: '', head: null, hh: '', data: null, timer: null, got: 0};
+    function viewToggle() { VIEW.open ? viewClose() : viewOpen(); }
+    function viewOpen() {
+        VIEW.open = true;
+        if (!VIEW.panel) {
+            VIEW.panel = el('div', 'ls-ui ls-view',
+                '<div class="ls-view-head"><i class="fas fa-desktop"></i><strong>' + esc(S.other) + '\'s screen</strong><span class="ls-view-state">connecting…</span>'
+                + '<button type="button" class="ls-view-btn ls-view-big" title="Bigger / smaller">&#x2922;</button><button type="button" class="ls-view-btn ls-view-x" title="Close">&times;</button></div>'
+                + '<div class="ls-view-body"><iframe sandbox="allow-same-origin" title="User\'s screen"></iframe></div>');
+            document.body.appendChild(VIEW.panel);
+            VIEW.frame = VIEW.panel.querySelector('iframe');
+            VIEW.panel.querySelector('.ls-view-x').onclick = viewClose;
+            VIEW.panel.querySelector('.ls-view-big').onclick = function () { VIEW.panel.classList.toggle('ls-view-max'); viewFit(); };
+            window.addEventListener('resize', viewFit);
+        }
+        VIEW.panel.style.display = 'flex';
+        viewPoll();
+    }
+    function viewClose() {
+        VIEW.open = false;
+        clearTimeout(VIEW.timer);
+        if (VIEW.panel) VIEW.panel.style.display = 'none';
+    }
+    function viewPoll() {
+        clearTimeout(VIEW.timer);
+        if (!VIEW.open || ending) return;
+        fetch(base + 'view.php?s=' + S.id + '&t=' + encodeURIComponent(S.t) + '&v=' + encodeURIComponent(VIEW.version) + '&hh=' + encodeURIComponent(VIEW.hh), {credentials: 'same-origin', cache: 'no-store'})
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (!d || d.ended) return;
+                if (d.html !== undefined) { VIEW.version = d.v; VIEW.got = Date.now() - (d.age || 0) * 1000; viewRender(d); }
+                viewState();
+            })
+            .catch(function () {})
+            .then(function () { if (VIEW.open && !ending) VIEW.timer = setTimeout(viewPoll, 1000); });
+    }
+    function viewState() {
+        var box = VIEW.panel && VIEW.panel.querySelector('.ls-view-state');
+        if (!box) return;
+        if (!VIEW.got) { box.textContent = 'waiting for the screen…'; return; }
+        var s = Math.round((Date.now() - VIEW.got) / 1000);
+        box.textContent = s <= 2 ? '● live' : 'last change ' + s + ' s ago';
+    }
+    function viewRender(d) {
+        VIEW.data = d;
+        var frame = VIEW.frame, doc = null;
+        try { doc = frame.contentDocument; } catch (e) {}
+        var fresh = !doc || !doc.body || !doc.body.classList.contains('ls-mirror') || (d.head && d.head !== VIEW.head);
+        if (d.head !== undefined) { VIEW.head = d.head; VIEW.hh = d.hh || ''; }
+        if (fresh) {
+            frame.onload = function () { viewScroll(); };
+            frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><base href="' + attr(location.origin + (d.url || '/')) + '">' + (VIEW.head || '')
+                + '<style>html,body{margin:0!important;padding:0!important;background:#f4f6f9!important;overflow:auto!important}'
+                + '.content-wrapper{margin-left:0!important;min-height:0!important}*{pointer-events:none!important;caret-color:transparent}</style></head>'
+                + '<body class="ls-mirror">' + d.html + '</body></html>';
+        } else {
+            doc.body.innerHTML = d.html;
+            viewScroll();
+        }
+        viewFit();
+    }
+    function viewFit() {
+        if (!VIEW.frame || !VIEW.data) return;
+        var box = VIEW.panel.querySelector('.ls-view-body');
+        var width = VIEW.data.w || 1200, scale = Math.min(1, box.clientWidth / width);
+        VIEW.frame.style.width = width + 'px';
+        VIEW.frame.style.height = Math.ceil(box.clientHeight / scale) + 'px';
+        VIEW.frame.style.transform = 'scale(' + scale + ')';
+    }
+    function viewScroll() {
+        try {
+            var doc = VIEW.frame.contentDocument, root = doc.scrollingElement || doc.documentElement;
+            root.scrollTop = Math.round((VIEW.data.sy || 0) * Math.max(0, root.scrollHeight - root.clientHeight));
+        } catch (e) {}
+    }
+
     function show(d) {
         if (d.ended) return ended(d.ended);
         var where = bar.querySelector('.ls-where');
         var other = d.other, name = S.side === 'agent' ? S.other : 'Live Support', me = d.me || {nav: 0, scr: 0};
+        // The agent watches this page (Live View): send its picture while they do.
+        if (S.side === 'client') lvWanted(!!(other && other.lv && d.age !== null && d.age <= 8));
         ptr.style.display = 'none';
         edge.style.display = 'none';
         if (d.alive !== null && d.alive > 20) { where.textContent = '· connection lost, waiting…'; return; }
@@ -286,7 +468,9 @@
     function teardown() {
         ending = true;
         clearTimeout(timer);
-        [bar, ptr, edge].forEach(function (n) { if (n) n.remove(); });
+        lvWanted(false);
+        viewClose();
+        [bar, ptr, edge, VIEW.panel].forEach(function (n) { if (n) n.remove(); });
         bar = null;
         C.session = null;
     }
