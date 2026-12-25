@@ -1,0 +1,209 @@
+<?php
+/*
+ * Error Log (Super Admin → Error Log): every page records its problems so they can be found at once.
+ *  - error : PHP warnings / errors (a wrong query, a missing column or function …)
+ *  - fatal : the page stopped (fatal error, uncaught exception)
+ *  - slow  : the page took longer than EL_SLOW_SECONDS to make
+ *  - js    : a JavaScript error in the browser (sent by the page, see error_log_js.php)
+ * Each line: time, type, message, file:line, page, method, company, login user, IP, load time.
+ * Files: storage/logs/errors-YYYY-MM-DD.php (one JSON entry a line). They start with a PHP exit,
+ * so the web server never shows them (the live server ignores .htaccess). Kept 30 days.
+ * Speed (thousands of users): the same problem is written at most EL_MAX_SAME times a day and a
+ * day's file stops growing at EL_MAX_BYTES; after that it is only counted in stats-YYYY-MM-DD.php
+ * (a small counter file), which also gives the menu badge without reading the log.
+ * Loaded first on every page (includes/app_guard.php, from includes/db.php). Nothing secret is
+ * written (no POST data, no passwords).
+ */
+
+if (defined('EL_LOADED')) return;
+define('EL_LOADED', true);
+date_default_timezone_set('Asia/Dhaka'); // same as includes/db.php, so every entry uses local time
+define('EL_SLOW_SECONDS', 3.0);
+define('EL_KEEP_DAYS', 30);
+define('EL_FILE_HEAD', "<?php http_response_code(404); exit; ?>\n");
+define('EL_MAX_SAME', 20);               // the same problem: full entries a day (the rest only counted)
+define('EL_MAX_BYTES', 5 * 1024 * 1024);  // a day's log file stops growing here
+define('EL_MAX_KEYS', 3000);              // different problems counted one by one a day
+
+function el_dir()
+{
+    return dirname(__DIR__) . '/storage/logs';
+}
+
+function el_file($date = null)
+{
+    $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$date) ? $date : date('Y-m-d');
+    return el_dir() . '/errors-' . $date . '.php';
+}
+
+function el_stats_file($date = null)
+{
+    return str_replace('/errors-', '/stats-', el_file($date));
+}
+
+// The same problem = type + message + place (a slow page: its path). Used by the writer and the viewer.
+function el_group_key(array $entry)
+{
+    $type = (string)($entry['type'] ?? '');
+    $key = $type === 'slow'
+        ? $type . '|' . strtok((string)($entry['url'] ?? ''), '?')
+        : $type . '|' . ($entry['msg'] ?? '') . '|' . ($entry['file'] ?? '') . '|' . (int)($entry['line'] ?? 0);
+    return md5($key);
+}
+
+// A day's counters: ['total' => [type => n], 'keys' => [group key => n]].
+function el_stats($date = null)
+{
+    $raw = @file_get_contents(el_stats_file($date));
+    $data = $raw ? json_decode((string)substr($raw, strlen(EL_FILE_HEAD)), true) : null;
+    return is_array($data) ? $data + ['total' => [], 'keys' => []] : ['total' => [], 'keys' => []];
+}
+
+// Counts the entry; true when it should also be written in full (under both limits).
+function el_count(array $entry, $log_path)
+{
+    $handle = @fopen(el_stats_file(), 'c+');
+    if (!$handle) return true;
+    $write = true;
+    if (flock($handle, LOCK_EX)) {
+        $raw = stream_get_contents($handle);
+        $data = $raw ? json_decode((string)substr($raw, strlen(EL_FILE_HEAD)), true) : null;
+        if (!is_array($data)) $data = ['total' => [], 'keys' => []];
+        $type = (string)$entry['type'];
+        $data['total'][$type] = (int)($data['total'][$type] ?? 0) + 1;
+        $key = el_group_key($entry);
+        if (isset($data['keys'][$key]) || count($data['keys'] ?? []) < EL_MAX_KEYS) {
+            $data['keys'][$key] = (int)($data['keys'][$key] ?? 0) + 1;
+            if ($data['keys'][$key] > EL_MAX_SAME) $write = false;
+        }
+        if ($write && is_file($log_path) && filesize($log_path) >= EL_MAX_BYTES) $write = false;
+        ftruncate($handle, 0);
+        rewind($handle);
+        fwrite($handle, EL_FILE_HEAD . json_encode($data, JSON_UNESCAPED_SLASHES));
+        fflush($handle);
+        flock($handle, LOCK_UN);
+    }
+    fclose($handle);
+    return $write;
+}
+
+// Short path inside the app (no server folders in the log).
+function el_short_path($file)
+{
+    $root = str_replace('\\', '/', dirname(__DIR__)) . '/';
+    $file = str_replace('\\', '/', (string)$file);
+    return strpos($file, $root) === 0 ? substr($file, strlen($root)) : $file;
+}
+
+// Writes one entry. Never throws: a logging problem must not break the page.
+function el_write($type, $message, $file = '', $line = 0, array $extra = [])
+{
+    static $seen = [];
+    try {
+        $message = trim(preg_replace('/\s+/', ' ', (string)$message));
+        if ($message === '') return;
+        $key = $type . '|' . $message . '|' . $file . '|' . $line;
+        if (isset($seen[$key])) return; // once per page load
+        $seen[$key] = true;
+        if (count($seen) > 50) return;  // a page full of the same kind of warning: enough
+
+        $dir = el_dir();
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0755, true);
+            @file_put_contents($dir . '/index.php', "<?php http_response_code(404); exit;\n");
+        }
+        $path = el_file();
+        $new_day = !is_file($path);
+        $uri = (string)($_SERVER['REQUEST_URI'] ?? (PHP_SAPI === 'cli' ? 'cli' : ''));
+        $start = (float)($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
+        $entry = [
+            't' => date('Y-m-d H:i:s'),
+            'type' => $type,
+            // the app folder is cut from paths inside the message too (shorter, and it hides the server path)
+            'msg' => mb_substr(str_replace([str_replace('/', '\\', dirname(__DIR__)) . '\\', dirname(__DIR__) . '/'], '', (string)$message), 0, 2000),
+            'file' => el_short_path($file),
+            'line' => (int)$line,
+            'url' => mb_substr($uri, 0, 500),
+            'method' => (string)($_SERVER['REQUEST_METHOD'] ?? ''),
+            'company_id' => (int)($_SESSION['user_id'] ?? 0),
+            'company' => mb_substr((string)($_SESSION['user_name'] ?? ''), 0, 120),
+            'user' => mb_substr((string)($_SESSION['login_name'] ?? ($_SESSION['super_admin'] ?? false ? 'Super Admin' : '')), 0, 120),
+            'ip' => (string)($_SERVER['REMOTE_ADDR'] ?? ''),
+            'ms' => (int)round((microtime(true) - $start) * 1000),
+        ] + $extra;
+        $json = json_encode($entry, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false) return;
+        if (!el_count($entry, $path)) return; // counted only (limits above)
+        clearstatcache(true, $path);
+        @file_put_contents($path, ($new_day ? EL_FILE_HEAD : '') . $json . "\n", FILE_APPEND | LOCK_EX);
+        if ($new_day) el_cleanup();
+    } catch (Throwable $e) {
+        // ignore
+    }
+}
+
+// Log files older than EL_KEEP_DAYS are removed (checked once a day, with the first entry).
+function el_cleanup()
+{
+    $limit = strtotime('-' . EL_KEEP_DAYS . ' days');
+    foreach (array_merge(glob(el_dir() . '/errors-*.php') ?: [], glob(el_dir() . '/stats-*.php') ?: []) as $old) {
+        if (preg_match('/(?:errors|stats)-(\d{4}-\d{2}-\d{2})\.php$/', $old, $m) && strtotime($m[1]) < $limit) @unlink($old);
+    }
+}
+
+// Reads a day's entries (newest first).
+function el_read($date)
+{
+    $path = el_file($date);
+    if (!is_file($path)) return [];
+    $rows = [];
+    foreach (file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        if ($line === '' || $line[0] !== '{') continue;
+        $row = json_decode($line, true);
+        if (is_array($row)) $rows[] = $row;
+    }
+    return array_reverse($rows);
+}
+
+// Days that have a log, newest first.
+function el_days()
+{
+    $days = [];
+    foreach (glob(el_dir() . '/errors-*.php') ?: [] as $file) {
+        if (preg_match('/errors-(\d{4}-\d{2}-\d{2})\.php$/', $file, $m)) $days[] = $m[1];
+    }
+    rsort($days);
+    return $days;
+}
+
+// Today's fatal + error count (the red badge on the Super Admin menu): the small counter file only.
+function el_today_problem_count()
+{
+    if (!is_file(el_stats_file())) return 0;
+    $total = el_stats()['total'];
+    return (int)($total['fatal'] ?? 0) + (int)($total['error'] ?? 0);
+}
+
+// PHP warnings and errors (not notices / deprecations; not ones silenced with @).
+set_error_handler(function ($no, $str, $file, $line) {
+    if (!(error_reporting() & $no)) return false;
+    if (in_array($no, [E_WARNING, E_USER_WARNING, E_USER_ERROR, E_RECOVERABLE_ERROR, E_CORE_WARNING, E_COMPILE_WARNING], true)) {
+        el_write('error', $str, $file, $line);
+    }
+    return false; // PHP goes on as before (its own message / log)
+});
+
+// End of the page: a fatal error (also an uncaught exception), or a slow page.
+register_shutdown_function(function () {
+    $last = error_get_last();
+    if ($last && in_array($last['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) {
+        el_write('fatal', $last['message'], $last['file'], $last['line']);
+    }
+    if (PHP_SAPI === 'cli') return;
+    $seconds = microtime(true) - (float)($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
+    $uri = (string)($_SERVER['REQUEST_URI'] ?? '');
+    // Downloads, backups, imports and updates are long on purpose.
+    if ($seconds >= EL_SLOW_SECONDS && !preg_match('~(export|backup|import|download|system_update|restore|error_log_js)~i', $uri)) {
+        el_write('slow', 'Page took ' . number_format($seconds, 1) . ' s', '', 0);
+    }
+});

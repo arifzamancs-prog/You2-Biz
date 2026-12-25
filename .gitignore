@@ -7,3 +7,8 @@ uploads/invoice_requests/
 includes/air_ticket_config.local.php
 # Emergency system update on/off (Super Admin → System Update); per server, never committed.
 uploads/system/
+
+# Error Log files (Super Admin -> Error Log)
+storage/logs/
+# Live Support files (requests, online logins, running sessions, signing key)
+storage/live/

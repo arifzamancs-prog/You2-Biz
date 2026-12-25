@@ -674,6 +674,19 @@ unset($_SESSION['company_switch_notice']);
                                 'icon' => 'fas fa-random',
                             ],
                             [
+                                // Error Log: problems recorded on the pages; the badge is today's errors.
+                                'href' => app_path('super_admin/error_log.php'),
+                                'label' => 'Error Log',
+                                'icon' => 'fas fa-bug',
+                                'badge' => function_exists('el_today_problem_count') ? el_today_problem_count() : 0,
+                            ],
+                            [
+                                // Live Support: requests, answers, pages and changes of the last 30 days.
+                                'href' => app_path('super_admin/live_support_log.php'),
+                                'label' => 'Live Support Log',
+                                'icon' => 'fas fa-headset',
+                            ],
+                            [
                                 'href' => app_path('reports/service_charge.php'),
                                 'label' => 'Service Charge',
                                 'icon' => 'fas fa-file-invoice-dollar',

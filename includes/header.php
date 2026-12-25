@@ -11,11 +11,30 @@ quick_load_start();
 // Super Admin → Online now: this company is using the software (online_presence_helper.php).
 require_once __DIR__ . '/online_presence_helper.php';
 if (isset($conn) && $conn instanceof mysqli) online_presence_touch($conn);
+// Live Support: the page opened during a session goes in its record (live_support_core.php).
+if (function_exists('ls_header_hook') && isset($conn) && $conn instanceof mysqli) ls_header_hook($conn);
 ?>
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
+<?php // Error Log: a JavaScript error on the page is sent to the Super Admin's Error Log (error_log_js.php). ?>
+<script>
+(function () {
+    var url = <?= json_encode(function_exists('app_path') ? app_path('error_log_js.php') : 'error_log_js.php'); ?>, sent = 0;
+    function send(msg, src, line, col) {
+        if (!msg || sent >= 10) return;
+        sent++;
+        var body = JSON.stringify({msg: String(msg).slice(0, 1000), src: String(src || '').slice(0, 300), line: line || 0, col: col || 0, page: location.pathname + location.search});
+        try { if (navigator.sendBeacon) navigator.sendBeacon(url, new Blob([body], {type: 'application/json'})); else fetch(url, {method: 'POST', body: body, credentials: 'same-origin', keepalive: true}); } catch (e) {}
+    }
+    window.addEventListener('error', function (e) {
+        if (e.target && e.target !== window && (e.target.src || e.target.href)) { send('Could not load ' + (e.target.src || e.target.href), e.target.src || e.target.href, 0, 0); return; }
+        send(e.message, e.filename, e.lineno, e.colno);
+    }, true);
+    window.addEventListener('unhandledrejection', function (e) { var r = e.reason; send('Unhandled promise: ' + (r && r.message ? r.message : r), '', 0, 0); });
+})();
+</script>
 
 <?php
 require_once __DIR__ . '/branding_helper.php';

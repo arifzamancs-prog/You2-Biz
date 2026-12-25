@@ -1,4 +1,8 @@
 <?php
+// Error Log: problems on every page are recorded (Super Admin → Error Log).
+require_once __DIR__ . '/error_log_helper.php';
+// Live Support: records what the support agent changes during a session (functions only, no work).
+require_once __DIR__ . '/live_support_core.php';
 
 function app_security_stop()
 {

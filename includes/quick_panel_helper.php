@@ -137,7 +137,9 @@ function quick_panel_date($value)
 function quick_panel_search($conn, $query)
 {
     // Bangla digits typed in the search box match the stored English digits.
-    $query = strtr(trim((string)$query), ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9']);
+    $query = strtr(trim((string)$query), ['০' => '0', '১' => '1', '২' => '2', '৩' => '3', '৪' => '4', '৫' => '5', '৬' => '6', '৭' => '7', '৮' => '8', '৯' => '9',
+        // A German keyboard types ß for the dash key (barcode 022-42 arrives as 022ß42).
+        'ß' => '-']);
     $query = mb_substr($query, 0, 60);
     if (mb_strlen($query) < 2) return [];
     $company_id = (int)($_SESSION['user_id'] ?? 0);

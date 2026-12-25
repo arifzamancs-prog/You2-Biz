@@ -195,7 +195,8 @@ if (
     .lead-followup-due { display: block; color: #d97706; font-size: 12px; font-weight: 600; margin-top: 5px; }
 </style>
 
-<?php if(!empty($_SESSION['admin_access']) && !empty($_SESSION['super_admin_backup'])){ ?>
+<?php // Live Support shows its own bar (assets/js/live_support.js) instead of this one. ?>
+<?php if(!empty($_SESSION['admin_access']) && !empty($_SESSION['super_admin_backup']) && empty($_SESSION['admin_access']['live_support'])){ ?>
 <div class="admin-access-banner" role="status">
     <i class="fas fa-user-shield mr-2"></i>Super Admin access: you are working as <strong><?= htmlspecialchars((string)$_SESSION['admin_access']['company_name']); ?></strong>.
     <a href="<?= htmlspecialchars(app_path('super_admin/end_admin_access.php')); ?>" class="btn btn-sm btn-dark ml-2"><i class="fas fa-sign-out-alt mr-1"></i>Return to Super Admin</a>

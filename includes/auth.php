@@ -415,7 +415,9 @@ function block_manager_restricted_actions()
 // Pages every staff account may open, whatever modules it was given.
 function manager_always_allowed_paths()
 {
-    return ['dashboard.php', 'profile/index.php', 'profile/change_password.php', 'staff/profile.php', 'staff/leave_application.php', 'help/video_tutorial.php', 'logout.php', 'quick_panel/api.php'];
+    return ['dashboard.php', 'profile/index.php', 'profile/change_password.php', 'staff/profile.php', 'staff/leave_application.php', 'help/video_tutorial.php', 'logout.php', 'quick_panel/api.php',
+        // Live Support: answering a request and ending the session work for every login.
+        'live_support/respond.php', 'live_support/end.php'];
 }
 
 // Staff accounts whose module permissions were never configured.
@@ -434,6 +436,8 @@ function manager_agent_allowed_paths()
         'staff/leave_application.php',
         'logout.php',
         'quick_panel/api.php',
+        'live_support/respond.php',
+        'live_support/end.php',
     ];
 }
 

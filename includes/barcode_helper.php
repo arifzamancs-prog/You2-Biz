@@ -170,6 +170,17 @@ function product_barcode_lookup_map($conn, $user_id, $products, $variant_map)
     return $map;
 }
 
+// The reader helper (assets/js/barcode_reader.js): gets the real code back when the keyboard is in
+// Bangla (Avro / Bijoy), Caps Lock is on or another layout is set. Loaded once per page.
+function barcode_reader_script_tag()
+{
+    static $done = false;
+    if ($done) return '';
+    $done = true;
+    $file = dirname(__DIR__) . '/assets/js/barcode_reader.js';
+    return '<script src="' . htmlspecialchars(app_path('assets/js/barcode_reader.js') . '?v=' . (int)@filemtime($file)) . '"></script>';
+}
+
 // The scan box shown above the product lines of the sales screen.
 // "+ Add New" beside the Product heading (Create Invoice, Purchase): opens the Add Product form in a
 // popup; '' without the Products permission.
@@ -206,7 +217,7 @@ function barcode_scan_input_html($after = '')
 // Works with the product lines of both apps (.product select, .qty, .variant-choice-input, #addRow).
 function barcode_scan_script($map)
 {
-    return '<script>
+    return barcode_reader_script_tag() . '<script>
 (function(){
     const barcodeMap = ' . json_encode($map, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_FORCE_OBJECT) . ';
     const input = document.getElementById("barcode-scan");
@@ -237,10 +248,18 @@ function barcode_scan_script($map)
         if(tries > 0) setTimeout(function(){ pickVariant(row, variant, tries - 1); }, 100);
     }
 
-    function addScanned(code){
-        code = String(code || "").trim().toUpperCase();
+    // raw: the text as it arrived; keys: the same scan from the physical keys (barcode_reader.js).
+    // The first likely form that is a known code wins (Avro / Bijoy / Caps Lock do not matter).
+    function addScanned(raw, keys){
+        const reader = window.BarcodeReader;
+        const tries = reader ? reader.candidates(raw, keys) : [String(raw || "").trim().toUpperCase()];
+        let code = tries.find(function(value){ return barcodeMap[value]; }) || (reader ? reader.normalize(keys || raw) : tries[0]) || "";
         if(!code) return;
         const hit = barcodeMap[code];
+        if(!hit && reader && reader.keyboardMessage(raw)){
+            say(false, ["No product found for barcode", code, "-", reader.keyboardMessage(raw)]);
+            return;
+        }
         const productId = hit ? String(hit[0]) : "";
         const variant = hit ? hit[1] : null;
         const serial = hit && hit[2] ? String(hit[2]) : "";
@@ -288,27 +307,37 @@ function barcode_scan_script($map)
         say(true, variant === null ? ["Added:", name, "Select the variant."] : (serial ? ["Added:", name, "SN", serial] : ["Added:", name]));
     }
 
+    const boxKeys = window.BarcodeReader ? new BarcodeReader.Recorder() : null;
     input.addEventListener("keydown", function(event){
-        if(event.key !== "Enter") return;
+        if(event.key !== "Enter"){
+            if(boxKeys){ if(input.value === "") boxKeys.reset(); boxKeys.add(event); }
+            return;
+        }
         event.preventDefault();
-        addScanned(input.value);
+        addScanned(input.value, boxKeys && boxKeys.text.length === input.value.length ? boxKeys.keys : "");
+        if(boxKeys) boxKeys.reset();
         input.value = "";
     });
 
     // A scanner types very fast and ends with Enter. When nothing else has the focus, a scan still lands here.
+    const pageKeys = window.BarcodeReader ? new BarcodeReader.Recorder() : null;
     let buffer = "", last = 0;
     document.addEventListener("keydown", function(event){
         const target = event.target;
         if(target === input || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable) return;
         const now = Date.now();
-        if(now - last > 60) buffer = "";
+        if(now - last > 60){ buffer = ""; if(pageKeys) pageKeys.reset(); }
         last = now;
         if(event.key === "Enter"){
+            const keys = pageKeys ? pageKeys.keys : "";
+            const known = (window.BarcodeReader ? BarcodeReader.candidates(buffer, keys) : [buffer.trim().toUpperCase()]).some(function(value){ return barcodeMap[value]; });
             // Short product Codes (e.g. "02") count when they are a known barcode.
-            if(buffer.length >= 3 || (buffer && barcodeMap[buffer.trim().toUpperCase()])){ event.preventDefault(); addScanned(buffer); }
+            if(buffer.length >= 3 || (buffer && known)){ event.preventDefault(); addScanned(buffer, keys); }
             buffer = "";
+            if(pageKeys) pageKeys.reset();
         }else if(event.key.length === 1){
             buffer += event.key;
+            if(pageKeys) pageKeys.add(event);
         }
     });
 })();
@@ -340,7 +369,7 @@ function barcode_test_panel_html($conn, $user_id)
     }
     $json = JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_FORCE_OBJECT;
 
-    return '<div id="barcode-test-result" class="alert shadow" role="status" aria-live="assertive" style="display:none;position:fixed;top:70px;right:20px;z-index:2000;width:420px;max-width:calc(100vw - 40px);cursor:pointer" title="Click to close"></div>
+    return barcode_reader_script_tag() . '<div id="barcode-test-result" class="alert shadow" role="status" aria-live="assertive" style="display:none;position:fixed;top:70px;right:20px;z-index:2000;width:420px;max-width:calc(100vw - 40px);cursor:pointer" title="Click to close"></div>
 <script>
 (function(){
     var map = ' . json_encode($map, $json) . ';
@@ -396,23 +425,28 @@ function barcode_test_panel_html($conn, $user_id)
 
     function test(raw, info){
         info = info || {};
-        var code = String(raw || "").trim();
+        var reader = window.BarcodeReader;
+        var tries = reader ? reader.candidates(raw, info.keys || "") : [String(raw || "").trim().toUpperCase()];
+        var code = tries.find(function(value){ return map[value]; }) || tries[0] || "";
         if(!code) return;
-        var reader = readerLine(code, info);
+        var bangla = reader && reader.hasForeign(raw);
+        var readerText = readerLine(code, info);
         var enterWarning = "The reader did not send Enter after the code: turn on its Enter (CR) suffix, or scans will not add products on the invoice.";
         var via = info.scanned ? "scan" : "typed";
         var hit = map[code.toUpperCase()];
         var product = hit ? names[String(hit[0])] : null;
         if(!hit || !product){
             beep(false);
-            var failLines = [reader];
+            var failLines = [readerText];
+            if(bangla) failLines.push(reader.keyboardMessage(raw));
             if(info.noEnter) failLines.push(enterWarning);
             failLines.push("No product has this barcode or Code, so it will not scan on the invoice.");
             show("danger", (info.scanned ? "\u2718 Reader works, barcode NOT found: " : "\u2718 Barcode NOT found: ") + code, failLines);
             addLog(false, code, "not found (" + via + ")");
             return;
         }
-        var lines = [reader];
+        var lines = [readerText];
+        if(bangla) lines.push("Keyboard not in English; corrected (" + String(raw).trim() + " \u2192 " + code + "). Keep the keyboard in English to be safe.");
         if(info.noEnter) lines.push(enterWarning);
         lines.push("Product: " + product.name + (product.code ? " (Code: " + product.code + ")" : ""));
         if(hit[1] === null) lines.push("Variant: picked on the invoice (this is the product label)");
@@ -444,25 +478,29 @@ function barcode_test_panel_html($conn, $user_id)
     // A reader types very fast (usually ending with Enter): caught anywhere on the page,
     // unless a box has the focus (that typing belongs to the box). Only a scan shows a result.
     var buffer = "", first = 0, last = 0, pageTimer = null;
+    var keys = window.BarcodeReader ? new BarcodeReader.Recorder() : null;
     document.addEventListener("keydown", function(event){
         var target = event.target;
         if(target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
         if(event.ctrlKey || event.altKey || event.metaKey) return;
         var now = Date.now();
-        if(now - last > 80){ buffer = ""; first = now; }
+        if(now - last > 80){ buffer = ""; first = now; if(keys) keys.reset(); }
         last = now;
         clearTimeout(pageTimer);
         if(event.key === "Enter"){
-            if(buffer.length >= 2){ event.preventDefault(); test(buffer, { scanned: true, ms: last - first }); }
+            if(buffer.length >= 2){ event.preventDefault(); test(buffer, { scanned: true, ms: last - first, keys: keys ? keys.keys : "" }); }
             buffer = "";
+            if(keys) keys.reset();
             return;
         }
         if(event.key && event.key.length === 1){
             buffer += event.key;
+            if(keys) keys.add(event);
             // No Enter after the code: test it once the fast typing stops.
             pageTimer = setTimeout(function(){
-                if(buffer.length >= 3){ test(buffer, { scanned: true, ms: last - first, noEnter: true }); }
+                if(buffer.length >= 3){ test(buffer, { scanned: true, ms: last - first, noEnter: true, keys: keys ? keys.keys : "" }); }
                 buffer = "";
+                if(keys) keys.reset();
             }, 350);
         }
     }, true);

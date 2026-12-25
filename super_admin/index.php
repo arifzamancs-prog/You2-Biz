@@ -2810,6 +2810,10 @@ document.addEventListener('DOMContentLoaded', function () {
                                         title="Open this company as its admin in this tab (no password). Return to Super Admin from the top bar.">
                                         <i class="fas fa-user-shield mr-1"></i> Admin Access
                                     </button>
+                                    <?php // Live Support: ask a logged-in user of this company to share their screen (assets/js/live_support_admin.js). ?>
+                                    <button type="button" class="btn btn-outline-primary btn-sm js-live-support" data-company="<?= (int)$row['id']; ?>" data-name="<?= htmlspecialchars($row['name']); ?>" title="Ask a logged-in user (admin or staff) to accept, then work on their pages together.">
+                                        <i class="fas fa-headset mr-1"></i> Live Support
+                                    </button>
                                 </div>
 
                                 <div class="delete-confirm-box alert alert-danger mt-2 mb-0 p-2" style="display:none;">
@@ -3208,6 +3212,10 @@ document.addEventListener("DOMContentLoaded", function(){
 });
 </script>
 ';
+
+// Live Support (company card button): settings for assets/js/live_support_admin.js.
+$page_script .= '<script>window.LS_ADMIN=' . json_encode(['url' => app_path('super_admin/live_support.php'), 'csrf' => $_SESSION['admin_access_csrf']], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
+    . '<script src="' . htmlspecialchars(app_path('assets/js/live_support_admin.js') . '?v=' . (int)@filemtime(__DIR__ . '/../assets/js/live_support_admin.js')) . '"></script>';
 
 require_once '../includes/footer.php';
 ?>

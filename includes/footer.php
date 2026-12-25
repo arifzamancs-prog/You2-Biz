@@ -509,6 +509,9 @@ $(function () {
 if (function_exists('online_presence_heartbeat_script') && (int)($_SESSION['user_id'] ?? 0) > 0 && empty($_SESSION['super_admin']) && empty($_SESSION['admin_access'])) {
     echo online_presence_heartbeat_script(app_path('quick_panel/api.php?action=ping'));
 }
+// Live Support: waits for a support request, or runs the session (live_support_helper.php).
+require_once __DIR__ . '/live_support_helper.php';
+echo ls_footer_script();
 ?>
 <script>
 // Number boxes (price, qty, amount...): turning the mouse wheel over a box being typed in
