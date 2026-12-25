@@ -29,7 +29,13 @@ if (function_exists('ls_header_hook') && isset($conn) && $conn instanceof mysqli
         try { if (navigator.sendBeacon) navigator.sendBeacon(url, new Blob([body], {type: 'application/json'})); else fetch(url, {method: 'POST', body: body, credentials: 'same-origin', keepalive: true}); } catch (e) {}
     }
     window.addEventListener('error', function (e) {
-        if (e.target && e.target !== window && (e.target.src || e.target.href)) { send('Could not load ' + (e.target.src || e.target.href), e.target.src || e.target.href, 0, 0); return; }
+        if (e.target && e.target !== window && (e.target.src || e.target.href)) {
+            var bad = e.target.src || e.target.href;
+            // An empty src (src="") points at the page itself: not a real missing file.
+            if (bad.split('#')[0] === location.href.split('#')[0]) return;
+            send('Could not load ' + bad, bad, 0, 0);
+            return;
+        }
         send(e.message, e.filename, e.lineno, e.colno);
     }, true);
     window.addEventListener('unhandledrejection', function (e) { var r = e.reason; send('Unhandled promise: ' + (r && r.message ? r.message : r), '', 0, 0); });

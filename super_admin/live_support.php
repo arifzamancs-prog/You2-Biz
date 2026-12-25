@@ -173,7 +173,8 @@ if ($action === 'join' && $is_post) {
     $_SESSION['user_name'] = (string)$company['name'];
     $_SESSION['avatar'] = !empty($company['avatar']) ? $company['avatar'] : 'you2biz.png';
     if (array_key_exists('fifo_enabled', $company)) $_SESSION['fifo_enabled'] = (int)$company['fifo_enabled'];
-    if ((int)$row['branch_id'] > 0) $_SESSION['selected_branch_id'] = (int)$row['branch_id'];
+    // The same branch as the user, "All Branches" (0) included.
+    if ((int)$row['branch_id'] >= 0) $_SESSION['selected_branch_id'] = (int)$row['branch_id'];
 
     header('Location: ' . $start);
     exit;

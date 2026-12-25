@@ -582,7 +582,7 @@ while ($stock_filter_used && ($stock_filter_row = mysqli_fetch_assoc($stock_filt
     <div class="modal-dialog modal-dialog-centered modal-lg" role="document">
         <div class="modal-content">
             <div class="modal-header"><h5 class="modal-title" id="stock-photo-preview-title">Product Photo</h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
-            <div class="modal-body text-center p-3"><img id="stock-photo-preview-image" src="" alt="" style="max-width:100%;max-height:70vh;object-fit:contain"></div>
+            <div class="modal-body text-center p-3"><img id="stock-photo-preview-image" alt="" style="max-width:100%;max-height:70vh;object-fit:contain"></div>
         </div>
     </div>
 </div>

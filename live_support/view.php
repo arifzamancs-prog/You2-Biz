@@ -42,7 +42,8 @@ if ($post) {
 clearstatcache(true, $file);
 $time = @filemtime($file);
 if ($time === false) exit('{"v":""}');
-$version = $time . '-' . filesize($file);
+// The picture's own fingerprint: any change (even one letter in the same second) is a new version.
+$version = (string)md5_file($file);
 if ((string)($in['v'] ?? '') === $version) exit(json_encode(['v' => $version, 'same' => 1]));
 $data = json_decode((string)@file_get_contents($file), true) ?: [];
 $data['v'] = $version;

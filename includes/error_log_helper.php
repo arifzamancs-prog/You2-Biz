@@ -73,6 +73,8 @@ function el_count(array $entry, $log_path)
         $data['total'][$type] = (int)($data['total'][$type] ?? 0) + 1;
         $key = el_group_key($entry);
         if (isset($data['keys'][$key]) || count($data['keys'] ?? []) < EL_MAX_KEYS) {
+            // A problem seen for the first time today: one more different problem of its type.
+            if (!isset($data['keys'][$key])) $data['groups'][$type] = (int)($data['groups'][$type] ?? 0) + 1;
             $data['keys'][$key] = (int)($data['keys'][$key] ?? 0) + 1;
             if ($data['keys'][$key] > EL_MAX_SAME) $write = false;
         }
@@ -176,12 +178,14 @@ function el_days()
     return $days;
 }
 
-// Today's fatal + error count (the red badge on the Super Admin menu): the small counter file only.
+// Today's different fatal + error problems (the red badge on the Super Admin menu; the same problem
+// happening again does not raise it): the small counter file only.
 function el_today_problem_count()
 {
     if (!is_file(el_stats_file())) return 0;
-    $total = el_stats()['total'];
-    return (int)($total['fatal'] ?? 0) + (int)($total['error'] ?? 0);
+    $stats = el_stats();
+    $count = isset($stats['groups']) ? $stats['groups'] : $stats['total']; // older counter files: times
+    return (int)($count['fatal'] ?? 0) + (int)($count['error'] ?? 0);
 }
 
 // PHP warnings and errors (not notices / deprecations; not ones silenced with @).

@@ -33,10 +33,15 @@ $q = trim((string)($_GET['q'] ?? ''));
 
 $entries = el_read($date);
 $counts = array_fill_keys(array_keys($types), 0);
-foreach ($entries as $entry) if (isset($counts[$entry['type'] ?? ''])) $counts[$entry['type']]++;
-// The counter file also has the times that were only counted (over the daily limits).
+// Top buttons: how many DIFFERENT problems of each type (how many times each one happened is in
+// the Times column).
+$seen_groups = [];
+foreach ($entries as $entry) {
+    $t = (string)($entry['type'] ?? '');
+    if (isset($counts[$t]) && !isset($seen_groups[el_group_key($entry)])) { $seen_groups[el_group_key($entry)] = true; $counts[$t]++; }
+}
 $stats = el_stats($date);
-foreach ($counts as $t => $n) $counts[$t] = max($n, (int)($stats['total'][$t] ?? 0));
+foreach ($counts as $t => $n) $counts[$t] = max($n, (int)($stats['groups'][$t] ?? 0));
 
 // The same problem (type, message, place) once, with how many times and the companies / pages.
 $groups = [];

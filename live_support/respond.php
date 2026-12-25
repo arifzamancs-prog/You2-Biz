@@ -45,7 +45,8 @@ if ($answer === 'reject') {
 }
 
 // Accept: the agent works in the branch the user is in now.
-$branch_id = (int)($_SESSION['selected_branch_id'] ?? 0);
+// 0 = All Branches; -1 = none chosen (the login's own branch).
+$branch_id = array_key_exists('selected_branch_id', $_SESSION) ? max(0, (int)$_SESSION['selected_branch_id']) : -1;
 $stmt = mysqli_prepare($conn, "UPDATE live_support_sessions SET status='active', answered_at=NOW(), client_ip=?, branch_id=? WHERE id=? AND status='requested'");
 mysqli_stmt_bind_param($stmt, 'sii', $ip, $branch_id, $id);
 mysqli_stmt_execute($stmt);

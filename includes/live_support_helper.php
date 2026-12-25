@@ -94,6 +94,9 @@ function ls_session_cfg(array $live)
         // The client only ever sees "Live Support"; the agent sees whom they are helping.
         'other' => $side === 'agent' ? (string)($live['target_name'] ?? 'User') : 'Live Support',
         'company' => $side === 'agent' ? (string)($live['company_name'] ?? '') : '',
+        // The branch this page works in (0 = All Branches, -1 = the login's own fixed branch): the
+        // agent always follows the user's branch, so both see the same stock and figures.
+        'br' => array_key_exists('selected_branch_id', $_SESSION) ? max(0, (int)$_SESSION['selected_branch_id']) : -1,
     ];
 }
 

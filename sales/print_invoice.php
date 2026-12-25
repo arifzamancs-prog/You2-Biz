@@ -1348,6 +1348,11 @@ td{
     text-align:center;
 }
 
+/* Shared invoice link: "Digitally Signed" with a tick, just above the Authorized Signature line. */
+.signature-line{position:relative}
+.digital-sign{position:absolute;left:0;right:0;bottom:100%;margin-bottom:7px;display:flex;align-items:center;justify-content:center;gap:6px;color:#15803d;font-weight:700;font-size:14px;letter-spacing:.2px}
+.digital-sign-tick{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#16a34a;color:#fff;font-size:12px;line-height:1;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+
 /* Default place of the foot block (Move Objects shifts the parts from here): signatures about
    15 mm and the thank-you note 8 mm above the foot of the sheet. */
 .signatures{margin-bottom:calc(28px + 6.1mm)}
@@ -1696,7 +1701,7 @@ window.addEventListener('load', function () {
     <div class="print-end">
     <section class="signatures">
         <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign1'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sign1'); ?>>Customer Signature</div>
-        <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign2'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sign2'); ?>>Authorized Signature</div>
+        <div class="signature-line"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'sign2'); ?><?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sign2'); ?>><?php if(defined('INVOICE_PUBLIC_VIEW')){ // The invoice opened from its shared link: signed by the company. ?><span class="digital-sign"><span class="digital-sign-tick">&#10004;</span>Digitally Signed</span><?php } ?>Authorized Signature</div>
     </section>
 
     <?= print_promo_html($conn); ?>

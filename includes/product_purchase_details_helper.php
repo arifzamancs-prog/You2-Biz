@@ -6,6 +6,10 @@
  * Switch off = the product's details are removed.
  */
 
+// normalize_company_type(): also on public pages (a shared invoice link has no login, so auth.php
+// and the company settings were not loaded there).
+require_once __DIR__ . '/company_settings_helper.php';
+
 // Only Inventory & Sales (Stock Product) companies have Purchase Details (not Fashion Retail,
 // Restaurant…). Elsewhere the switch, fields and list lines are not shown and nothing is saved.
 function product_purchase_details_enabled()

@@ -187,6 +187,9 @@
             clicks.push(s);
         }, true);
         document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') tick(); });
+        // The agent sees the user's screen from the start (what they type or scan); it can be closed,
+        // and stays closed on the next pages until opened again.
+        if (agent) { try { if (sessionStorage.getItem('ls-view-' + S.id) !== '0') viewOpen(); } catch (e) { viewOpen(); } }
         tick();
     }
 
@@ -202,7 +205,7 @@
             pointer = spot(target, mouse.x, mouse.y);
         }
         var body = {s: S.id, side: S.side, t: S.t, visible: visible ? 1 : 0, state: {
-            url: here(), title: document.title.replace(/\s*[|\-–]\s*You2.*$/i, ''), ptr: pointer, sy: scrollRatio(), lv: VIEW.open ? 1 : 0,
+            url: here(), title: document.title.replace(/\s*[|\-–]\s*You2.*$/i, ''), ptr: pointer, sy: scrollRatio(), lv: VIEW.open ? 1 : 0, br: S.br === undefined ? -1 : S.br,
             clicks: clicks.map(function (c) { return {n: c.n, p: c.p, x: c.x, y: c.y}; })
         }};
         if (S.side === 'client') lvTick();
@@ -322,9 +325,10 @@
     // Agent's side: "User's screen" opens a panel with that picture, refreshed every second.
     // It is shown in a sandboxed frame (no scripts run there) and scaled to fit the panel.
     var VIEW = {open: false, panel: null, frame: null, version: '', head: null, hh: '', data: null, timer: null, got: 0};
-    function viewToggle() { VIEW.open ? viewClose() : viewOpen(); }
-    function viewOpen() {
+    function viewToggle() { VIEW.open ? viewClose(true) : viewOpen(true); }
+    function viewOpen(byUser) {
         VIEW.open = true;
+        if (byUser === true) { try { sessionStorage.removeItem('ls-view-' + S.id); } catch (e) {} }
         if (!VIEW.panel) {
             VIEW.panel = el('div', 'ls-ui ls-view',
                 '<div class="ls-view-head"><i class="fas fa-desktop"></i><strong>' + esc(S.other) + '\'s screen</strong><span class="ls-view-state">connecting…</span>'
@@ -332,15 +336,16 @@
                 + '<div class="ls-view-body"><iframe sandbox="allow-same-origin" title="User\'s screen"></iframe></div>');
             document.body.appendChild(VIEW.panel);
             VIEW.frame = VIEW.panel.querySelector('iframe');
-            VIEW.panel.querySelector('.ls-view-x').onclick = viewClose;
+            VIEW.panel.querySelector('.ls-view-x').onclick = function () { viewClose(true); };
             VIEW.panel.querySelector('.ls-view-big').onclick = function () { VIEW.panel.classList.toggle('ls-view-max'); viewFit(); };
             window.addEventListener('resize', viewFit);
         }
         VIEW.panel.style.display = 'flex';
         viewPoll();
     }
-    function viewClose() {
+    function viewClose(byUser) {
         VIEW.open = false;
+        if (byUser === true) { try { sessionStorage.setItem('ls-view-' + S.id, '0'); } catch (e) {} }
         clearTimeout(VIEW.timer);
         if (VIEW.panel) VIEW.panel.style.display = 'none';
     }
@@ -403,6 +408,18 @@
         var other = d.other, name = S.side === 'agent' ? S.other : 'Live Support', me = d.me || {nav: 0, scr: 0};
         // The agent watches this page (Live View): send its picture while they do.
         if (S.side === 'client') lvWanted(!!(other && other.lv && d.age !== null && d.age <= 8));
+        // The agent works in the user's branch: when the user changes it, the agent's page follows.
+        if (S.side === 'agent' && other && d.age !== null && d.age <= 8 && other.br >= 0 && S.br !== other.br && !navigating) {
+            navigating = true;
+            where.textContent = '· switching to ' + name + '\'s branch…';
+            var bf = el('form');
+            bf.method = 'post';
+            bf.action = base + '../branch_context.php';
+            bf.innerHTML = '<input type="hidden" name="branch_id" value="' + other.br + '"><input type="hidden" name="return_to" value="' + esc(here()) + '">';
+            document.body.appendChild(bf);
+            bf.submit();
+            return;
+        }
         ptr.style.display = 'none';
         edge.style.display = 'none';
         if (d.alive !== null && d.alive > 20) { where.textContent = '· connection lost, waiting…'; return; }
