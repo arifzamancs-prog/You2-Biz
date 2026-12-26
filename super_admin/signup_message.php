@@ -78,6 +78,7 @@ require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 ?>
 
+<link rel="stylesheet" href="<?= htmlspecialchars(app_path('assets/css/compact_settings.css') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/css/compact_settings.css')); ?>">
 <div class="card">
     <div class="card-header">
         <h3 class="card-title">
@@ -86,22 +87,23 @@ require_once '../includes/sidebar.php';
         </h3>
     </div>
 
-    <div class="card-body">
+    <div class="card-body compact-settings">
         <?php if($message){ ?>
             <div class="alert alert-<?= htmlspecialchars($message_type); ?>">
                 <?= htmlspecialchars($message); ?>
             </div>
         <?php } ?>
 
-        <form method="post">
-            <div class="row">
+        <form method="post" data-ajax-save>
+            <div class="row cs-grid">
                 <div class="col-md-6">
                     <div class="card">
                         <div class="card-header">
                             <h3 class="card-title">Signup Email</h3>
                         </div>
                         <div class="card-body">
-                            <div class="form-group">
+                            <div class="row">
+                            <div class="form-group col-md-4">
                                 <label>Status</label>
                                 <select name="email_status" class="form-control">
                                     <option value="active" <?= ($settings['email_status'] ?? 'active') === 'active' ? 'selected' : ''; ?>>Active</option>
@@ -109,7 +111,7 @@ require_once '../includes/sidebar.php';
                                 </select>
                             </div>
 
-                            <div class="form-group">
+                            <div class="form-group col-md-8">
                                 <label>Email Subject</label>
                                 <input
                                     type="text"
@@ -117,14 +119,16 @@ require_once '../includes/sidebar.php';
                                     class="form-control"
                                     value="<?= htmlspecialchars($settings['email_subject'] ?? ''); ?>">
                             </div>
+                            </div>
 
                             <div class="form-group">
                                 <label>Email Message</label>
                                 <textarea
                                     name="email_message"
                                     class="form-control"
-                                    rows="10"><?= htmlspecialchars($settings['email_message'] ?? ''); ?></textarea>
+                                    rows="7"><?= htmlspecialchars($settings['email_message'] ?? ''); ?></textarea>
                             </div>
+                            <div class="settings-foot"><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                         </div>
                     </div>
                 </div>
@@ -148,22 +152,22 @@ require_once '../includes/sidebar.php';
                                 <textarea
                                     name="sms_message"
                                     class="form-control"
-                                    rows="12"><?= htmlspecialchars($sms_message_display); ?></textarea>
+                                    rows="8"><?= htmlspecialchars($sms_message_display); ?></textarea>
                             </div>
 
-                            <div class="alert alert-light border">
-                                Placeholders:
+                            <div class="settings-foot"><div class="alert alert-light border settings-ph">Placeholders:
                                 <code>{name}</code>,
                                 <code>{email}</code>,
                                 <code>{phone}</code>,
                                 <code>{verification_link}</code>,
-                                <code>{login_link}</code>
-                            </div>
+                                <code>{login_link}</code></div><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                         </div>
                     </div>
                 </div>
             </div>
 
+            <div class="row cs-grid">
+            <div class="col-lg-6">
             <div class="card">
                 <div class="card-header">
                     <h3 class="card-title">New Signup Alert to Super Admin</h3>
@@ -207,11 +211,10 @@ require_once '../includes/sidebar.php';
                         <textarea
                             name="admin_alert_message"
                             class="form-control"
-                            rows="8"><?= htmlspecialchars($settings['admin_alert_message'] ?? ''); ?></textarea>
+                            rows="5"><?= htmlspecialchars($settings['admin_alert_message'] ?? ''); ?></textarea>
                     </div>
 
-                    <div class="alert alert-light border mb-0">
-                        This email will be sent to the configured alert email after a new company signup.
+                    <div class="settings-foot"><div class="alert alert-light border settings-ph">This email will be sent to the configured alert email after a new company signup.
                         Placeholders:
                         <code>{name}</code>,
                         <code>{email}</code>,
@@ -223,11 +226,11 @@ require_once '../includes/sidebar.php';
                         <code>{registration_host}</code>,
                         <code>{registration_url}</code>,
                         <code>{login_link}</code>,
-                        <code>{user_agent}</code>
-                    </div>
+                        <code>{user_agent}</code></div><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                 </div>
             </div>
-
+            </div>
+            <div class="col-lg-6">
             <div class="card">
                 <div class="card-header">
                     <h3 class="card-title">Trial Warning Email</h3>
@@ -261,11 +264,10 @@ require_once '../includes/sidebar.php';
                         <textarea
                             name="trial_warning_email_message"
                             class="form-control"
-                            rows="8"><?= htmlspecialchars($settings['trial_warning_email_message'] ?? ''); ?></textarea>
+                            rows="5"><?= htmlspecialchars($settings['trial_warning_email_message'] ?? ''); ?></textarea>
                     </div>
 
-                    <div class="alert alert-light border mb-0">
-                        This email will be sent once when a trial company does not login for 7 consecutive days.
+                    <div class="settings-foot"><div class="alert alert-light border settings-ph">This email will be sent once when a trial company does not login for 7 consecutive days.
                         Placeholders:
                         <code>{name}</code>,
                         <code>{email}</code>,
@@ -273,11 +275,11 @@ require_once '../includes/sidebar.php';
                         <code>{expires_at}</code>,
                         <code>{days_left}</code>,
                         <code>{login_link}</code>,
-                        <code>{customer_service}</code>
-                    </div>
+                        <code>{customer_service}</code></div><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                 </div>
             </div>
-
+            </div>
+            <div class="col-lg-6">
             <div class="card">
                 <div class="card-header">
                     <h3 class="card-title">Plan activation request Email to Admin</h3>
@@ -311,11 +313,10 @@ require_once '../includes/sidebar.php';
                         <textarea
                             name="pricing_request_admin_email_message"
                             class="form-control"
-                            rows="8"><?= htmlspecialchars($settings['pricing_request_admin_email_message'] ?? ''); ?></textarea>
+                            rows="5"><?= htmlspecialchars($settings['pricing_request_admin_email_message'] ?? ''); ?></textarea>
                     </div>
 
-                    <div class="alert alert-light border mb-0">
-                        Placeholders:
+                    <div class="settings-foot"><div class="alert alert-light border settings-ph">Placeholders:
                         <code>{admin_name}</code>,
                         <code>{admin_email}</code>,
                         <code>{admin_phone}</code>,
@@ -323,11 +324,11 @@ require_once '../includes/sidebar.php';
                         <code>{software_price}</code>,
                         <code>{monthly_service_charge}</code>,
                         <code>{hosting_title}</code>,
-                        <code>{pricing_link}</code>
-                    </div>
+                        <code>{pricing_link}</code></div><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                 </div>
             </div>
-
+            </div>
+            <div class="col-lg-6">
             <div class="card">
                 <div class="card-header">
                     <h3 class="card-title">Pricing Request Email to Super Admin</h3>
@@ -361,11 +362,10 @@ require_once '../includes/sidebar.php';
                         <textarea
                             name="pricing_request_super_admin_email_message"
                             class="form-control"
-                            rows="8"><?= htmlspecialchars($settings['pricing_request_super_admin_email_message'] ?? ''); ?></textarea>
+                            rows="5"><?= htmlspecialchars($settings['pricing_request_super_admin_email_message'] ?? ''); ?></textarea>
                     </div>
 
-                    <div class="alert alert-light border mb-0">
-                        Placeholders:
+                    <div class="settings-foot"><div class="alert alert-light border settings-ph">Placeholders:
                         <code>{admin_name}</code>,
                         <code>{admin_email}</code>,
                         <code>{admin_phone}</code>,
@@ -373,11 +373,11 @@ require_once '../includes/sidebar.php';
                         <code>{software_price}</code>,
                         <code>{monthly_service_charge}</code>,
                         <code>{hosting_title}</code>,
-                        <code>{pricing_link}</code>
-                    </div>
+                        <code>{pricing_link}</code></div><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                 </div>
             </div>
-
+            </div>
+            <div class="col-lg-12">
             <div class="card">
                 <div class="card-header">
                     <h3 class="card-title">Support Token Email to Super Admin</h3>
@@ -411,28 +411,26 @@ require_once '../includes/sidebar.php';
                         <textarea
                             name="support_token_super_admin_email_message"
                             class="form-control"
-                            rows="8"><?= htmlspecialchars($settings['support_token_super_admin_email_message'] ?? ''); ?></textarea>
+                            rows="5"><?= htmlspecialchars($settings['support_token_super_admin_email_message'] ?? ''); ?></textarea>
                     </div>
 
-                    <div class="alert alert-light border mb-0">
-                        Placeholders:
+                    <div class="settings-foot"><div class="alert alert-light border settings-ph">Placeholders:
                         <code>{ticket_token}</code>,
                         <code>{company_name}</code>,
                         <code>{admin_name}</code>,
                         <code>{admin_email}</code>,
                         <code>{subject}</code>,
                         <code>{message}</code>,
-                        <code>{support_link}</code>
-                    </div>
+                        <code>{support_link}</code></div><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                 </div>
             </div>
+            </div>
+            </div>
 
-            <button type="submit" class="btn btn-primary">
-                <i class="fas fa-save"></i>
-                Save Settings
-            </button>
         </form>
     </div>
 </div>
 
+<?php // Save without a page reload. ?>
+<?php $page_script = ($page_script ?? '') . '<script src="' . htmlspecialchars(app_path('assets/js/settings_form_ajax.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/settings_form_ajax.js')) . '"></script>'; ?>
 <?php require_once '../includes/footer.php'; ?>

@@ -227,6 +227,7 @@ require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 ?>
 
+<link rel="stylesheet" href="<?= htmlspecialchars(app_path('assets/css/compact_settings.css') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/css/compact_settings.css')); ?>">
 <div class="card">
     <div class="card-header">
         <h3 class="card-title">
@@ -235,14 +236,14 @@ require_once '../includes/sidebar.php';
         </h3>
     </div>
 
-    <div class="card-body">
+    <div class="card-body compact-settings">
         <?php if($message){ ?>
             <div class="alert alert-<?= htmlspecialchars($message_type); ?>">
                 <?= htmlspecialchars($message); ?>
             </div>
         <?php } ?>
 
-        <form method="post" enctype="multipart/form-data">
+        <form method="post" enctype="multipart/form-data" data-ajax-save>
             <input type="hidden" name="action" value="save_settings">
             <div class="row">
                 <div class="col-md-6">
@@ -251,7 +252,9 @@ require_once '../includes/sidebar.php';
                             <h3 class="card-title">Login/Register Branding</h3>
                         </div>
                         <div class="card-body">
-                            <div class="form-group">
+                            <div class="row">
+                            <div class="col-sm-6">
+                            <div class="form-group mb-0">
                                 <label>Login/Register Logo</label>
                                 <input type="file" name="site_logo_file" id="site_logo_file" class="form-control-file" accept=".png,.jpg,.jpeg,.webp">
                                 <small class="form-text text-muted">This logo will appear on login and registration pages. Recommended square image.</small>
@@ -263,7 +266,8 @@ require_once '../includes/sidebar.php';
                                         style="background:#f8fafc;border:1px solid #dbe4f0;border-radius:10px;max-height:64px;max-width:64px;object-fit:contain;padding:6px;">
                                 </div>
                             </div>
-
+                            </div>
+                            <div class="col-sm-6">
                             <div class="form-group mb-0">
                                 <label>Site Favicon</label>
                                 <input type="file" name="site_favicon_file" id="site_favicon_file" class="form-control-file" accept=".png,.jpg,.jpeg,.webp,.ico">
@@ -276,30 +280,9 @@ require_once '../includes/sidebar.php';
                                         style="background:#f8fafc;border:1px solid #dbe4f0;border-radius:10px;height:40px;object-fit:contain;padding:6px;width:40px;">
                                 </div>
                             </div>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-header">
-                            <h3 class="card-title">Bill Receive QR Code</h3>
-                        </div>
-                        <div class="card-body">
-                            <div class="form-group mb-0">
-                                <label>Upload QR Code</label>
-                                <input type="file" name="bill_receive_qr_file" id="bill_receive_qr_file" class="form-control-file" accept=".png,.jpg,.jpeg,.webp">
-                                <small class="form-text text-muted">Upload the QR code customers will use to pay a bill. PNG, JPG, JPEG or WEBP; maximum 2MB.</small>
-                                <div class="mt-3">
-                                    <?php $bill_receive_qr_url = branding_file_url($settings['bill_receive_qr_file'] ?? '', ''); ?>
-                                    <img
-                                        id="bill_receive_qr_preview"
-                                        src="<?= htmlspecialchars($bill_receive_qr_url); ?>"
-                                        alt="Bill receive QR code preview"
-                                        style="<?= $bill_receive_qr_url !== '' ? '' : 'display:none;'; ?>background:#fff;border:1px solid #dbe4f0;border-radius:10px;height:260px;width:260px;max-width:100%;object-fit:contain;padding:10px;">
-                                    <div id="bill_receive_qr_empty" class="text-muted border rounded p-3 text-center" style="<?= $bill_receive_qr_url !== '' ? 'display:none;' : ''; ?>max-width:260px;">
-                                        No bill receive QR code uploaded.
-                                    </div>
-                                </div>
                             </div>
+                            </div>
+                            <div class="settings-foot"><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                         </div>
                     </div>
 
@@ -349,6 +332,7 @@ require_once '../includes/sidebar.php';
                                 <label>From Name</label>
                                 <input type="text" name="smtp_from_name" class="form-control" value="<?= htmlspecialchars($settings['smtp_from_name'] ?? ''); ?>">
                             </div>
+                            <div class="settings-foot"><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                         </div>
                     </div>
                 </div>
@@ -444,21 +428,40 @@ require_once '../includes/sidebar.php';
                                 </div>
                             </div>
 
-                            <div class="alert alert-light border mb-0">
-                                Signup SMS and Marketing SMS will use this system SMS gateway configuration.
+                            <div class="settings-foot"><div class="alert alert-light border settings-ph">Signup SMS and Marketing SMS will use this system SMS gateway configuration.</div><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-header">
+                            <h3 class="card-title">Bill Receive QR Code</h3>
+                        </div>
+                        <div class="card-body">
+                            <div class="form-group mb-0">
+                                <label>Upload QR Code</label>
+                                <input type="file" name="bill_receive_qr_file" id="bill_receive_qr_file" class="form-control-file" accept=".png,.jpg,.jpeg,.webp">
+                                <small class="form-text text-muted">Upload the QR code customers will use to pay a bill. PNG, JPG, JPEG or WEBP; maximum 2MB.</small>
+                                <div class="mt-2">
+                                    <?php $bill_receive_qr_url = branding_file_url($settings['bill_receive_qr_file'] ?? '', ''); ?>
+                                    <img
+                                        id="bill_receive_qr_preview"
+                                        src="<?= htmlspecialchars($bill_receive_qr_url); ?>"
+                                        alt="Bill receive QR code preview"
+                                        style="<?= $bill_receive_qr_url !== '' ? '' : 'display:none;'; ?>background:#fff;border:1px solid #dbe4f0;border-radius:10px;height:150px;width:150px;max-width:100%;object-fit:contain;padding:10px;">
+                                    <div id="bill_receive_qr_empty" class="text-muted border rounded p-3 text-center" style="<?= $bill_receive_qr_url !== '' ? 'display:none;' : ''; ?>max-width:150px;">
+                                        No bill receive QR code uploaded.
+                                    </div>
+                                </div>
                             </div>
+                            <div class="settings-foot"><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <button type="submit" class="btn btn-primary">
-                <i class="fas fa-save"></i>
-                Save Settings
-            </button>
         </form>
 
-        <div class="row mt-4">
+        <div class="row mt-1">
             <div class="col-md-6">
                 <div class="card border-info">
                     <div class="card-header">
@@ -704,4 +707,6 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 
+<?php // Save without a page reload. ?>
+<?php $page_script = ($page_script ?? '') . '<script src="' . htmlspecialchars(app_path('assets/js/settings_form_ajax.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/settings_form_ajax.js')) . '"></script>'; ?>
 <?php require_once '../includes/footer.php'; ?>

@@ -28,6 +28,35 @@ You2 Biz &copy; <?= date('Y'); ?>
 <script src="<?= htmlspecialchars(($app_root_path === '' ? '' : $app_root_path) . '/adminlte/plugins/datatables-responsive/js/dataTables.responsive.min.js'); ?>"></script>
 
 <script src="<?= htmlspecialchars(($app_root_path === '' ? '' : $app_root_path) . '/adminlte/plugins/datatables-responsive/js/responsive.bootstrap4.min.js'); ?>"></script>
+<script>
+// An empty table's "nothing here" row is one cell across all columns (colspan). DataTables cannot
+// use such a row ("Cannot set properties of undefined (setting '_DT_CellIndex')"): it is taken
+// out before the table starts and its text is shown as the table's own empty message.
+(function ($) {
+    if (!$ || !$.fn || !$.fn.dataTable) return;
+    var original = $.fn.dataTable;
+    var wrapped = function (options) {
+        this.each(function () {
+            if (this.tagName !== 'TABLE' || original.isDataTable(this)) return;
+            var body = this.tBodies[0];
+            if (!body || body.rows.length !== 1) return;
+            var row = body.rows[0];
+            if (row.cells.length !== 1 || row.cells[0].colSpan <= 1) return;
+            var text = (row.cells[0].textContent || '').trim();
+            body.removeChild(row);
+            if (text && (!options || typeof options === 'object')) {
+                options = options || {};
+                options.language = $.extend({}, options.language || {});
+                if (!options.language.emptyTable) options.language.emptyTable = text;
+            }
+        });
+        return original.apply(this, options === undefined ? arguments : [options].concat([].slice.call(arguments, 1)));
+    };
+    $.extend(wrapped, original);
+    wrapped.prototype = original.prototype;
+    $.fn.dataTable = wrapped;
+})(window.jQuery);
+</script>
 
 <!-- Select2 -->
 <script src="<?= htmlspecialchars(($app_root_path === '' ? '' : $app_root_path) . '/adminlte/plugins/select2/js/select2.full.min.js'); ?>"></script>
