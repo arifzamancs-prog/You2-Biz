@@ -9,6 +9,7 @@ require_once '../includes/customer_helper.php';
 $user_id = $_SESSION['user_id'];
 ensure_contact_code_columns($conn);
 ensure_customer_note_column($conn);
+ensure_customer_company_columns($conn);
 contact_code_fill_missing($conn, 'customer', $user_id);
 
 $id = isset($_GET['id'])
@@ -61,10 +62,11 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     ($_POST['status'] ?? '') === 'inactive' ? 'inactive' : 'active';
     $customer_code = trim((string)($_POST['customer_code'] ?? ''));
     $customer_note = customer_note_from_post();
+    [$company_name, $tnt_no] = customer_company_from_post();
     $duplicate_message = '';
 
     // A failed update keeps what was typed.
-    $customer = array_merge($customer, compact('customer_name', 'phone', 'email', 'address', 'status', 'customer_note'));
+    $customer = array_merge($customer, compact('customer_name', 'company_name', 'phone', 'tnt_no', 'email', 'address', 'status', 'customer_note'));
 
     if(($message = contact_code_error($conn, 'customer', $user_id, $customer_code, $id)) !== ''){
     }elseif(
@@ -84,7 +86,9 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
                 email=?,
                 address=?,
                 customer_note=?,
-                status=?
+                status=?,
+                company_name=?,
+                tnt_no=?
             WHERE id=?
             AND user_id=?";
 
@@ -96,10 +100,11 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     $customer_note_value = $customer_note !== '' ? $customer_note : null;
     // No phone is saved as NULL: the phone must be unique per company, and many customers have none.
     $phone_value = $phone !== '' ? $phone : null;
-
+    $company_name_value = $company_name !== '' ? $company_name : null;
+    $tnt_no_value = $tnt_no !== '' ? $tnt_no : null;
     mysqli_stmt_bind_param(
         $stmt,
-        "sssssssii",
+        "sssssssssii",
         $customer_code,
         $customer_name,
         $phone_value,
@@ -107,6 +112,8 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         $address,
         $customer_note_value,
         $status,
+        $company_name_value,
+        $tnt_no_value,
         $id,
         $user_id
     );
@@ -154,18 +161,25 @@ require_once '../includes/sidebar.php';
 
             <div class="row">
 
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <?= contact_code_field_html('customer', $_POST['customer_code'] ?? ($customer['customer_code'] ?? ''), contact_code_list($conn, 'customer', $user_id, $id)); ?>
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-4">
                     <div class="form-group">
                         <label>Customer Name</label>
                         <input type="text" name="customer_name" class="form-control" value="<?= htmlspecialchars($customer['customer_name']); ?>" required>
                     </div>
                 </div>
 
-                <div class="col-md-3">
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Company Name <small class="text-muted">(Optional)</small></label>
+                        <input type="text" name="company_name" class="form-control" maxlength="150" value="<?= htmlspecialchars((string)($customer['company_name'] ?? '')); ?>">
+                    </div>
+                </div>
+
+                <div class="col-md-2">
                     <div class="form-group">
                         <label>Status</label>
                         <select name="status" class="form-control">
@@ -175,10 +189,17 @@ require_once '../includes/sidebar.php';
                     </div>
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-3">
                     <div class="form-group">
                         <label>Phone</label>
                         <input type="text" name="phone" class="form-control" value="<?= htmlspecialchars((string)$customer['phone']); ?>">
+                    </div>
+                </div>
+
+                <div class="col-md-3">
+                    <div class="form-group">
+                        <label>T&amp;T No. <small class="text-muted">(Optional)</small></label>
+                        <input type="text" name="tnt_no" class="form-control" maxlength="40" value="<?= htmlspecialchars((string)($customer['tnt_no'] ?? '')); ?>">
                     </div>
                 </div>
 

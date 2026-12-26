@@ -1144,7 +1144,9 @@ $dashboard_cards = [
     ['key' => 'today_purchases', 'href' => 'purchases/index.php', 'color' => 'warning', 'icon' => 'fas fa-shopping-basket', 'label' => "Today's Purchases", 'value' => 'BDT ' . number_format($total_purchases)],
 ];
 if ($dashboard_stock_cards) {
-    $dashboard_cards[] = ['key' => 'customer_due', 'href' => 'reports/customer_due_report.php', 'color' => 'primary', 'icon' => 'fas fa-hand-holding-usd', 'label' => 'Customer Due', 'value' => 'BDT ' . number_format($customer_due), 'row' => 'bottom'];
+    // Customer Due card: opens the Previous Due page, whose Customer Due list has the same figures
+    // (reports/customer_due_report.php is switched off).
+    $dashboard_cards[] = ['key' => 'customer_due', 'href' => (is_agent_user() ? 'sales/invoice_list.php' : 'sales/opening_due_entry.php'), 'color' => 'primary', 'icon' => 'fas fa-hand-holding-usd', 'label' => 'Customer Due', 'value' => 'BDT ' . number_format($customer_due), 'row' => 'bottom'];
     $dashboard_cards[] = ['key' => 'supplier_due', 'href' => 'suppliers/supplier_payment.php', 'color' => 'danger', 'icon' => 'fas fa-truck-loading', 'label' => supplier_display_text('Supplier Due'), 'value' => 'BDT ' . number_format($supplier_due), 'row' => 'bottom'];
     $dashboard_cards[] = ['key' => 'low_stock', 'href' => 'reports/stock_alert_report.php', 'color' => 'warning', 'icon' => 'fas fa-exclamation-triangle', 'label' => 'Low Stock', 'value' => (int)$low_stock . ' Products', 'row' => 'bottom'];
     $dashboard_cards[] = ['key' => 'customers_products', 'href' => 'products/index.php', 'color' => 'success', 'icon' => 'fas fa-boxes', 'label' => 'Products', 'value' => (int)$total_products . ' Items / Qty: ' . dashboard_qty_text($total_stock_qty), 'value_html' => dashboard_products_value_html($total_products, $total_stock_qty), 'row' => 'bottom'];

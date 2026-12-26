@@ -351,6 +351,14 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                    target="_blank">
                                     <i class="fas fa-print"></i>
                                 </a>
+                                <?php // PDF: the invoice exactly as it prints, saved as a file (assets/js/invoice_pdf.js). ?>
+                                <a href="print_invoice.php?id=<?= (int)$row['id']; ?>"
+                                   class="btn btn-primary btn-sm invoice-pdf"
+                                   data-name="<?= htmlspecialchars((string)$row['invoice_no']); ?>"
+                                   title="Download PDF"
+                                   aria-label="Download PDF">
+                                    <i class="fas fa-file-pdf"></i>
+                                </a>
                                 <?php // WhatsApp: the invoice PDF link to the customer's number (or a number typed). ?>
                                 <button type="button" class="btn btn-success btn-sm invoice-whatsapp" data-id="<?= (int)$row['id']; ?>" title="Send invoice on WhatsApp" aria-label="Send invoice on WhatsApp"><i class="fab fa-whatsapp"></i></button>
                                 <?php } ?>
@@ -360,17 +368,13 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                 <?php if(manager_can_modify()){ ?>
                                 <?php if($can_modify_invoice){ ?>
                                 <a href="edit_invoice.php?id=<?php echo $row['id']; ?>"
-                                class="btn btn-warning btn-sm">
-
-                                    Edit
-
+                                class="btn btn-warning btn-sm" title="Edit invoice" aria-label="Edit invoice">
+                                    <i class="fas fa-edit"></i>
                                 </a>
                                 <a href="delete_invoice.php?id=<?php echo $row['id']; ?>"
-                                class="btn btn-danger btn-sm"
+                                class="btn btn-danger btn-sm" title="Delete invoice" aria-label="Delete invoice"
                                 onclick="return confirm('Are you sure you want to delete this invoice?');">
-
-                                    Delete
-
+                                    <i class="fas fa-trash-alt"></i>
                                 </a>
                                 <?php }else{ ?>
                                 <button
@@ -378,14 +382,14 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                     class="btn btn-warning btn-sm"
                                     disabled
                                     title="<?= htmlspecialchars(customer_invoice_modify_lock_message()); ?>">
-                                    Edit
+                                    <i class="fas fa-edit"></i>
                                 </button>
                                 <button
                                     type="button"
                                     class="btn btn-danger btn-sm"
                                     disabled
                                     title="<?= htmlspecialchars(customer_invoice_modify_lock_message()); ?>">
-                                    Delete
+                                    <i class="fas fa-trash-alt"></i>
                                 </button>
                                 <?php } ?>
                                 <?php } ?>
@@ -431,6 +435,8 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
                     <style>
                         #example1 .invoice-list-no { width: 160px; min-width: 150px; }
+                        /* A little less side padding in the cells, so the action icons fit on one line. */
+                        #example1 > tbody > tr > td { padding-left: .5rem; padding-right: .5rem; }
                         #example1 .invoice-list-products { min-width: 150px; }
                         #example1 .invoice-list-status { width: 1%; }
                         /* Date, Total, Paid and Wallet only as wide as they need; Product takes the rest. */
@@ -439,6 +445,8 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                         #example1 .invoice-list-amount { width: 1%; min-width: 80px; white-space: nowrap; }
                         #example1 .invoice-list-wallet { width: 1%; min-width: 90px; }
                         #example1 .invoice-list-action { width: 1%; white-space: nowrap; }
+                        /* Icon buttons side by side, close together, so the whole row fits. */
+                        #example1 .invoice-list-action .btn { padding: .25rem .45rem; margin: 0 1px 2px 0; }
                     </style>
 
                 </div>
@@ -518,6 +526,12 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 })();
 </script>
 <?php $page_script = ($page_script ?? '') . ob_get_clean(); ?>
+<?php
+// Invoice PDF button: the two libraries load only when a PDF is asked for.
+$invoice_pdf_v = static fn($file) => app_path($file) . '?v=' . (int)@filemtime(dirname(__DIR__) . '/' . $file);
+$page_script .= '<script>window.INVOICE_PDF=' . json_encode(['libs' => [$invoice_pdf_v('assets/vendor/html2canvas.min.js'), $invoice_pdf_v('assets/vendor/jspdf.umd.min.js')]], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
+    . '<script src="' . htmlspecialchars($invoice_pdf_v('assets/js/invoice_pdf.js')) . '"></script>';
+?>
 <?php
 require_once '../includes/footer.php';
 ?>

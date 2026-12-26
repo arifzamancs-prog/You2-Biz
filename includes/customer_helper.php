@@ -64,6 +64,26 @@ function ensure_customer_note_column($conn)
     ensure_contact_note_column($conn, 'customers', 'customer_note');
 }
 
+// Customer form: Company Name and T&T No. (land phone), both optional.
+function ensure_customer_company_columns($conn)
+{
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    foreach (['company_name' => 'VARCHAR(150) NULL', 'tnt_no' => 'VARCHAR(40) NULL'] as $column => $type) {
+        $exists = mysqli_query($conn, "SHOW COLUMNS FROM customers LIKE '{$column}'");
+        if ($exists && mysqli_num_rows($exists) === 0) mysqli_query($conn, "ALTER TABLE customers ADD COLUMN {$column} {$type}");
+    }
+}
+
+// Company Name / T&T No. from the form: trimmed; T&T keeps only digits, spaces and + - ( ).
+function customer_company_from_post()
+{
+    $company = mb_substr(trim(preg_replace('/\s+/', ' ', (string)($_POST['company_name'] ?? ''))), 0, 150);
+    $tnt = mb_substr(trim(preg_replace('/[^0-9+\-() ]/', '', (string)($_POST['tnt_no'] ?? ''))), 0, 40);
+    return [$company, $tnt];
+}
+
 function customer_note_field_html($note)
 {
     return contact_note_field_html('customer_note', $note, 'Write a note about this customer');

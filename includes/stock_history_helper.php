@@ -1,0 +1,138 @@
+<?php
+/*
+ * Stock on a past date (Product Sales Report: Opening / Stock In / Sold / Closing, and the day-by-day
+ * table of one product). There is no stock ledger, so a past figure is worked back from the stock
+ * now (the FIFO batches) by taking out what happened after that day:
+ *   in   : stock batches made on the day — purchase, opening stock, branch transfer in
+ *          (a transfer counts only for one branch; for All Branches it only moves stock)
+ *   sold : posted sales invoices of the day
+ *   out  : purchase returns of the day, and transfers out of the branch
+ * Stock now − Σ (in − sold − out) after day D = stock at the end of day D.
+ * Shortage batches (sold at zero stock) are not "in": their sale is already in "sold". A sales return
+ * is its invoice's minus line (part of "sold", as the report's net Sold Qty), so its stock batch is not "in".
+ * $branch_id: 0 = all branches, otherwise that branch only. Product keys: [product_id][variant].
+ */
+
+function stock_history_ids(array $product_ids)
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $product_ids))));
+    return $ids ? implode(',', $ids) : '';
+}
+
+// Stock now: [product_id][variant] => qty
+function stock_history_now($conn, $user_id, $branch_id, array $product_ids)
+{
+    $ids = stock_history_ids($product_ids);
+    $now = [];
+    if ($ids === '') return $now;
+    $branch_sql = $branch_id > 0 ? ' AND branch_id=' . (int)$branch_id : '';
+    $res = mysqli_query($conn, 'SELECT product_id, variant_name, SUM(remaining_quantity) qty FROM stock_batches WHERE user_id=' . (int)$user_id . " AND product_id IN ({$ids}){$branch_sql} GROUP BY product_id, variant_name");
+    while ($res && ($r = mysqli_fetch_assoc($res))) $now[(int)$r['product_id']][(string)$r['variant_name']] = (float)$r['qty'];
+    return $now;
+}
+
+// Movements from $from_date on: [product_id][variant][Y-m-d] => ['in' => , 'sold' => , 'out' => ]
+function stock_history_moves($conn, $user_id, $branch_id, $from_date, array $product_ids)
+{
+    $ids = stock_history_ids($product_ids);
+    $moves = [];
+    if ($ids === '') return $moves;
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $from = mysqli_real_escape_string($conn, (string)$from_date);
+    $add = static function ($pid, $variant, $date, $kind, $qty) use (&$moves) {
+        $date = substr((string)$date, 0, 10);
+        if (!isset($moves[(int)$pid][(string)$variant][$date])) $moves[(int)$pid][(string)$variant][$date] = ['in' => 0.0, 'sold' => 0.0, 'out' => 0.0];
+        $moves[(int)$pid][(string)$variant][$date][$kind] += (float)$qty;
+    };
+
+    // in: stock batches made on the day
+    $batch_branch = $branch_id > 0 ? " AND branch_id={$branch_id}" : " AND source_type<>'distribution'";
+    $res = mysqli_query($conn, "SELECT product_id, variant_name, batch_date d, SUM(quantity) qty FROM stock_batches
+        WHERE user_id={$user_id} AND product_id IN ({$ids}) AND batch_date >= '{$from}' AND source_type NOT IN ('stock_shortage','sales_refund'){$batch_branch}
+        GROUP BY product_id, variant_name, d");
+    while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['product_id'], $r['variant_name'], $r['d'], 'in', $r['qty']);
+
+    // sold: posted invoices
+    // "Sale with Any Branch": the stock left the branch the line was sold from (source_branch_id).
+    $invoice_branch = $branch_id > 0 ? " AND COALESCE(NULLIF(ii.source_branch_id,0), i.branch_id)={$branch_id}" : '';
+    $res = mysqli_query($conn, "SELECT ii.product_id, COALESCE(ii.variant_name,'') variant_name, i.invoice_date d, SUM(ii.quantity) qty
+        FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id
+        WHERE i.user_id={$user_id} AND ii.product_id IN ({$ids}) AND COALESCE(i.accounting_status,'posted')='posted' AND i.invoice_date >= '{$from}'{$invoice_branch}
+        GROUP BY ii.product_id, variant_name, d");
+    while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['product_id'], $r['variant_name'], $r['d'], 'sold', $r['qty']);
+
+    // out: purchase returns
+    try {
+        $return_branch = $branch_id > 0 ? " AND r.branch_id={$branch_id}" : '';
+        $res = mysqli_query($conn, "SELECT ri.product_id, COALESCE(ri.variant_name,'') variant_name, r.return_date d, SUM(ri.quantity) qty
+            FROM purchase_return_items ri JOIN purchase_returns r ON r.id=ri.return_id
+            WHERE r.user_id={$user_id} AND ri.product_id IN ({$ids}) AND r.return_date >= '{$from}'{$return_branch}
+            GROUP BY ri.product_id, variant_name, d");
+        while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['product_id'], $r['variant_name'], $r['d'], 'out', $r['qty']);
+    } catch (Throwable $e) {
+        // no purchase returns yet
+    }
+
+    // out: My Stock → branch stock adjustment (a positive quantity takes stock out, a negative one adds)
+    try {
+        $adjust_branch = $branch_id > 0 ? " AND a.branch_id={$branch_id}" : '';
+        $res = mysqli_query($conn, "SELECT ai.product_id, COALESCE(ai.variant_name,'') variant_name, DATE(a.created_at) d, SUM(ai.quantity) qty
+            FROM branch_stock_adjustment_items ai JOIN branch_stock_adjustments a ON a.id=ai.adjustment_id
+            WHERE a.user_id={$user_id} AND ai.product_id IN ({$ids}) AND a.created_at >= '{$from} 00:00:00'{$adjust_branch}
+            GROUP BY ai.product_id, variant_name, d");
+        while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['product_id'], $r['variant_name'], $r['d'], 'out', $r['qty']);
+    } catch (Throwable $e) {
+        // no adjustments yet
+    }
+
+    // out: transfers out of the branch (one branch only)
+    if ($branch_id > 0) {
+        try {
+            $res = mysqli_query($conn, "SELECT product_id, COALESCE(variant_name,'') variant_name, DATE(created_at) d, SUM(quantity) qty FROM stock_distributions
+                WHERE user_id={$user_id} AND from_branch_id={$branch_id} AND product_id IN ({$ids}) AND created_at >= '{$from} 00:00:00'
+                GROUP BY product_id, variant_name, d");
+            while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['product_id'], $r['variant_name'], $r['d'], 'out', $r['qty']);
+        } catch (Throwable $e) {
+            // no transfers yet
+        }
+    }
+    return $moves;
+}
+
+// One product line over a date range: ['opening', 'in', 'sold', 'closing', 'days' => [date => same]]
+// $variant null = all variants of the product together. Days: only those with a movement.
+function stock_history_line(array $now, array $moves, $product_id, $variant, $from_date, $to_date)
+{
+    $now_qty = 0.0;
+    $by_date = [];
+    foreach (($now[(int)$product_id] ?? []) as $name => $qty) if ($variant === null || (string)$name === (string)$variant) $now_qty += $qty;
+    foreach (($moves[(int)$product_id] ?? []) as $name => $days) {
+        if ($variant !== null && (string)$name !== (string)$variant) continue;
+        foreach ($days as $date => $m) {
+            if (!isset($by_date[$date])) $by_date[$date] = ['in' => 0.0, 'sold' => 0.0, 'out' => 0.0];
+            foreach ($m as $k => $v) $by_date[$date][$k] += $v;
+        }
+    }
+    krsort($by_date);
+    // Walk back from now: closing of each day.
+    $running = $now_qty;
+    $closing_of = [];
+    foreach ($by_date as $date => $m) {
+        if ($date <= $to_date && !isset($closing_to)) $closing_to = $running;
+        $closing_of[$date] = $running;
+        $running -= $m['in'] - $m['sold'] - $m['out'];
+    }
+    $closing = $closing_to ?? $running; // no movement on/before the end date after it: stock was as at the start
+    $days = [];
+    $in = $sold = 0.0;
+    ksort($by_date);
+    foreach ($by_date as $date => $m) {
+        if ($date < $from_date || $date > $to_date) continue;
+        $net_in = $m['in'] - $m['out'];
+        $days[$date] = ['opening' => $closing_of[$date] - $net_in + $m['sold'], 'in' => $net_in, 'sold' => $m['sold'], 'closing' => $closing_of[$date]];
+        $in += $net_in;
+        $sold += $m['sold'];
+    }
+    return ['opening' => $closing - $in + $sold, 'in' => $in, 'sold' => $sold, 'closing' => $closing, 'days' => $days];
+}

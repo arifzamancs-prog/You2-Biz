@@ -10,10 +10,11 @@ require_once '../includes/customer_helper.php';
 $user_id = $_SESSION['user_id'];
 ensure_contact_code_columns($conn);
 ensure_customer_note_column($conn);
+ensure_customer_company_columns($conn);
 $customer_code = contact_code_suggest($conn, 'customer', $user_id);
 
 $message = '';
-$form = ['customer_name' => '', 'phone' => '', 'email' => '', 'address' => '', 'status' => 'active', 'customer_note' => ''];
+$form = ['customer_name' => '', 'company_name' => '', 'phone' => '', 'tnt_no' => '', 'email' => '', 'address' => '', 'status' => 'active', 'customer_note' => ''];
 
 if($_SERVER['REQUEST_METHOD']=='POST'){
 
@@ -24,13 +25,14 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     $status        = ($_POST['status'] ?? '') === 'inactive' ? 'inactive' : 'active';
     $customer_code = trim((string)($_POST['customer_code'] ?? ''));
     $customer_note = customer_note_from_post();
+    [$company_name, $tnt_no] = customer_company_from_post();
     $duplicate_message = '';
 
     $customer_name = normalize_person_name($customer_name);
     $phone = normalize_phone_input($phone);
     $email = normalize_email_input($email);
     // A failed save keeps what was typed.
-    $form = compact('customer_name', 'phone', 'email', 'address', 'status', 'customer_note');
+    $form = compact('customer_name', 'company_name', 'phone', 'tnt_no', 'email', 'address', 'status', 'customer_note');
 
     if(($message = contact_code_error($conn, 'customer', $user_id, $customer_code)) !== ''){
     }elseif(($message = validate_person_name($customer_name, 'Customer name')) !== ''){
@@ -54,11 +56,13 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
                 email,
                 address,
                 customer_note,
-                status
+                status,
+                company_name,
+                tnt_no
             )
             VALUES
             (
-                ?,?,?,?,?,?,?,?
+                ?,?,?,?,?,?,?,?,?,?
             )";
 
     $stmt = mysqli_prepare($conn,$sql);
@@ -66,10 +70,12 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     $customer_note_value = $customer_note !== '' ? $customer_note : null;
     // No phone is saved as NULL: the phone must be unique per company, and many customers have none.
     $phone_value = $phone !== '' ? $phone : null;
+    $company_name_value = $company_name !== '' ? $company_name : null;
+    $tnt_no_value = $tnt_no !== '' ? $tnt_no : null;
 
     mysqli_stmt_bind_param(
         $stmt,
-        "isssssss",
+        "isssssssss",
         $user_id,
         $customer_code,
         $customer_name,
@@ -77,7 +83,9 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         $email,
         $address,
         $customer_note_value,
-        $status
+        $status,
+        $company_name_value,
+        $tnt_no_value
     );
 
     if(mysqli_stmt_execute($stmt)){
@@ -143,18 +151,25 @@ if (!$modal_form) {
 
             <div class="row">
 
-                <div class="col-md-3">
+                <div class="col-md-2">
                     <?= contact_code_field_html('customer', $customer_code, contact_code_list($conn, 'customer', $user_id)); ?>
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-4">
                     <div class="form-group">
                         <label>Customer Name</label>
                         <input type="text" name="customer_name" class="form-control" minlength="2" pattern=".*[A-Za-z].*" value="<?= htmlspecialchars($form['customer_name']); ?>" required>
                     </div>
                 </div>
 
-                <div class="col-md-3">
+                <div class="col-md-4">
+                    <div class="form-group">
+                        <label>Company Name <small class="text-muted">(Optional)</small></label>
+                        <input type="text" name="company_name" class="form-control" maxlength="150" value="<?= htmlspecialchars((string)$form['company_name']); ?>">
+                    </div>
+                </div>
+
+                <div class="col-md-2">
                     <div class="form-group">
                         <label>Status</label>
                         <select name="status" class="form-control">
@@ -164,10 +179,17 @@ if (!$modal_form) {
                     </div>
                 </div>
 
-                <div class="col-md-6">
+                <div class="col-md-3">
                     <div class="form-group">
                         <label>Phone</label>
                         <input type="text" name="phone" class="form-control" inputmode="numeric" value="<?= htmlspecialchars($form['phone']); ?>">
+                    </div>
+                </div>
+
+                <div class="col-md-3">
+                    <div class="form-group">
+                        <label>T&amp;T No. <small class="text-muted">(Optional)</small></label>
+                        <input type="text" name="tnt_no" class="form-control" maxlength="40" value="<?= htmlspecialchars((string)$form['tnt_no']); ?>">
                     </div>
                 </div>
 

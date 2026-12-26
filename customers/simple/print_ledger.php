@@ -99,7 +99,8 @@ $sql = "SELECT
             invoice_date,
             invoice_no,
             total_amount,
-            id
+            id,
+            created_at
         FROM invoices
         WHERE customer_id=?
         AND user_id=?
@@ -123,6 +124,7 @@ while($row=mysqli_fetch_assoc($result)){
     $ledger[] = [
 
         'trx_date'  => $row['invoice_date'],
+        'trx_time'  => (string)($row['created_at'] ?? ''),
         'type'      => 'Invoice',
         'reference' => $row['invoice_no'],
         'invoice_no' => $row['invoice_no'],
@@ -141,7 +143,8 @@ $sql = "SELECT
             payment_date,
             amount,
             note,
-            id
+            id,
+            created_at
         FROM customer_payments
         WHERE customer_id=?
         AND user_id=?";
@@ -167,6 +170,7 @@ while($row=mysqli_fetch_assoc($result)){
     $ledger[] = [
 
         'trx_date'  => $row['payment_date'],
+        'trx_time'  => (string)($row['created_at'] ?? ''),
         'type'      => 'Payment',
         'reference' => $row['note'],
         'invoice_no' => $payment_invoice_no,
@@ -200,7 +204,8 @@ $sql = "SELECT
             entry_date,
             due_no,
             amount,
-            id"
+            id,
+            created_at"
         . ($ledger_has_cheques ? ",
             (SELECT CONCAT(cr.cheque_no, '|', COALESCE(cr.cheque_date, '')) FROM cheque_receipts cr WHERE cr.bounce_due_id=customer_opening_dues.id AND cr.user_id=customer_opening_dues.user_id ORDER BY cr.id DESC LIMIT 1) AS bounced_cheque" : '') . "
         FROM customer_opening_dues
@@ -225,6 +230,7 @@ while($row=mysqli_fetch_assoc($result)){
     $ledger[] = [
 
         'trx_date'  => $row['entry_date'],
+        'trx_time'  => (string)($row['created_at'] ?? ''),
         'type'      => ((float)$row['amount'] < 0 ? 'Previous Advance' : 'Previous Due'),
         'reference' => $row['due_no'],
         'bounce_note' => ledger_bounced_cheque_note($row['bounced_cheque'] ?? ''),
@@ -317,6 +323,14 @@ foreach($ledger as $entry){
 
 $ledger = $merged_ledger;
 
+// Date and time of a line: the time it was entered, when it was entered on its own date; otherwise the date only.
+function ledger_print_when(array $row)
+{
+    $time = (string)($row['trx_time'] ?? '');
+    if ($time !== '' && substr($time, 0, 10) === substr((string)$row['trx_date'], 0, 10)) return app_datetime($time);
+    return app_date($row['trx_date']);
+}
+
 /* Sort */
 
 usort($ledger,function($a,$b){
@@ -327,6 +341,11 @@ usort($ledger,function($a,$b){
 
     if($date_compare != 0){
         return $date_compare;
+    }
+
+    // The same day: in the order they happened (a payment before a later invoice).
+    if(($a['trx_time'] ?? '') !== '' && ($b['trx_time'] ?? '') !== '' && $a['trx_time'] !== $b['trx_time']){
+        return strcmp($a['trx_time'], $b['trx_time']);
     }
 
     if($a['sort_order'] != $b['sort_order']){
@@ -640,7 +659,7 @@ th{
         <?php } ?>
         <?php foreach($ledger as $row){ ?>
             <tr>
-                <td><?= htmlspecialchars(app_datetime($row['trx_date'])); ?></td>
+                <td><?= htmlspecialchars(ledger_print_when($row)); ?></td>
                 <td><?= htmlspecialchars($row['type']); ?><br><span class="muted"><?= htmlspecialchars($row['reference']); ?></span><?php if(!empty($row['bounce_note'])){ ?><br><span style="color:#b91c1c;font-weight:bold">[<?= htmlspecialchars($row['bounce_note']); ?>]</span><?php } ?></td>
                 <td class="text-right"><?= number_format($row['debit'],2); ?></td>
                 <td class="text-right"><?= number_format($row['credit'],2); ?></td>
@@ -1027,7 +1046,7 @@ foreach($ledger as $row){
 <tr>
 
 <td>
-<?php echo app_datetime($row['trx_date']); ?>
+<?php echo ledger_print_when($row); ?>
 </td>
 
 <td>

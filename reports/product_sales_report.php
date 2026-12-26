@@ -7,6 +7,7 @@ require_once '../includes/printing_helper.php';
 require_once '../includes/product_category_helper.php';
 require_once '../includes/fifo_inventory_helper.php';
 require_once '../includes/branch_context_helper.php';
+require_once '../includes/stock_history_helper.php';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
@@ -92,6 +93,24 @@ while($row = mysqli_fetch_assoc($result)){
     $grand_amount += (float)$row['total_amount'];
 }
 
+// Stock of each product line: Opening (start of the range), Stock In (net: purchases, returns,
+// transfers), Sold and Closing (end of the range), in the branch the report shows (stock_history_helper.php).
+$history_branch = (int)selected_branch_id($conn, false);
+$history_ids = array_map(fn($r) => (int)$r['product_id'], $items);
+if((int)($_GET['product_id'] ?? 0) > 0) $history_ids[] = (int)$_GET['product_id'];
+$history_now = stock_history_now($conn, $user_id, $history_branch, $history_ids);
+$history_moves = stock_history_moves($conn, $user_id, $history_branch, $from_date, $history_ids);
+$history_totals = ['opening' => 0.0, 'in' => 0.0, 'closing' => 0.0];
+foreach($items as &$history_item){
+    // A line sold without a variant of a product that keeps its stock by variant: the whole product's stock.
+    $history_variant = (string)($history_item['variant_name'] ?? '');
+    $history_has_variants = array_filter(array_keys($history_now[(int)$history_item['product_id']] ?? []), fn($v) => (string)$v !== '');
+    $history_item['stock'] = stock_history_line($history_now, $history_moves, (int)$history_item['product_id'], $history_variant === '' && $history_has_variants ? null : $history_variant, $from_date, $to_date);
+    foreach($history_totals as $history_key => $history_value) $history_totals[$history_key] += $history_item['stock'][$history_key];
+}
+unset($history_item);
+$qty_text = static fn($v) => abs($v - round($v)) < 0.0001 ? number_format(round($v)) : number_format($v, 2);
+
 $detail_product = null;
 $detail_rows = [];
 $detail_qty = 0;
@@ -128,16 +147,18 @@ $detail_stock = [];
 $detail_stock_total = 0.0;
 $detail_stock_value = 0.0;
 if($detail_product){
+    // A product sold without a variant that keeps its stock by variant: its whole stock.
+    $detail_stock_variant = ($detail_variant === '' && array_filter(array_keys($history_now[$detail_product_id] ?? []), fn($v) => (string)$v !== '')) ? null : $detail_variant;
     $stock_sql = "SELECT b.id AS branch_id, b.branch_name, SUM(sb.remaining_quantity) AS qty, SUM(CASE WHEN sb.remaining_quantity > 0 THEN sb.remaining_quantity * sb.unit_cost ELSE 0 END) AS value
         FROM stock_batches sb
         INNER JOIN branches b ON b.id = sb.branch_id AND b.user_id = sb.user_id
-        WHERE sb.user_id=? AND sb.product_id=?" . ($detail_variant !== null ? " AND COALESCE(sb.variant_name,'')=?" : '') . "
+        WHERE sb.user_id=? AND sb.product_id=?" . ($detail_stock_variant !== null ? " AND COALESCE(sb.variant_name,'')=?" : '') . "
         GROUP BY b.id, b.branch_name
         HAVING ABS(SUM(sb.remaining_quantity)) > 0.0001
         ORDER BY b.branch_name";
     $stock_stmt = mysqli_prepare($conn, $stock_sql);
-    if($detail_variant !== null){
-        mysqli_stmt_bind_param($stock_stmt, 'iis', $user_id, $detail_product_id, $detail_variant);
+    if($detail_stock_variant !== null){
+        mysqli_stmt_bind_param($stock_stmt, 'iis', $user_id, $detail_product_id, $detail_stock_variant);
     }else{
         mysqli_stmt_bind_param($stock_stmt, 'ii', $user_id, $detail_product_id);
     }
@@ -229,6 +250,28 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
                     <?php if(!$detail_stock){ ?><span class="text-muted small">Out of stock</span><?php } ?>
                     <span class="ml-auto small text-muted">Stock value (cost): <strong class="text-dark"><?= $h(number_format($detail_stock_value, 2)); ?></strong></span>
                 </div>
+                <?php // Day by day: what was sold each day and what was left after it. ?>
+                <?php $detail_has_variants = array_filter(array_keys($history_now[$detail_product_id] ?? []), fn($v) => (string)$v !== ''); $detail_history = stock_history_line($history_now, $history_moves, $detail_product_id, $detail_variant === '' && $detail_has_variants ? null : $detail_variant, $from_date, $to_date); ?>
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-calendar-day mr-1 text-primary"></i>Day by day stock<?= $history_branch > 0 ? ' — ' . $h(current_branch_label($conn)) : ''; ?></h6>
+                <table class="table table-bordered table-sm mb-4 psr-days">
+                    <thead class="thead-light"><tr><th>Date</th><th class="text-right">Stock Before</th><th class="text-right" title="Purchases, sales returns and transfers in, less purchase returns and transfers out">Stock In</th><th class="text-right">Sold</th><th class="text-right">Stock After</th></tr></thead>
+                    <tbody>
+                    <?php if(!$detail_history['days']){ ?><tr><td colspan="5" class="text-center text-muted">No sale or stock movement in the selected date range. Stock: <?= $h($qty_text($detail_history['closing'])); ?></td></tr><?php } ?>
+                    <?php foreach($detail_history['days'] as $day_date => $day){ ?>
+                    <tr>
+                        <td><?= $h(app_date($day_date)); ?></td>
+                        <td class="text-right"><?= $h($qty_text($day['opening'])); ?></td>
+                        <td class="text-right"><?= abs($day['in']) > 0.0001 ? ($day['in'] > 0 ? '+' : '') . $h($qty_text($day['in'])) : '<span class="text-muted">-</span>'; ?></td>
+                        <td class="text-right font-weight-bold"><?= abs($day['sold']) > 0.0001 ? $h($qty_text($day['sold'])) . ($day['sold'] < 0 ? ' <small class="text-muted font-weight-normal">(returned)</small>' : '') : '<span class="text-muted">-</span>'; ?></td>
+                        <td class="text-right font-weight-bold<?= $day['closing'] < 0 ? ' text-danger' : ''; ?>"><?= $h($qty_text($day['closing'])); ?></td>
+                    </tr>
+                    <?php } ?>
+                    </tbody>
+                    <?php if($detail_history['days']){ ?>
+                    <tfoot><tr><th>Total</th><th class="text-right"><?= $h($qty_text($detail_history['opening'])); ?></th><th class="text-right"><?= $h($qty_text($detail_history['in'])); ?></th><th class="text-right"><?= $h($qty_text($detail_history['sold'])); ?></th><th class="text-right"><?= $h($qty_text($detail_history['closing'])); ?></th></tr></tfoot>
+                    <?php } ?>
+                </table>
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-file-invoice mr-1 text-primary"></i>Invoices</h6>
                 <table id="example1" class="table table-bordered table-striped">
                     <thead>
                     <tr>
@@ -278,7 +321,10 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
 
                         <th>Product</th>
                         <th>Invoices</th>
-                        <th>Sold Qty</th>
+                        <th class="text-right" title="Stock at the start of the first day">Stock Before</th>
+                        <th class="text-right" title="Purchases, sales returns and transfers in, less purchase returns and transfers out">Stock In</th>
+                        <th class="text-right">Sold Qty</th>
+                        <th class="text-right" title="Stock left at the end of the last day">Stock After</th>
                         <th>Total Sale</th>
                         <th class="report-action-column">Action</th>
 
@@ -292,7 +338,7 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
 
                     <tr>
 
-                        <td colspan="5" class="text-center text-muted">
+                        <td colspan="8" class="text-center text-muted">
                             No product sales found for selected date range.
                         </td>
 
@@ -312,9 +358,12 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
                             <?= (int)$row['total_invoice']; ?>
                         </td>
 
-                        <td>
+                        <td class="text-right"><?= $h($qty_text($row['stock']['opening'])); ?></td>
+                        <td class="text-right"><?= abs($row['stock']['in']) > 0.0001 ? ($row['stock']['in'] > 0 ? '+' : '') . $h($qty_text($row['stock']['in'])) : '<span class="text-muted">-</span>'; ?></td>
+                        <td class="text-right font-weight-bold">
                             <?= number_format((float)$row['total_qty']); ?>
                         </td>
+                        <td class="text-right font-weight-bold<?= $row['stock']['closing'] < 0 ? ' text-danger' : ''; ?>"><?= $h($qty_text($row['stock']['closing'])); ?></td>
 
                         <td>
                             <?= number_format((float)$row['total_amount'], 2); ?>
@@ -342,9 +391,12 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
                             <?= (int)$total_products; ?>
                         </th>
 
-                        <th>
+                        <th class="text-right"><?= $h($qty_text($history_totals['opening'])); ?></th>
+                        <th class="text-right"><?= $h($qty_text($history_totals['in'])); ?></th>
+                        <th class="text-right">
                             <?= number_format((float)$grand_qty); ?>
                         </th>
+                        <th class="text-right"><?= $h($qty_text($history_totals['closing'])); ?></th>
 
                         <th>
                             <?= number_format($grand_amount, 2); ?>

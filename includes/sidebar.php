@@ -1249,6 +1249,10 @@ unset($_SESSION['company_switch_notice']);
                 // Profit per Invoice: stock companies (it needs the purchase price of the goods sold). Last in the menu.
                 if(in_array(project_package_company_type($conn, (int)($_SESSION['user_id'] ?? 0)), ['Stock Product', 'Fashion house'], true)){
                     $sidebar_report_items[] = ['href' => app_path('reports/invoice_profit.php'), 'label' => 'Profit per Invoice', 'icon' => 'fas fa-file-invoice-dollar'];
+                    // Stock Report: each branch's stock (print, PDF, Excel), with Multi Branch only.
+                    if(company_multi_branch_enabled($conn, (int)($_SESSION['user_id'] ?? 0))){
+                        $sidebar_report_items[] = ['href' => app_path('reports/stock_report.php'), 'label' => 'Stock Report', 'icon' => 'fas fa-warehouse'];
+                    }
                 }
                 // Route Sales Report (SR route sheets), when Route Sales is on.
                 require_once __DIR__ . '/route_sales_helper.php';

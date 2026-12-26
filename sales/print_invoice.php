@@ -129,6 +129,13 @@ if($is_existing_customer_invoice){
         $invoice['invoice_no']
     );
     $customer_balance_before_invoice += $source_invoice_payment_total;
+    // The balance as it was when the invoice was made: a later invoice, payment or previous due entry
+    // must not change an old invoice's print (customer_due_allocation_helper.php).
+    if(function_exists('customer_balance_before_invoice')){
+        $customer_balance_before_invoice = customer_balance_before_invoice($conn, $user_id, $customer_id, $invoice_id);
+        // Paid: what came with the invoice itself (money that cleared it later, from another invoice or a receipt, is not part of this print).
+        $cash_paid_amount = max(0.0, round($cash_paid_amount - customer_invoice_later_payments($conn, $user_id, $customer_id, $invoice_id), 2));
+    }
     $customer_balance_display_base = $customer_balance_before_invoice;
 }
 

@@ -890,3 +890,51 @@ function customer_invoice_detach_foreign_payments($conn, $user_id, $invoice_id)
     mysqli_stmt_execute($stmt);
     return $total;
 }
+
+/*
+ * The customer's balance just before an invoice was made (its print: Previous Due / Outstanding).
+ * Only what happened before it counts: earlier posted invoices, previous due entries made before it,
+ * and payments made before it — not the invoice's own payments, nor anything that came later
+ * (a later invoice or receipt would otherwise change an old invoice's print).
+ */
+function customer_balance_before_invoice($conn, $user_id, $customer_id, $invoice_id)
+{
+    $stock_due_scope = function_exists('stock_customer_scope') ? stock_customer_scope($conn) : '';
+    ensure_customer_opening_due_tables($conn);
+    $user_id = (int)$user_id;
+    $customer_id = (int)$customer_id;
+    $invoice_id = (int)$invoice_id;
+    if($customer_id <= 0 || $invoice_id <= 0) return 0.0;
+    $invoice = mysqli_fetch_assoc(mysqli_query($conn, "SELECT invoice_no, created_at FROM invoices WHERE id={$invoice_id} AND user_id={$user_id} LIMIT 1"));
+    if(!$invoice) return 0.0;
+    $created = mysqli_real_escape_string($conn, (string)$invoice['created_at']);
+    $own = mysqli_real_escape_string($conn, addcslashes((string)$invoice['invoice_no'], '%_\\'));
+
+    $sales = (float)(mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(total_amount),0) FROM invoices
+        WHERE customer_id={$customer_id} AND user_id={$user_id} {$stock_due_scope} AND accounting_status='posted' AND id<{$invoice_id}"))[0] ?? 0);
+    $opening = (float)(mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM customer_opening_dues
+        WHERE customer_id={$customer_id} AND user_id={$user_id} {$stock_due_scope} AND created_at<='{$created}'"))[0] ?? 0);
+    $paid = (float)(mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM customer_payments
+        WHERE customer_id={$customer_id} AND user_id={$user_id} {$stock_due_scope} AND created_at<='{$created}'
+        AND COALESCE(note,'') NOT LIKE 'Invoice Payment - {$own}%' AND COALESCE(note,'') NOT LIKE 'Outstanding Amount - {$own}%'
+        AND NOT (invoice_id={$invoice_id} AND created_at='{$created}')"))[0] ?? 0);
+    return round($sales + $opening - $paid, 2);
+}
+
+// Money put on an invoice after it was made, from somewhere else (a later invoice's payment that
+// cleared it, a receipt): its print shows what was paid with the invoice itself, so this is taken out.
+function customer_invoice_later_payments($conn, $user_id, $customer_id, $invoice_id)
+{
+    $stock_due_scope = function_exists('stock_customer_scope') ? stock_customer_scope($conn) : '';
+    $user_id = (int)$user_id;
+    $customer_id = (int)$customer_id;
+    $invoice_id = (int)$invoice_id;
+    if($customer_id <= 0 || $invoice_id <= 0) return 0.0;
+    $invoice = mysqli_fetch_assoc(mysqli_query($conn, "SELECT invoice_no, created_at FROM invoices WHERE id={$invoice_id} AND user_id={$user_id} LIMIT 1"));
+    if(!$invoice) return 0.0;
+    $created = mysqli_real_escape_string($conn, (string)$invoice['created_at']);
+    $own = mysqli_real_escape_string($conn, addcslashes((string)$invoice['invoice_no'], '%_\\'));
+    return round((float)(mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(amount),0) FROM customer_payments
+        WHERE customer_id={$customer_id} AND user_id={$user_id} {$stock_due_scope} AND invoice_id={$invoice_id}
+        AND COALESCE(note,'') NOT LIKE 'Invoice Payment - {$own}%' AND COALESCE(note,'') NOT LIKE 'Outstanding Amount - {$own}%'"))[0] ?? 0), 2);
+}

@@ -81,7 +81,8 @@ $sql = "SELECT
             invoice_date,
             invoice_no,
             total_amount,
-            id
+            id,
+            created_at
 
         FROM invoices
 
@@ -116,6 +117,9 @@ while(
         'trx_date' =>
             $row['invoice_date'],
 
+        'trx_time' =>
+            (string)($row['created_at'] ?? ''),
+
         'type' =>
             'Invoice',
 
@@ -148,7 +152,8 @@ $sql = "SELECT
             payment_date,
             amount,
             note,
-            id
+            id,
+            created_at
 
         FROM customer_payments
 
@@ -184,6 +189,9 @@ while(
 
         'trx_date' =>
             $row['payment_date'],
+
+        'trx_time' =>
+            (string)($row['created_at'] ?? ''),
 
         'type' =>
             'Payment',
@@ -231,7 +239,8 @@ $sql = "SELECT
             entry_date,
             due_no,
             amount,
-            id"
+            id,
+            created_at"
         . ($ledger_has_cheques ? ",
             (SELECT CONCAT(cr.cheque_no, '|', COALESCE(cr.cheque_date, '')) FROM cheque_receipts cr WHERE cr.bounce_due_id=customer_opening_dues.id AND cr.user_id=customer_opening_dues.user_id ORDER BY cr.id DESC LIMIT 1) AS bounced_cheque" : '') . "
         FROM customer_opening_dues
@@ -264,6 +273,9 @@ while(
 
         'trx_date' =>
             $row['entry_date'],
+
+        'trx_time' =>
+            (string)($row['created_at'] ?? ''),
 
         'type' =>
             ((float)$row['amount'] < 0 ? 'Previous Advance' : 'Previous Due'),
@@ -387,6 +399,13 @@ usort(
         if($date_compare != 0){
 
             return $date_compare;
+
+        }
+
+        // The same day: in the order they happened (a payment before a later invoice).
+        if(($a['trx_time'] ?? '') !== '' && ($b['trx_time'] ?? '') !== '' && $a['trx_time'] !== $b['trx_time']){
+
+            return strcmp($a['trx_time'], $b['trx_time']);
 
         }
 
