@@ -111,6 +111,14 @@ if($invoice_ids){
     }
 }
 
+// Customer column: each customer's Code (Customer ID), read in one query.
+$invoice_customer_codes = [];
+$invoice_customer_ids = array_values(array_unique(array_filter(array_map('intval', array_column($invoice_rows, 'customer_id')))));
+if($invoice_customer_ids){
+    $code_result = mysqli_query($conn, 'SELECT id, customer_code FROM customers WHERE user_id=' . (int)$user_id . ' AND id IN (' . implode(',', $invoice_customer_ids) . ')');
+    while($code_result && ($code_row = mysqli_fetch_assoc($code_result))) $invoice_customer_codes[(int)$code_row['id']] = trim((string)($code_row['customer_code'] ?? ''));
+}
+
 // Bill No (Invoice Settings → Traditional Style on): the invoice's serial number in the company, as on
 // the Traditional Style print (1st invoice = 1, 11th = 11).
 require_once '../includes/invoice_pad_helper.php';
@@ -159,22 +167,19 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
                 <div class="card-body">
 
-                    <form method="get" class="row align-items-end mb-3">
-                        <div class="col-md-2 mb-2">
-                            <label for="invoice-date-from">From Date</label>
-                            <input type="date" class="form-control" id="invoice-date-from" name="date_from" value="<?= htmlspecialchars($date_from, ENT_QUOTES, 'UTF-8') ?>">
-                        </div>
-                        <div class="col-md-2 mb-2">
-                            <label for="invoice-date-to">To Date</label>
-                            <input type="date" class="form-control" id="invoice-date-to" name="date_to" value="<?= htmlspecialchars($date_to, ENT_QUOTES, 'UTF-8') ?>">
-                        </div>
-                        <div class="col-md-2 mb-2">
-                            <button type="submit" class="btn btn-primary btn-block"><i class="fas fa-filter"></i> Search</button>
-                        </div>
+                    <?php // Date filter: put on the table's top line, between "Show entries" and "Search" (assets/js/table_tools.js). ?>
+                    <form method="get" id="invoice-date-filter" data-table-filter class="d-flex flex-wrap align-items-center mb-2" style="gap:6px">
+                        <label for="invoice-date-from" class="mb-0">From</label>
+                        <input type="date" class="form-control form-control-sm" id="invoice-date-from" name="date_from" value="<?= htmlspecialchars($date_from, ENT_QUOTES, 'UTF-8') ?>" style="width:150px">
+                        <label for="invoice-date-to" class="mb-0">To</label>
+                        <input type="date" class="form-control form-control-sm" id="invoice-date-to" name="date_to" value="<?= htmlspecialchars($date_to, ENT_QUOTES, 'UTF-8') ?>" style="width:150px">
+                        <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-filter"></i> Filter</button>
                     </form>
 
+                    <?php // data-desktop-table: no Responsive collapsing (columns are resized and hidden by the user: table_tools.js). ?>
                     <table
                         id="example1"
+                        data-desktop-table
                         class="table table-bordered table-striped">
 
                         <thead>
@@ -184,8 +189,8 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                             <?php if($invoice_bill_nos !== null){ ?><th class="invoice-list-bill">Bill No</th><?php } ?>
                             <th class="invoice-list-date">Date</th>
                             <th class="invoice-list-no">Invoice No</th>
+                            <?php if(!$restaurant_invoice_layout){ ?><th class="invoice-list-customer">Customer</th><?php } ?>
                             <th class="invoice-list-products">Product</th>
-                            <?php if($show_customer_due_columns){ ?><th>Customer</th><?php } ?>
                             <?php if(!$restaurant_invoice_layout){ ?><th class="invoice-list-amount">Total</th><?php } ?>
                             <th class="invoice-list-amount"><?= $restaurant_invoice_layout ? 'Amount' : 'Paid' ?></th>
                             <?php if($show_customer_due_columns){ ?><th>Due</th><?php } ?>
@@ -240,15 +245,17 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                 <?php } ?>
                             </td>
 
+                            <?php // Customer: the name, and its Code under it. ?>
+                            <?php if(!$restaurant_invoice_layout){ ?><td class="invoice-list-customer">
+                                <?= htmlspecialchars((string)$row['customer_name'], ENT_QUOTES, 'UTF-8'); ?>
+                                <?php $row_customer_code = $invoice_customer_codes[(int)($row['customer_id'] ?? 0)] ?? ''; if($row_customer_code !== ''){ ?><div class="small text-muted">[Code: <?= htmlspecialchars($row_customer_code, ENT_QUOTES, 'UTF-8'); ?>]</div><?php } ?>
+                            </td><?php } ?>
+
                             <td class="invoice-list-products">
                                 <?php foreach($invoice_products[(int)$row['id']] ?? [] as $product_line){ ?>
                                     <div><?= htmlspecialchars($product_line, ENT_QUOTES, 'UTF-8'); ?></div>
                                 <?php } ?>
                             </td>
-
-                            <?php if($show_customer_due_columns){ ?><td>
-                                <?php echo $row['customer_name']; ?>
-                            </td><?php } ?>
 
                             <?php if(!$restaurant_invoice_layout){ ?><td>
                                 <?php echo number_format(
@@ -357,7 +364,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                    data-name="<?= htmlspecialchars((string)$row['invoice_no']); ?>"
                                    title="Download PDF"
                                    aria-label="Download PDF">
-                                    <i class="fas fa-file-pdf"></i>
+                                    <i class="fas fa-download"></i>
                                 </a>
                                 <?php // WhatsApp: the invoice PDF link to the customer's number (or a number typed). ?>
                                 <button type="button" class="btn btn-success btn-sm invoice-whatsapp" data-id="<?= (int)$row['id']; ?>" title="Send invoice on WhatsApp" aria-label="Send invoice on WhatsApp"><i class="fab fa-whatsapp"></i></button>
@@ -435,6 +442,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
                     <style>
                         #example1 .invoice-list-no { width: 160px; min-width: 150px; }
+                        #example1 .invoice-list-customer { min-width: 130px; }
                         /* A little less side padding in the cells, so the action icons fit on one line. */
                         #example1 > tbody > tr > td { padding-left: .5rem; padding-right: .5rem; }
                         #example1 .invoice-list-products { min-width: 150px; }

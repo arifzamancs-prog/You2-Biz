@@ -404,7 +404,7 @@ require_once '../includes/sidebar.php';
     </div>
     <div class="card-body">
         <div class="table-responsive">
-        <table class="table table-bordered table-striped mb-0">
+        <table data-datatable class="table table-bordered table-striped mb-0">
             <thead>
                 <tr>
                     <th>Purchase No.</th>

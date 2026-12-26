@@ -271,7 +271,7 @@ require_once '../includes/sidebar.php';
 
         <div class="tab-content pt-3">
             <div class="tab-pane fade show active" id="expenses">
-                <table class="table table-bordered table-striped">
+                <table data-datatable class="table table-bordered table-striped">
                     <thead>
                         <tr>
                             <th>Date</th>
@@ -296,7 +296,7 @@ require_once '../includes/sidebar.php';
                     </tbody>
                 </table>
                 <h5 class="mt-4">Approved History</h5>
-                <div class="table-responsive"><table class="table table-bordered table-striped">
+                <div class="table-responsive"><table data-datatable class="table table-bordered table-striped">
                     <thead><tr><th>Approved</th><th>Txn No.</th><th>Date</th><th>Wallet</th><th>Category</th><th>Amount</th><th>Created By</th><th>Approved By</th><th>Note</th></tr></thead>
                     <tbody><?php if($expense_history && mysqli_num_rows($expense_history)>0){ while($row=mysqli_fetch_assoc($expense_history)){ ?>
                         <tr><td><?= htmlspecialchars(app_datetime($row['approved_at'])); ?></td><td><?= htmlspecialchars($row['txn_no']); ?></td><td><?= htmlspecialchars(app_date($row['txn_date'])); ?></td><td><?= htmlspecialchars($row['wallet_name'] ?? '-'); ?></td><td><?= htmlspecialchars($row['category_name'] ?? '-'); ?></td><td><?= number_format((float)$row['amount'],2); ?></td><td><?= htmlspecialchars($row['created_by_name'] ?? '-'); ?></td><td><?= htmlspecialchars($row['approved_by_name'] ?? '-'); ?></td><td><?= htmlspecialchars($row['note']); ?></td></tr>
@@ -305,7 +305,7 @@ require_once '../includes/sidebar.php';
             </div>
 
             <div class="tab-pane fade" id="transfers">
-                <table class="table table-bordered table-striped">
+                <table data-datatable class="table table-bordered table-striped">
                     <thead>
                         <tr>
                             <th>Date</th>
@@ -330,7 +330,7 @@ require_once '../includes/sidebar.php';
                     </tbody>
                 </table>
                 <h5 class="mt-4">Approved History</h5>
-                <div class="table-responsive"><table class="table table-bordered table-striped">
+                <div class="table-responsive"><table data-datatable class="table table-bordered table-striped">
                     <thead><tr><th>Approved</th><th>Txn No.</th><th>Date</th><th>From</th><th>To</th><th>Amount</th><th>Created By</th><th>Approved By</th><th>Note</th></tr></thead>
                     <tbody><?php if($transfer_history && mysqli_num_rows($transfer_history)>0){ while($row=mysqli_fetch_assoc($transfer_history)){ ?>
                         <tr><td><?= htmlspecialchars(app_datetime($row['approved_at'])); ?></td><td><?= htmlspecialchars($row['txn_no']); ?></td><td><?= htmlspecialchars(app_date($row['txn_date'])); ?></td><td><?= htmlspecialchars($row['from_wallet'] ?? '-'); ?></td><td><?= htmlspecialchars($row['to_wallet'] ?? '-'); ?></td><td><?= number_format((float)$row['amount'],2); ?></td><td><?= htmlspecialchars($row['created_by_name'] ?? '-'); ?></td><td><?= htmlspecialchars($row['approved_by_name'] ?? '-'); ?></td><td><?= htmlspecialchars($row['note']); ?></td></tr>

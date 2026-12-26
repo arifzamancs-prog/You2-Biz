@@ -101,7 +101,7 @@ require_once '../includes/sidebar.php';
  </div></div>
  <div class="col-lg-7"><div class="card">
   <div class="card-header"><h3 class="card-title">Published Notices</h3></div>
-  <div class="card-body table-responsive"><table class="table table-bordered notice-table">
+  <div class="card-body table-responsive"><table data-datatable class="table table-bordered notice-table">
    <thead><tr><th class="notice-sl">SL</th><th class="notice-title">Title</th><th class="notice-message">Notice</th><th class="notice-published">Published</th><th class="notice-action">Action</th></tr></thead>
    <tbody>
    <?php $sl=1; while ($row=mysqli_fetch_assoc($notices)): $active=$row['status']==='active'; ?>

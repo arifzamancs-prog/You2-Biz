@@ -54,7 +54,7 @@ require_once '../includes/sidebar.php';
         <div class="card-tools no-print"><button type="button" class="btn btn-secondary btn-sm" onclick="window.print()"><i class="fas fa-print"></i> Print Report</button></div>
     </div>
     <div class="card-body">
-        <form method="get" class="no-print mb-4">
+        <form data-table-filter method="get" class="no-print mb-4">
             <div class="form-row align-items-end">
                 <div class="col-md-3 mb-2"><label>From Date</label><input type="date" name="date_from" class="form-control" value="<?=htmlspecialchars($date_from, ENT_QUOTES, 'UTF-8')?>"></div>
                 <div class="col-md-3 mb-2"><label>To Date</label><input type="date" name="date_to" class="form-control" value="<?=htmlspecialchars($date_to, ENT_QUOTES, 'UTF-8')?>"></div>

@@ -82,7 +82,7 @@ Purchase Report
 
 <div class="card-body">
 
-<form method="GET">
+<form data-table-filter method="GET">
 
 <div class="row">
 

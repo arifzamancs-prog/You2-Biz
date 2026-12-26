@@ -548,7 +548,7 @@ $my_pending = count(array_filter($my_requests, static fn($request) => $request['
     .receive-history-table th{white-space:nowrap}
     .receive-history-table td:nth-child(1),.receive-history-table td:nth-child(2),.receive-history-table td:nth-child(7),.receive-history-table td:nth-child(8),.receive-history-table td:nth-child(9){white-space:nowrap;overflow-wrap:normal}
     </style>
-    <div class="table-responsive"><table class="table table-bordered table-striped receive-history-table">
+    <div class="table-responsive"><table data-table-tools="label[for=receive-history-search]" class="table table-bordered table-striped receive-history-table">
         <colgroup><col style="width:10%"><col style="width:8%"><col style="width:14%"><col style="width:6%"><col style="width:12%"><col style="width:12%"><col style="width:5%"><col style="width:8%"><col style="width:7%"><col style="width:9%"><col style="width:9%"></colgroup>
         <thead><tr><th>Reference</th><th>Received</th><th>Product</th><th>Code</th><th>From Branch</th><th>To Branch</th><th>Qty</th><th>Received Qty</th><th>Cost</th><th>Status</th><th>Note</th></tr></thead>
         <tbody id="receive-history-list"><?php if($received_history){ while($row = mysqli_fetch_assoc($received_history)){ ?>

@@ -586,12 +586,15 @@ function partner_shop_bring($conn, $user_id, $branch_id, array $partner, $produc
  * own variant, quantity, cost and serials) and a FIFO batch for each line.
  * $items: [['product_id', 'variant_name', 'qty', 'unit_cost', 'serials'], ...]. Call inside a
  * transaction. Returns [purchase_id, purchase_no].
+ * $stock_branch_id: the branch the stock (and serials) go into, chosen by the admin under Multi Branch;
+ * 0 = the partner's branch. The purchase (what is owed to the partner) stays with the partner's branch.
  */
-function partner_shop_bring_items($conn, $user_id, $branch_id, array $partner, array $items, $note = '')
+function partner_shop_bring_items($conn, $user_id, $branch_id, array $partner, array $items, $note = '', $stock_branch_id = 0)
 {
     $user_id = (int)$user_id;
     $branch_id = (int)$branch_id;
     if ($branch_id <= 0) throw new RuntimeException('Select a branch first.');
+    $stock_branch = (int)$stock_branch_id > 0 ? (int)$stock_branch_id : $branch_id;
     $lines = [];
     foreach (array_values($items) as $index => $item) {
         $product_id = (int)($item['product_id'] ?? 0);
@@ -640,10 +643,10 @@ function partner_shop_bring_items($conn, $user_id, $branch_id, array $partner, a
         if (product_serial_feature_enabled() && product_serial_is_enabled($conn, $user_id, $product_id)) {
             $serials = product_serial_parse($line['serials']);
             product_serial_check_counts([$variant_name => $serials], [$variant_name => $qty], $line['product']['product_name'] . ' serials');
-            product_serial_add($conn, $user_id, $product_id, $variant_name, $serials, $branch_id, 'purchase', $purchase_id);
+            product_serial_add($conn, $user_id, $product_id, $variant_name, $serials, $stock_branch, 'purchase', $purchase_id);
         }
 
-        if (!fifo_inventory_create_batch($conn, $user_id, $product_id, $qty, $unit_cost, 'purchase', $purchase_id, $purchase_no, $date, $branch_id, $variant_name)) {
+        if (!fifo_inventory_create_batch($conn, $user_id, $product_id, $qty, $unit_cost, 'purchase', $purchase_id, $purchase_no, $date, $stock_branch, $variant_name)) {
             throw new RuntimeException('Stock could not be added.');
         }
         mysqli_query($conn, "UPDATE products SET current_stock = current_stock + {$qty} WHERE id={$product_id} AND user_id={$user_id}");

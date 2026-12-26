@@ -46,7 +46,7 @@ require_once __DIR__ . '/../includes/sidebar.php';
     </ul>
     <div class="card">
         <div class="card-header">
-            <form class="form-row align-items-end" method="get">
+            <form data-table-filter class="form-row align-items-end" method="get">
                 <input type="hidden" name="status" value="<?= sw_h($status); ?>">
                 <div class="col-md-3 mb-2"><label class="small mb-1" for="warranty-from">Received From</label><input type="date" id="warranty-from" name="from" class="form-control form-control-sm" value="<?= sw_h($from); ?>"></div>
                 <div class="col-md-3 mb-2"><label class="small mb-1" for="warranty-to">Received To</label><input type="date" id="warranty-to" name="to" class="form-control form-control-sm" value="<?= sw_h($to); ?>"></div>

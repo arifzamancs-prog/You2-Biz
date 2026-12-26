@@ -52,6 +52,8 @@ $products = product_share_rows($conn, $user_id);
 // Category tabs: the categories of the listed products, A to Z.
 $categories = array_values(array_unique(array_filter(array_map(fn($p) => trim((string)($p['category_name'] ?? '')), $products), 'strlen')));
 natcasesort($categories);
+// Products in each category (shown on its tab).
+$category_counts = array_count_values(array_filter(array_map(fn($p) => trim((string)($p['category_name'] ?? '')), $products), 'strlen'));
 // Same header as the company's invoices (Printing Option): its own banner instead of the name
 // while "Company Profile on Invoice Header" is Inactive. The print helpers read the company from
 // $_SESSION; no session is started here, so this array lives only for this request.
@@ -86,15 +88,32 @@ $y2_ad = '<div class="y2-ad">'
 /* Dark header bars print exactly as on screen (browsers drop background colours otherwise). */
 *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;margin:0;font-size:13px}
-.toolbar{width:210mm;margin:12px auto 0;display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
-.toolbar input{flex:0 0 190px;width:190px;border:1px solid #cbd2da;border-radius:4px;padding:8px 10px;font-size:14px}
-/* Category tabs beside the search: one category at a time, or All. */
-.cat-tabs{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:6px}
-/* Each tab has its own colour (--c): a light tint, filled when chosen. */
-.cat-tabs button{--c:#111827;background:#fff;background:color-mix(in srgb,var(--c) 10%,#fff);color:var(--c);border:1px solid var(--c);border-radius:16px;padding:6px 12px;font-size:13px;font-weight:600;line-height:1.2;cursor:pointer}
-.cat-tabs button:hover{background:color-mix(in srgb,var(--c) 20%,#fff)}
-.cat-tabs button.active{background:var(--c);color:#fff}
-.toolbar .print-button{background:#2563eb;border:0;border-radius:4px;color:#fff;cursor:pointer;font-size:14px;padding:8px 16px}
+/* Toolbar: a white card above the paper that stays at the top while the list scrolls.
+   Row 1: search (with its icon), how many products are shown, Print. Row 2: the categories. */
+.toolbar{width:210mm;box-sizing:border-box;margin:12px auto 0;background:#fff;border:1px solid #e3e7ec;border-radius:12px;padding:12px 14px;box-shadow:0 4px 18px rgba(15,23,42,.06);position:sticky;top:8px;z-index:20}
+.tb-row{display:flex;align-items:center;gap:12px}
+.tb-search{position:relative;flex:1 1 auto;min-width:0}
+.tb-search svg{position:absolute;left:12px;top:50%;width:17px;height:17px;transform:translateY(-50%);fill:none;stroke:#9aa3af;stroke-width:2;stroke-linecap:round;pointer-events:none}
+.tb-search input{width:100%;box-sizing:border-box;height:42px;border:1px solid #d5dbe2;border-radius:10px;padding:0 14px 0 38px;font-size:14px;color:#111827;background:#f8fafc;outline:none;transition:border-color .15s,box-shadow .15s,background .15s}
+.tb-search input:focus{border-color:#2563eb;background:#fff;box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+.tb-count{flex:0 0 auto;font-size:13px;color:#6b7280;white-space:nowrap}
+.tb-count strong{color:#111827}
+.toolbar .print-button{flex:0 0 auto;display:inline-flex;align-items:center;gap:7px;height:42px;padding:0 18px;border:0;border-radius:10px;background:#111827;color:#fff;font-size:14px;font-weight:600;cursor:pointer;transition:background .15s}
+.toolbar .print-button:hover{background:#2563eb}
+.toolbar .print-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tb-cats{margin-top:12px;padding-top:12px;border-top:1px solid #eef1f4}
+/* Category tabs: one at a time, or All; the number is how many products it has. Two rows at
+   first, the rest with "More categories". */
+.cat-tabs{display:flex;flex-wrap:wrap;gap:7px;max-height:66px;overflow:hidden;transition:max-height .25s ease}
+.cat-tabs.expanded{max-height:2000px}
+.cat-tabs button{display:inline-flex;align-items:center;gap:6px;height:29px;padding:0 11px;background:#f3f5f8;color:#374151;border:1px solid #e3e7ec;border-radius:999px;font-size:12.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
+.cat-tabs button span{min-width:18px;padding:2px 6px;border-radius:999px;background:#fff;color:#6b7280;font-size:11px;font-weight:600;text-align:center;box-sizing:border-box}
+.cat-tabs button:hover{background:#e8edf3;border-color:#cfd6df;color:#111827}
+.cat-tabs button.active{background:#111827;border-color:#111827;color:#fff}
+.cat-tabs button.active span{background:rgba(255,255,255,.18);color:#fff}
+.cat-more{margin-top:8px;padding:0;border:0;background:none;color:#2563eb;font-size:12.5px;font-weight:600;cursor:pointer}
+.cat-more:hover{text-decoration:underline}
+.no-match td{text-align:center;color:#6b7280;padding:22px 6px}
 .page{width:210mm;min-height:297mm;margin:10px auto 20px;background:#fff;box-sizing:border-box;padding:16mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.08)}
 .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111827;padding-bottom:18px;gap:24px}
 .header-image{flex:1 1 auto;min-width:0;display:flex;align-items:center;height:30mm}
@@ -111,6 +130,7 @@ td{border-bottom:1px solid #e5e7eb;padding:7px 6px;vertical-align:middle}
 td.photo{width:58px}
 td.photo img{width:50px;height:50px;object-fit:cover;border-radius:4px;border:1px solid #e5e7eb;display:block}
 .num{text-align:right;white-space:nowrap}
+td.cat{color:#4b5563;font-size:12px}
 .variants{display:block;font-size:11px;color:#6b7280;margin-top:2px;white-space:normal}
 .out{color:#b91c1c;font-weight:bold}
 .avail{color:#15803d;font-weight:bold}
@@ -143,22 +163,30 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
 .y2-bottom{display:none;width:210mm;max-width:calc(100% - 20px);margin:0 auto 20px}
 .y2-bottom .y2-ad{max-width:420px;margin:0 auto}
 @media (max-width:1340px){.y2-side{display:none}.y2-bottom{display:block}}
-@media (max-width:820px){.toolbar{flex-wrap:wrap}.toolbar input{flex:1 1 140px}.cat-tabs{order:3;flex-basis:100%}.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0}}
+@media (max-width:820px){.tb-row{flex-wrap:wrap}.tb-search{flex-basis:100%}.tb-count{flex:1 1 auto}.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0}}
 @media (max-width:600px){.head{flex-direction:column;gap:10px}.header-image{height:auto !important;width:100%}.header-image img{width:100%;height:auto;max-height:90px}.title{text-align:left;margin-left:0}.title h2{font-size:18px}.company h1{font-size:18px}td,th{padding:6px 4px}td.photo img{width:42px;height:42px}}
 @media print{body{background:#fff}.toolbar,.y2-side,.y2-bottom{display:none!important}.page{box-shadow:none;margin:0;width:auto;min-height:auto;padding:0}@page{size:A4;margin:12mm}}
 </style>
 </head>
 <body>
 <div class="toolbar">
-    <input type="search" id="product-search" placeholder="Search product" aria-label="Search product">
+    <div class="tb-row">
+        <div class="tb-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input type="search" id="product-search" placeholder="Search by product name, code or variant" aria-label="Search product" autocomplete="off">
+        </div>
+        <span class="tb-count" id="product-count"><strong><?= count($products); ?></strong> products</span>
+        <button type="button" class="print-button" onclick="window.print()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></svg>Print</button>
+    </div>
     <?php if ($categories) { ?>
-    <div class="cat-tabs" id="category-tabs" role="tablist" aria-label="Category">
-        <button type="button" class="active" data-category="">All</button>
-        <?php $tab_colors = ['#2563eb', '#16a34a', '#db2777', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626', '#0d9488', '#9333ea']; ?>
-        <?php foreach (array_values($categories) as $tab_index => $category) { ?><button type="button" data-category="<?= htmlspecialchars($category); ?>" style="--c:<?= $tab_colors[$tab_index % count($tab_colors)]; ?>"><?= htmlspecialchars($category); ?></button><?php } ?>
+    <div class="tb-cats">
+        <div class="cat-tabs" id="category-tabs" role="tablist" aria-label="Category">
+            <button type="button" class="active" data-category="">All <span><?= count($products); ?></span></button>
+            <?php foreach (array_values($categories) as $category) { ?><button type="button" data-category="<?= htmlspecialchars($category); ?>"><?= htmlspecialchars($category); ?> <span><?= (int)($category_counts[$category] ?? 0); ?></span></button><?php } ?>
+        </div>
+        <button type="button" class="cat-more" id="cat-more" hidden>More categories &#9662;</button>
     </div>
     <?php } ?>
-    <button type="button" class="print-button" onclick="window.print()">Print</button>
 </div>
 <main class="page">
     <section class="head">
@@ -184,17 +212,18 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
 
     <table>
         <?php // Price column only when the link was made with Show Price. ?>
-        <colgroup><col style="width:62px"><col><?php if ($show_price) { ?><col style="width:15%"><?php } ?><col style="width:16%"></colgroup>
+        <colgroup><col style="width:62px"><col><col style="width:17%"><?php if ($show_price) { ?><col style="width:15%"><?php } ?><col style="width:16%"></colgroup>
         <thead>
             <tr>
                 <th>Photo</th>
                 <th>Product Name</th>
+                <th>Category</th>
                 <?php if ($show_price) { ?><th class="num">Price</th><?php } ?>
                 <th class="num">Stock</th>
             </tr>
         </thead>
         <tbody id="product-rows">
-            <?php if (!$products) { ?><tr><td colspan="<?= $show_price ? 4 : 3; ?>" class="empty">No products yet.</td></tr><?php } ?>
+            <?php if (!$products) { ?><tr><td colspan="<?= $show_price ? 5 : 4; ?>" class="empty">No products yet.</td></tr><?php } ?>
             <?php foreach ($products as $product) {
                 $photo = $file_url('products', $product['photo_path']);
                 $search = strtolower($product['product_name'] . ' ' . implode(' ', array_keys($product['variants'])));
@@ -207,6 +236,7 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
                         <?php foreach ($row_tags as $row_tag) { ?><span class="tag tag-<?= $row_tag; ?>"><?= ['offer' => 'OFFER', 'new' => 'NEW ARRIVAL', 'hot' => 'HOT SALE', 'soon' => 'COMING SOON'][$row_tag]; ?></span><?php } ?>
                         <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . ((float)$count > 0 ? 'Available' : 'Stock out'), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
                     </td>
+                    <td class="cat"><?= htmlspecialchars(trim((string)($product['category_name'] ?? '')) !== '' ? (string)$product['category_name'] : '-'); ?></td>
                     <?php // Stock out or Coming Soon: the price shows N/A. ?>
                     <?php $coming_soon = in_array('soon', $row_tags, true); ?>
                     <?php if ($show_price) { ?><td class="num"><?= $coming_soon || ($product['tracks_stock'] && (float)$product['stock'] <= 0) ? 'N/A' : ((float)$product['sale_price'] > 0 ? 'BDT ' . number_format((float)$product['sale_price'], 2) : '-'); ?></td><?php } ?>
@@ -227,20 +257,49 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
 <script>
 // Search (name, code or variant) and the category tab together pick the rows shown.
 var productCategory = '';
+var productTotal = document.querySelectorAll('#product-rows tr[data-search]').length;
 function filterProducts() {
-    var text = document.getElementById('product-search').value.trim().toLowerCase();
+    var text = document.getElementById('product-search').value.trim().toLowerCase(), shown = 0;
     document.querySelectorAll('#product-rows tr[data-search]').forEach(function (row) {
         var show = (!text || row.getAttribute('data-search').indexOf(text) !== -1)
             && (!productCategory || row.getAttribute('data-category') === productCategory);
         row.style.display = show ? '' : 'none';
+        if (show) shown++;
     });
+    // How many are shown, and a line when nothing matches.
+    var count = document.getElementById('product-count');
+    if (count) count.innerHTML = shown === productTotal ? '<strong>' + productTotal + '</strong> products' : '<strong>' + shown + '</strong> of ' + productTotal + ' products';
+    var none = document.getElementById('no-match');
+    if (!shown && productTotal) {
+        if (!none) {
+            none = document.createElement('tr');
+            none.id = 'no-match';
+            none.className = 'no-match';
+            none.innerHTML = '<td colspan="' + document.querySelectorAll('table thead th').length + '">No product matches your search.</td>';
+            document.getElementById('product-rows').appendChild(none);
+        }
+    } else if (none) {
+        none.remove();
+    }
     A4Pages.refresh();
 }
+// Categories: two rows at first; "More categories" shows them all.
+(function () {
+    var tabs = document.getElementById('category-tabs'), more = document.getElementById('cat-more');
+    if (!tabs || !more) return;
+    if (tabs.scrollHeight > tabs.clientHeight + 4) more.hidden = false;
+    more.addEventListener('click', function () {
+        var open = tabs.classList.toggle('expanded');
+        more.innerHTML = open ? 'Fewer categories &#9652;' : 'More categories &#9662;';
+    });
+})();
 document.getElementById('product-search').addEventListener('input', filterProducts);
 document.querySelectorAll('#category-tabs button').forEach(function (tab) {
     tab.addEventListener('click', function () {
         document.querySelectorAll('#category-tabs button').forEach(function (other) { other.classList.toggle('active', other === tab); });
         productCategory = tab.getAttribute('data-category');
+        // A category is chosen: the search starts again (the box is cleared).
+        document.getElementById('product-search').value = '';
         filterProducts();
     });
 });

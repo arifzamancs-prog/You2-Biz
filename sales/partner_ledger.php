@@ -4,6 +4,7 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/partner_shop_helper.php';
 require_once '../includes/customer_due_allocation_helper.php'; // invoice delete rules for the Del buttons
+require_once '../includes/product_purchase_details_helper.php'; // Model (Purchase Details) on Bring Product
 
 // One Partner Shop: what was brought from it and given to it, cash both ways, and the balance.
 $user_id = (int)$_SESSION['user_id'];
@@ -75,7 +76,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'bring
             if (!$bring_items) {
                 $bring_items[] = ['product_id' => $_POST['product_id'] ?? 0, 'variant_name' => $_POST['variant_name'] ?? '', 'qty' => $_POST['qty'] ?? '', 'unit_cost' => $_POST['unit_cost'] ?? 0, 'serials' => $_POST['serials'] ?? ''];
             }
-            [, $purchase_no] = partner_shop_bring_items($conn, $user_id, $branch_id, $partner, $bring_items, $_POST['note'] ?? '');
+            // Multi Branch: the admin may send the stock to another branch (the purchase stays here).
+            $stock_branch_id = 0;
+            if (is_admin_user() && company_multi_branch_enabled($conn, $user_id) && (int)($_POST['stock_branch_id'] ?? 0) > 0) {
+                $stock_branch_id = (int)$_POST['stock_branch_id'];
+                $stock_branch_ok = mysqli_fetch_row(mysqli_query($conn, "SELECT id FROM branches WHERE id={$stock_branch_id} AND user_id=" . (int)$user_id . " AND status='active' LIMIT 1"));
+                if (!$stock_branch_ok) throw new RuntimeException('Select an active branch for the stock.');
+            }
+            [, $purchase_no] = partner_shop_bring_items($conn, $user_id, $branch_id, $partner, $bring_items, $_POST['note'] ?? '', $stock_branch_id);
             mysqli_commit($conn);
             $_SESSION['partner_success'] = 'Brought into stock (' . $purchase_no . '). You owe them for it until it is paid.';
             header('Location: partner_ledger.php?id=' . $partner_id);
@@ -192,6 +200,24 @@ if ($can_pay) {
         ];
     }
 }
+
+// Model (Product Settings → Purchase Details: Show): a Model box lists only that model's products,
+// the model shows with each product (so it can be typed in the search), and a new product takes one.
+$bring_model_on = $can_pay && product_purchase_details_enabled() && product_form_option_enabled($conn, $user_id, 'purchase_details');
+$bring_models = [];
+if ($bring_model_on) {
+    require_once '../includes/sale_by_model_helper.php';
+    $bring_model_map = sale_by_model_map($conn, $user_id);
+    foreach ($bring_products as &$bring_product_row) {
+        $bring_product_row['model'] = $bring_model_map[$bring_product_row['id']] ?? '';
+        if ($bring_product_row['model'] !== '') $bring_product_row['name'] .= ' · Model: ' . $bring_product_row['model'];
+    }
+    unset($bring_product_row);
+    $bring_models = array_values(array_unique(array_values($bring_model_map)));
+    natcasesort($bring_models);
+}
+// Multi Branch: the admin chooses the branch the brought stock goes into.
+$bring_branch_choice = $can_pay && is_admin_user() && company_multi_branch_enabled($conn, $user_id) && count($bring_branch_names ?? []) > 1;
 
 $wallets = [];
 $result = mysqli_query($conn, "SELECT id, wallet_name, balance FROM wallets WHERE user_id={$user_id} AND branch_id={$branch_id} AND status='active' ORDER BY wallet_name");
@@ -346,6 +372,11 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                 <input type="hidden" name="action" value="bring">
                 <h6 class="font-weight-bold mb-2"><i class="fas fa-dolly mr-1"></i>Bring Product from <?= htmlspecialchars($partner['name']); ?> (Stock In)</h6>
                 <div class="row">
+                    <?php if ($bring_model_on) { ?>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="bring_model">Model</label>
+                        <select id="bring_model" class="form-control"><option value="">All models</option><?php foreach ($bring_models as $bring_model) { ?><option value="<?= htmlspecialchars($bring_model); ?>"><?= htmlspecialchars($bring_model); ?></option><?php } ?></select>
+                    </div></div>
+                    <?php } ?>
                     <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1 d-flex justify-content-between" for="bring_product"><span>Product</span><?php if ($bring_categories) { ?><a href="#" id="bring_new_toggle" class="font-weight-normal small"><i class="fas fa-plus mr-1"></i>New product</a><?php } ?></label>
                         <select name="product_id" id="bring_product" class="form-control" required>
                             <option value="">Select product</option>
@@ -358,9 +389,10 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                             <div class="small font-weight-bold mb-1">New product <span class="text-muted font-weight-normal">(not in the list yet: it is added to Products and chosen here)</span></div>
                             <div class="form-row">
                                 <div class="col-md-3 mb-1"><input type="text" id="bring_new_name" class="form-control form-control-sm" placeholder="Product name" maxlength="255"></div>
-                                <div class="col-md-2 mb-1"><input type="text" id="bring_new_sku" class="form-control form-control-sm" placeholder="Code"></div>
+                                <?php if ($bring_model_on) { ?><div class="col-md-2 mb-1"><input type="text" id="bring_new_model" class="form-control form-control-sm" placeholder="Model" maxlength="120" list="bring_model_list"><datalist id="bring_model_list"><?php foreach ($bring_models as $bring_model) { ?><option value="<?= htmlspecialchars($bring_model); ?>"><?php } ?></datalist></div><?php } ?>
+                                <div class="col-md-<?= $bring_model_on ? 1 : 2; ?> mb-1"><input type="text" id="bring_new_sku" class="form-control form-control-sm" placeholder="Code"></div>
                                 <div class="col-md-2 mb-1"><select id="bring_new_category" class="form-control form-control-sm"><option value="">Select Category</option><?php foreach ($bring_categories as $category) { ?><option value="<?= $category['id']; ?>"><?= htmlspecialchars($category['name']); ?></option><?php } ?></select></div>
-                                <div class="col-md-2 mb-1"><input type="number" step="0.01" min="0" id="bring_new_cost" class="form-control form-control-sm" placeholder="Purchase price"></div>
+                                <div class="col-md-<?= $bring_model_on ? 1 : 2; ?> mb-1"><input type="number" step="0.01" min="0" id="bring_new_cost" class="form-control form-control-sm" placeholder="<?= $bring_model_on ? 'Cost' : 'Purchase price'; ?>" title="Purchase price"></div>
                                 <div class="col-md-2 mb-1"><input type="number" step="0.01" min="0" id="bring_new_sale" class="form-control form-control-sm" placeholder="Sale price"></div>
                                 <div class="col-md-1 mb-1"><button type="button" id="bring_new_save" class="btn btn-success btn-sm btn-block">Add</button></div>
                             </div>
@@ -381,7 +413,14 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                 <div class="table-responsive d-none" id="bring_list_wrap"><table class="table table-sm table-bordered bg-white mb-2"><thead class="thead-light"><tr><th>Product</th><th style="width:80px">Qty</th><th style="width:110px" class="text-right">Cost (each)</th><th style="width:110px" class="text-right">Total</th><th style="width:40px"></th></tr></thead><tbody id="bring_list"></tbody><tfoot><tr><th colspan="3" class="text-right">Total</th><th class="text-right" id="bring_list_total"></th><th></th></tr></tfoot></table></div>
                 <button type="submit" class="btn btn-warning btn-sm"><i class="fas fa-check mr-1"></i>Save Stock In</button>
                 <?php // The branch the stock goes into: the selected branch (the partner's own; see partner_shop_bring). ?>
+                <?php if ($bring_branch_choice) { // Multi Branch: the admin picks the branch (the partner's own by default). ?>
+                <span class="d-inline-flex align-items-center border rounded bg-white ml-2 px-2 py-1" style="gap:6px;font-size:.85rem"><i class="fas fa-warehouse text-warning"></i><label for="bring_stock_branch" class="mb-0">Stock goes into:</label>
+                    <select name="stock_branch_id" id="bring_stock_branch" class="form-control form-control-sm font-weight-bold" style="width:auto;height:26px;padding:0 6px">
+                        <?php $bring_stock_selected = (int)($bring_post['stock_branch_id'] ?? $branch_id); foreach ($bring_branch_names as $bring_branch_id => $bring_branch_name) { ?><option value="<?= (int)$bring_branch_id; ?>"<?= (int)$bring_branch_id === $bring_stock_selected ? ' selected' : ''; ?>><?= htmlspecialchars($bring_branch_name); ?></option><?php } ?>
+                    </select></span>
+                <?php } else { ?>
                 <span class="badge badge-light border ml-2 px-2 py-1" style="font-size:.85rem"><i class="fas fa-warehouse mr-1 text-warning"></i>Stock goes into: <strong><?= htmlspecialchars($bring_branch_names[(int)$branch_id] ?? ('Branch #' . (int)$branch_id)); ?></strong></span>
+                <?php } ?>
                 <small class="text-muted ml-2">You owe the partner its cost until it is paid.</small>
             </form>
         </div>
@@ -430,6 +469,26 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
             partnerVariantTiles(variant, function (name) { var item = products[product.value]; return item ? ((item.stock[thisBranch] || {})[name] || 0) : null; });
             product.addEventListener('change', function () { choose(false); });
             variant.addEventListener('change', showStock);
+            // Stock goes into another branch (admin, Multi Branch): the stock shown is that branch's.
+            var stockBranchBox = document.getElementById('bring_stock_branch');
+            if (stockBranchBox) { thisBranch = stockBranchBox.value; stockBranchBox.addEventListener('change', function () { thisBranch = this.value; showStock(); }); }
+            // Model (Purchase Details): only the chosen model's products in the Product box.
+            var modelBox = document.getElementById('bring_model');
+            var allProductOptions = [].map.call(product.options, function (o) { return [o.value, o.text]; });
+            function filterByModel() {
+                if (!modelBox) return;
+                var model = modelBox.value, current = product.value;
+                product.innerHTML = '';
+                allProductOptions.forEach(function (p) {
+                    if (p[0] !== '' && model !== '' && ((products[p[0]] || {}).model || '') !== model) return;
+                    product.appendChild(new Option(p[1], p[0]));
+                });
+                var keep = [].some.call(product.options, function (o) { return o.value === current; });
+                product.value = keep ? current : '';
+                if (window.jQuery) jQuery(product).trigger('change.select2');
+                if (!keep && current) choose(false);
+            }
+            if (modelBox) modelBox.addEventListener('change', filterByModel);
             qty.addEventListener('input', showTotal);
             cost.addEventListener('input', showTotal);
             choose(cost.value !== '');
@@ -540,21 +599,30 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                     data.append('sale_price', sale);
                     data.append('current_stock', 0);
                     data.append('minimum_stock', 0);
+                    var newModel = field('model') ? field('model').value.trim() : '';
+                    if (newModel !== '') { data.append('purchase_details_form', 1); data.append('purchase_details_on', 1); data.append('purchase_details[model]', newModel); }
                     newSave.disabled = true;
                     fetch(<?= json_encode(app_path('products/create.php')); ?>, {method: 'POST', body: data, credentials: 'same-origin', headers: {'X-Requested-With': 'XMLHttpRequest'}})
                         .then(function (response) { return response.json(); })
                         .then(function (result) {
                             if (!result || !result.ok) return fail(result && result.message ? result.message : 'The product could not be saved.');
                             var made = result.product, category = categories[field('category').value] || {variants: []};
-                            var label = made.name + (made.sku ? ' [' + made.sku + ']' : '');
-                            products[made.id] = {id: made.id, name: label, cost: buy, variants: category.variants, stock: {}, serial: false};
-                            var option = new Option(label, made.id, true, true);
-                            product.appendChild(option);
+                            var label = made.name + (made.sku ? ' [' + made.sku + ']' : '') + (newModel !== '' ? ' · Model: ' + newModel : '');
+                            products[made.id] = {id: made.id, name: label, cost: buy, variants: category.variants, stock: {}, serial: false, model: newModel};
+                            allProductOptions.push([String(made.id), label]);
+                            if (modelBox) {
+                                if (newModel !== '' && ![].some.call(modelBox.options, function (o) { return o.value === newModel; })) modelBox.appendChild(new Option(newModel, newModel));
+                                modelBox.value = newModel;
+                                filterByModel();
+                            } else {
+                                product.appendChild(new Option(label, made.id, true, true));
+                            }
                             product.value = String(made.id);
                             if (window.jQuery) jQuery(product).trigger('change.select2');
                             choose(false);
                             field('name').value = ''; field('cost').value = ''; field('sale').value = '';
                             field('sku').value = ''; field('category').value = '';
+                            if (field('model')) field('model').value = '';
                             newPanel.classList.add('d-none');
                             qty.focus();
                         })
@@ -578,6 +646,11 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
             <form class="border rounded p-3 bg-light" autocomplete="off" id="partner-give-form" data-no-ajax="true">
                 <h6 class="font-weight-bold mb-2"><i class="fas fa-people-carry mr-1"></i>Give Product to <?= htmlspecialchars($partner['name']); ?></h6>
                 <div class="row">
+                    <?php if ($bring_model_on) { // Model (Purchase Details): only that model's products below. ?>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1" for="give_model">Model</label>
+                        <select id="give_model" class="form-control"><option value="">All models</option><?php foreach ($bring_models as $bring_model) { ?><option value="<?= htmlspecialchars($bring_model); ?>"><?= htmlspecialchars($bring_model); ?></option><?php } ?></select>
+                    </div></div>
+                    <?php } ?>
                     <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1" for="give_product">Product</label>
                         <select id="give_product" class="form-control">
                             <option value="">Select product</option>
@@ -629,6 +702,20 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                 stockText.classList.remove('d-none');
             }
             function showTotal() { var t = (parseFloat(qty.value) || 0) * (parseFloat(price.value) || 0); total.value = t ? t.toFixed(2) : ''; }
+            // Model (Purchase Details): only the chosen model's products in the Product box.
+            var giveModel = el('model'), giveAllOptions = [].map.call(product.options, function (o) { return [o.value, o.text]; });
+            if (giveModel) giveModel.addEventListener('change', function () {
+                var model = giveModel.value, current = product.value;
+                product.innerHTML = '';
+                giveAllOptions.forEach(function (p) {
+                    if (p[0] !== '' && model !== '' && ((products[p[0]] || {}).model || '') !== model) return;
+                    product.appendChild(new Option(p[1], p[0]));
+                });
+                var keep = [].some.call(product.options, function (o) { return o.value === current; });
+                product.value = keep ? current : '';
+                if (window.jQuery) jQuery(product).trigger('change.select2');
+                if (!keep && current) choose();
+            });
             function choose() {
                 var item = products[product.value] || null;
                 variant.innerHTML = '<option value=""></option>'; // nothing ticked until a variant is chosen

@@ -231,8 +231,11 @@ if($partner_table && mysqli_num_rows($partner_table) > 0){
 <script>
 $(function(){
     // Customer Due list: instant search and Show entries (keeps the order: those with due first).
-    if ($.fn.DataTable && $('#recent-previous-due tbody td[colspan]').length === 0) {
-        $('#recent-previous-due').DataTable({order: [], pageLength: 10, autoWidth: false, columnDefs: [{targets: -1, orderable: false, searchable: false}]});
+    // An empty list keeps its message ("Nobody has anything due.") as the list's empty text.
+    if ($.fn.DataTable) {
+        var dueEmpty = $('#recent-previous-due tbody td[colspan]').closest('tr'), dueEmptyText = $.trim(dueEmpty.text());
+        dueEmpty.remove();
+        $('#recent-previous-due').DataTable({order: [], pageLength: 10, autoWidth: false, columnDefs: [{targets: -1, orderable: false, searchable: false}], language: dueEmptyText ? {emptyTable: dueEmptyText} : {}});
     }
     $('.customer-select').select2({
         theme: 'bootstrap4',

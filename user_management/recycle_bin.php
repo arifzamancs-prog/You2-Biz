@@ -97,7 +97,7 @@ require_once '../includes/sidebar.php';
         <?php } ?>
         <p class="text-muted small mb-3">Deleted invoices, purchases, expenses, money in, vendor due payments, transfers and wallet cash outs stay here for <?= RECYCLE_BIN_KEEP_DAYS; ?> days. Restore brings the record back with its own number, date, stock and wallet amounts. After <?= RECYCLE_BIN_KEEP_DAYS; ?> days an item is removed for good.</p>
 
-        <form method="get" class="form-row align-items-end mb-2">
+        <form data-table-filter method="get" class="form-row align-items-end mb-2">
             <div class="col-md-3 form-group mb-2">
                 <label class="mb-1">Type</label>
                 <select name="type" class="form-control">

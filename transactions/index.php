@@ -85,7 +85,7 @@ require_once '../includes/sidebar.php';
 
             <div class="card-body">
 
-                <form method="GET">
+                <form data-table-filter method="GET">
 
                     <div class="row">
 

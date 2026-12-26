@@ -633,6 +633,16 @@ if (!empty($dashboard_travel_plane) && function_exists('travel_sales_total') && 
 // Business chart: daily, weekly, monthly and yearly bars for the selected branch. Sales
 // come from the same source as Today's Sale; due bars show what is still unpaid on the
 // invoices / purchases dated in that period. Customer due exists only with sales invoices.
+// Business Overview → Profit: each bar's Sales − (Purchase + Expense) (a loss is below zero).
+function dashboard_chart_profit(array $data)
+{
+    if (!array_key_exists('profit', $data) || !isset($data['sales'])) return $data;
+    foreach ($data['sales'] as $i => $sale) {
+        $data['profit'][$i] = round((float)$sale - (float)($data['purchase'][$i] ?? 0) - (float)($data['expense'][$i] ?? 0), 2);
+    }
+    return $data;
+}
+
 $chart_today = new DateTimeImmutable('today');
 $chart_from = $chart_today->modify('first day of this month')->modify('-11 months')->format('Y-m-d');
 $chart_this_year = (int)$chart_today->format('Y');
@@ -641,6 +651,8 @@ $chart_series = [
     'sales' => ['label' => 'Sales', 'color' => '#28a745'],
     'purchase' => ['label' => 'Purchase', 'color' => '#ffc107'],
     'expense' => ['label' => 'Expense', 'color' => '#dc3545'],
+    // Profit = Sales − (Purchase + Expense) of each bar (worked out below, not read from a table).
+    'profit' => ['label' => 'Profit', 'color' => '#17a2b8'],
     'customer_due' => ['label' => 'Customer Due', 'color' => '#007bff'],
     'supplier_due' => ['label' => supplier_display_text('Supplier Due'), 'color' => '#6f42c1'],
 ];
@@ -849,6 +861,7 @@ if (isset($_GET['business_chart_from'], $_GET['business_chart_to'])) {
         }
         $custom_data[$key] = array_map(function ($value) { return round($value, 2); }, $custom_data[$key]);
     }
+    $custom_data = dashboard_chart_profit($custom_data);
 
     echo json_encode(['group' => $custom_group, 'labels' => $custom_labels, 'data' => $custom_data], JSON_UNESCAPED_UNICODE);
     exit;
@@ -923,6 +936,10 @@ for($year = $chart_this_year - 4; $year <= $chart_this_year; $year++){
     foreach(array_keys($chart_series) as $key){
         $business_chart['periods']['yearly']['data'][$key][] = round($chart_years[$key][$year] ?? 0, 2);
     }
+}
+
+foreach($business_chart['periods'] as $period => $period_chart){
+    $business_chart['periods'][$period]['data'] = dashboard_chart_profit($period_chart['data']);
 }
 
 // Profit Overview (Inventory & Sales, Fashion): Sales, Purchase, Expense, Gross Profit and

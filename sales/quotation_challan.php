@@ -82,21 +82,23 @@ require_once '../includes/sidebar.php';
                     <?php } ?>
                     <td><?= htmlspecialchars($row['created_by_name']); ?></td>
                     <td class="text-nowrap">
-                        <a href="sales_document_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-sm"><i class="fas fa-print"></i> Print</a>
+                        <a href="sales_document_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-sm" title="Print" aria-label="Print"><i class="fas fa-print"></i></a>
+                        <?php // PDF: the document exactly as it prints, saved as a file (assets/js/invoice_pdf.js). ?>
+                        <a href="sales_document_print.php?id=<?= (int)$row['id']; ?>" class="btn btn-info btn-sm invoice-pdf" data-name="<?= htmlspecialchars((string)$row['doc_no']); ?>" title="Download PDF" aria-label="Download PDF"><i class="fas fa-download"></i></a>
                         <?php if ($type === 'quotation' && !is_agent_user()) { ?>
                         <?php // Make the invoice from this quotation (Create Invoice, filled in; saved there as usual). ?>
-                        <a href="create_invoice.php?from_quotation=<?= (int)$row['id']; ?>" class="btn btn-primary btn-sm" title="Create Invoice from this quotation"><i class="fas fa-file-invoice"></i> Invoice</a>
+                        <a href="create_invoice.php?from_quotation=<?= (int)$row['id']; ?>" class="btn btn-primary btn-sm" title="Create Invoice from this quotation" aria-label="Create Invoice"><i class="fas fa-file-invoice"></i></a>
                         <?php } elseif ($type === 'challan' && !is_agent_user() && (int)$row['invoice_id'] <= 0) { ?>
                         <?php // Make the invoice from this challan: its company and products filled in, the challan no as Ref. ?>
-                        <a href="create_invoice.php?from_challan=<?= (int)$row['id']; ?>" class="btn btn-primary btn-sm" title="Create Invoice from this challan"><i class="fas fa-file-invoice"></i> Invoice</a>
+                        <a href="create_invoice.php?from_challan=<?= (int)$row['id']; ?>" class="btn btn-primary btn-sm" title="Create Invoice from this challan" aria-label="Create Invoice"><i class="fas fa-file-invoice"></i></a>
                         <?php } ?>
                         <?php if (manager_can_modify()) { ?>
-                        <a href="sales_document.php?id=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm">Edit</a>
+                        <a href="sales_document.php?id=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm" title="Edit" aria-label="Edit"><i class="fas fa-edit"></i></a>
                         <form method="post" class="d-inline" onsubmit="return confirm('Delete <?= htmlspecialchars($row['doc_no']); ?>?');">
                             <input type="hidden" name="action" value="delete">
                             <input type="hidden" name="id" value="<?= (int)$row['id']; ?>">
                             <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['sales_document_csrf']); ?>">
-                            <button type="submit" class="btn btn-danger btn-sm">Del</button>
+                            <button type="submit" class="btn btn-danger btn-sm" title="Delete" aria-label="Delete"><i class="fas fa-trash-alt"></i></button>
                         </form>
                         <?php } ?>
                     </td>
@@ -107,4 +109,10 @@ require_once '../includes/sidebar.php';
     </div>
 </div>
 
-<?php require_once '../includes/footer.php'; ?>
+<?php
+// PDF button: the two libraries load only when a PDF is asked for (assets/js/invoice_pdf.js).
+$doc_pdf_v = static fn($file) => app_path($file) . '?v=' . (int)@filemtime(dirname(__DIR__) . '/' . $file);
+$page_script = ($page_script ?? '') . '<script>window.INVOICE_PDF=' . json_encode(['libs' => [$doc_pdf_v('assets/vendor/html2canvas.min.js'), $doc_pdf_v('assets/vendor/jspdf.umd.min.js')]], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
+    . '<script src="' . htmlspecialchars($doc_pdf_v('assets/js/invoice_pdf.js')) . '"></script>';
+require_once '../includes/footer.php';
+?>

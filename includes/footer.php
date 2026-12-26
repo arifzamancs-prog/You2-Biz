@@ -58,6 +58,11 @@ You2 Biz &copy; <?= date('Y'); ?>
 })(window.jQuery);
 </script>
 
+<!-- Table tools on every list: drag a column edge to resize, an icon to show / hide columns, the date
+     filter (form data-table-filter) on the table's top line. Before the tables start. -->
+<script src="<?= htmlspecialchars(($app_root_path === '' ? '' : $app_root_path) . '/assets/js/table_tools.js?v=' . (int)@filemtime(dirname(__DIR__) . '/assets/js/table_tools.js')); ?>"></script>
+<script>if (window.TableTools) TableTools.auto();</script>
+
 <!-- Select2 -->
 <script src="<?= htmlspecialchars(($app_root_path === '' ? '' : $app_root_path) . '/adminlte/plugins/select2/js/select2.full.min.js'); ?>"></script>
 <script src="<?= htmlspecialchars(($app_root_path === '' ? '' : $app_root_path) . '/assets/js/select2_type_search.js'); ?>"></script>
@@ -91,12 +96,28 @@ $(function () {
 
         $(this).DataTable({
 
-            "responsive": tableResponsive,
+            // Responsive (columns folded under a +) on narrow screens only; wider screens have the table
+            // tools instead (assets/js/table_tools.js: resize and show / hide columns).
+            "responsive": tableResponsive && window.innerWidth < 768,
             "autoWidth": false,
             "order": []
 
         });
     });
+
+    // Any table marked data-datatable becomes a list with Show entries and Search (and the table tools).
+    // A lone "nothing here" row (one cell across the columns) becomes the list's empty message.
+    $("table[data-datatable]").each(function(){
+        if ($.fn.DataTable.isDataTable(this)) return;
+        var empty = $(this).children("tbody").children("tr").filter(function(){ var cells = $(this).children("td"); return cells.length === 1 && cells.attr("colspan"); });
+        var emptyText = empty.length ? $.trim(empty.first().text()) : "";
+        empty.remove();
+        var listOptions = {"responsive": window.innerWidth < 768, "autoWidth": false, "order": []};
+        if (emptyText !== "") listOptions.language = {"emptyTable": emptyText};
+        $(this).DataTable(listOptions);
+    });
+    // A list in a tab that was hidden gets its columns right when the tab opens.
+    $(document).on("shown.bs.tab", function(){ if ($.fn.dataTable) $.fn.dataTable.tables({visible: true, api: true}).columns.adjust(); });
 
 });
 
