@@ -30,10 +30,14 @@ try{
         throw new Exception("Please select a customer.");
     }
 
-    // A negative amount is the customer's advance: the company owes them (their balance goes down).
+    // Type Advance (or a negative amount) is the customer's advance: the company owes them
+    // (their balance goes down); Type Due adds to what they owe.
     $amount = round($amount, 2);
+    $entry_type = (string)($_POST['entry_type'] ?? '');
+    if($entry_type === 'advance') $amount = -abs($amount);
+    elseif($entry_type === 'due') $amount = abs($amount);
     if(!is_finite($amount) || abs($amount) < 0.01){
-        throw new Exception("Due Amount cannot be zero. Use a negative amount for money the customer is to get back.");
+        throw new Exception("Amount cannot be zero.");
     }
     $entry_status = $amount < 0 ? 'advance' : 'due';
 

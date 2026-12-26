@@ -208,7 +208,7 @@ require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 
-$type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 'Received' => 'success', 'Opening Due' => 'secondary', 'Settled' => 'dark'];
+$type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 'Received' => 'success', 'Opening Due' => 'secondary', 'Opening Advance' => 'success', 'Advance Refund' => 'info', 'Settled' => 'dark'];
 ?>
 
 <style>
@@ -1060,7 +1060,7 @@ $(function(){ if (!$.fn.DataTable) return;
         dom: "<\"row align-items-center\"<\"col-sm-4\"l><\"col-sm-4 text-center ledger-type-slot\"><\"col-sm-4\"f>>rt<\"row\"<\"col-sm-5\"i><\"col-sm-7\"p>>"});
     // Type filter between Show and Search: only Brought, Paid, Given, Received or Opening Due rows.
     var typeFilter = $("<select class=\"form-control form-control-sm d-inline-block w-auto\"><option value=\"\">All types</option></select>");
-    ["Brought", "Paid", "Given", "Received", "Opening Due", "Settled"].forEach(function (type) { typeFilter.append($("<option>").val(type).text(type)); });
+    ["Brought", "Paid", "Given", "Received", "Opening Due", "Opening Advance", "Advance Refund", "Settled"].forEach(function (type) { typeFilter.append($("<option>").val(type).text(type)); });
     $(".ledger-type-slot").append($("<label class=\"mb-0\">Type: </label>").append(typeFilter));
     typeFilter.on("change", function () { var type = this.value; ledger.column(1).search(type ? "^" + $.fn.dataTable.util.escapeRegex(type) + "$" : "", true, false).draw();
         // Print follows the chosen type.

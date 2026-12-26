@@ -1958,7 +1958,7 @@ function updatePreviousDueDisplay(){
     let previousDue = parseFloat(selectedOption.data("customer-previous-due")) || 0;
 
     if(customerBalance < 0){
-        $("#customer_balance_label").text("Outstanding Amount");
+        $("#customer_balance_label").text("Advance Amount"); // the customer paid over: Advance
         $("#previous_due_display").val("BDT " + outstandingAmount.toFixed(2));
         $("#previous_due_div").show();
     }else if(previousDue > 0){
@@ -2175,7 +2175,7 @@ function calculateDue(){
         $("#due_amount_label").text("Due Amount");
         $("#due_amount").val((grand - paid).toFixed(2));
     }else if(outstandingPayable > 0.01){
-        $("#due_amount_label").text("Outstanding Amount");
+        $("#due_amount_label").text("Advance Amount");
         $("#due_amount").val(outstandingPayable.toFixed(2));
     }else{
         $("#due_amount_label").text("Due Amount");

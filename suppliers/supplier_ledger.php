@@ -164,7 +164,8 @@ Total Paid
 <?= htmlspecialchars($current_due_label); ?>
 </th>
 
-<td>
+<?php // Due (we owe the vendor) in red, Advance (we paid over; adjusted on the next purchase) in green. ?>
+<td class="font-weight-bold <?= $data['current_due'] < -0.004 ? 'text-success' : ($data['current_due'] > 0.004 ? 'text-danger' : ''); ?>">
 <?= number_format($current_due_display, 2); ?>
 </td>
 

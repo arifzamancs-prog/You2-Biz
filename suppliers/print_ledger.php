@@ -56,7 +56,7 @@ $supplier = $data['supplier'];
 $ledger = $data['ledger'];
 $total_purchase = $data['total_purchase'];
 $total_paid = $data['total_paid'];
-$current_due_label = $data['current_due'] < 0 ? 'Outstanding Amount' : 'Current Due';
+$current_due_label = $data['current_due'] < 0 ? 'Advance' : 'Current Due';
 $current_due_display = $data['current_due_display'];
 $supplier_display_name = supplier_name_with_code($supplier['supplier_name'], $supplier['supplier_code'] ?? '');
 

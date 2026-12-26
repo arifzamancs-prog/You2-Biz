@@ -455,7 +455,9 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     $result = mysqli_query($conn, "SELECT id, amount, paid_amount, created_at FROM customer_opening_dues WHERE user_id={$user_id} AND customer_id={$customer_id}");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         // Edit / Del on the ledger page itself; Del only while nothing is received against it.
-        $rows[] = ['date' => substr((string)$row['created_at'], 0, 10), 'sort' => $row['created_at'], 'type' => 'Opening Due', 'ref' => '', 'ref_url' => '', 'details' => 'Opening due', 'we_owe' => 0.0, 'they_owe' => (float)$row['amount'],
+        // A negative entry is the partner's previous advance (Previous Due/Advance page): it lowers what they owe.
+        $is_opening_advance = (float)$row['amount'] < 0;
+        $rows[] = ['date' => substr((string)$row['created_at'], 0, 10), 'sort' => $row['created_at'], 'type' => $is_opening_advance ? 'Opening Advance' : 'Opening Due', 'ref' => '', 'ref_url' => '', 'details' => $is_opening_advance ? 'Opening advance' : 'Opening due', 'we_owe' => 0.0, 'they_owe' => (float)$row['amount'],
             'opening_id' => (int)$row['id'], 'opening_paid' => round((float)$row['paid_amount'], 2)]
             + ((float)$row['paid_amount'] > 0.004
                 ? $no_delete('BDT ' . number_format((float)$row['paid_amount'], 2) . ' is received against this opening due: delete those receipts first.')
@@ -481,6 +483,14 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $receipt_no = trim((string)($row['receipt_no'] ?? ''));
         $ref = $receipt_no !== '' ? $receipt_no : (string)($row['invoice_no'] ?? '');
+        // Their advance paid back in cash (Previous Due/Advance -> Pay): a Payment Voucher, not a receipt.
+        if ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0) {
+            $rows[] = ['date' => $row['payment_date'], 'sort' => $row['created_at'], 'type' => 'Advance Refund', 'note' => '', 'ref' => $ref,
+                'ref_url' => app_path('sales/print_advance_refund.php') . '?no=' . rawurlencode($receipt_no),
+                'details' => 'Advance paid back' . ($row['wallet_name'] ? ' (' . $row['wallet_name'] . ')' : ''), 'we_owe' => 0.0, 'they_owe' => -(float)$row['amount']]
+                + $no_delete('An advance payback cannot be changed here.');
+            continue;
+        }
         if ($receipt_no !== '') {
             $details = 'Payment received' . ($row['wallet_name'] ? ' (' . $row['wallet_name'] . ')' : '');
         } else {

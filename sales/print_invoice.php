@@ -152,7 +152,7 @@ $applied_outstanding_to_invoice = min(
     max($sale_amount - $cash_paid_amount, 0)
 );
 $balance_context_label = $has_outstanding_context
-    ? ($exchange_credit_amount > 0.009 ? 'Return Credit (Exchange)' : 'Outstanding Amount')
+    ? ($exchange_credit_amount > 0.009 ? 'Return Credit (Exchange)' : 'Advance Amount')
     : 'Previous Due';
 $balance_context_amount = $has_outstanding_context
     ? $outstanding_available_amount
@@ -161,7 +161,7 @@ $sale_with_previous_due = $has_outstanding_context
     ? ($sale_amount - $outstanding_available_amount)
     : ($sale_amount + $previous_due_display_amount);
 $sale_with_previous_due_label = $sale_with_previous_due < -0.01
-    ? 'Total(Outstanding)'
+    ? 'Total(Advance)'
     : 'Total';
 $sale_with_previous_due_display = abs($sale_with_previous_due);
 $has_sale_amount = $sale_amount > 0.01;
@@ -171,10 +171,10 @@ $calculated_balance_after_paid = $is_existing_customer_invoice
     ? ($customer_balance_display_base + $sale_amount - $cash_paid_amount)
     : ($sale_with_previous_due - $cash_paid_amount);
 $total_balance_label = $calculated_balance_after_paid < -0.01 || ((float)$invoice['due_amount']) < 0
-    ? 'Outstanding Amount'
+    ? 'Advance Amount'
     : 'Total Due';
 $total_balance_display = abs($calculated_balance_after_paid);
-$invoice_due_label = ((float)$invoice['due_amount']) < 0 ? 'Outstanding Amount' : 'Total Due';
+$invoice_due_label = ((float)$invoice['due_amount']) < 0 ? 'Advance Amount' : 'Total Due';
 $invoice_due_display = abs((float)$invoice['due_amount']);
 if(!$is_existing_customer_invoice && !$has_previous_due_context && $invoice_due_display > 0.01){
     $total_balance_label = $invoice_due_label;

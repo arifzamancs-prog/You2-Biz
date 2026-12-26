@@ -171,13 +171,13 @@ while($row=mysqli_fetch_assoc($result)){
 
         'trx_date'  => $row['payment_date'],
         'trx_time'  => (string)($row['created_at'] ?? ''),
-        'type'      => 'Payment',
+        'type'      => ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? 'Advance Refund' : 'Payment'),
         'reference' => $row['note'],
         'invoice_no' => $payment_invoice_no,
         'sort_order' => 2,
         'reference_id' => $row['id'],
-        'debit'     => 0,
-        'credit'    => $row['amount']
+        'debit'     => ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? -(float)$row['amount'] : 0),
+        'credit'    => ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? 0 : $row['amount'])
 
     ];
 
@@ -367,7 +367,7 @@ foreach($ledger as $entry){
 }
 
 $current_due = $total_sales - $total_paid;
-$current_due_label = $current_due < 0 ? 'Outstanding Amount' : 'Current Due';
+$current_due_label = $current_due < 0 ? 'Advance' : 'Current Due';
 $current_due_display = $current_due < 0 ? abs($current_due) : $current_due;
 
 $running_ledger = [];

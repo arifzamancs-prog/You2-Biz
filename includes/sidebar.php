@@ -474,7 +474,7 @@ $sidebar_vendor_due_history_item = [['href' => app_path('suppliers/supplier_paym
 $sidebar_vendor_previous_due = isset($conn) && $conn instanceof mysqli && !empty($_SESSION['user_id'])
     && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true);
 $sidebar_vendor_pay_items = $sidebar_vendor_previous_due
-    ? [['href' => app_path('suppliers/opening_due_entry.php'), 'label' => 'Previous Due']]
+    ? [['href' => app_path('suppliers/opening_due_entry.php'), 'label' => 'Previous Due/Advance']]
     : array_merge([['href' => app_path('suppliers/supplier_payment.php'), 'label' => supplier_display_text('Supplier Due Payment')]], $sidebar_vendor_due_history_item);
 
 // Inventory & Sales, Fashion retail and Restaurant & Cafe use the You2 Wallet customer
@@ -844,6 +844,10 @@ unset($_SESSION['company_switch_notice']);
                         $sidebar_customer_items = [
                             ['href'=>app_path('customers/index.php'),'label'=>'Create Customer'],
                         ];
+                        // Customers' Previous Due/Advance (under Multi Branch only the company admin enters them).
+                        if(!is_agent_user() && (!company_multi_branch_enabled($conn, (int)$_SESSION['user_id']) || is_admin_user())){
+                            $sidebar_customer_items[] = ['href'=>app_path('sales/opening_due_entry.php'),'label'=>'Previous Due/Advance'];
+                        }
                         if(is_admin_user() && !$sidebar_customer_wallet_module){
                             $sidebar_customer_items[] = [
                                 'href'=>app_path('customers/form_settings.php'),
@@ -960,19 +964,8 @@ unset($_SESSION['company_switch_notice']);
                     if(route_sales_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_sales_items[] = ['href' => app_path('sales/route_sheets.php'), 'label' => 'Wholesale Distribution'];
                 }
                 if (fifo_inventory_damage_return_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_sales_items[] = ['href'=>app_path('sales/damaged_return.php'),'label'=>'Return Damaged','badge'=>$sidebar_damage_return_available_count];
-                if (!company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) {
-                    $sidebar_sales_items[] = [
-                        'href' => app_path('sales/opening_due_entry.php'),
-                        'label' => 'Previous Due',
-                    ];
-                } else {
-                    // Under Multi Branch only the company admin enters customers' previous dues.
-                    if (is_admin_user()) {
-                        $sidebar_sales_items[] = [
-                            'href' => app_path('sales/opening_due_entry.php'),
-                            'label' => 'Previous Due',
-                        ];
-                    }
+                // Customers' Previous Due/Advance is under Customer Manage (below).
+                if (company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) {
                     $sidebar_sales_items[] = [
                         'href' => app_path('sales/receive_stock.php'),
                         'label' => 'Product Send/Receive',
@@ -1077,7 +1070,15 @@ unset($_SESSION['company_switch_notice']);
                             'href' => app_path('customers/index.php'),
                             'label' => 'Create Customer',
                         ],
-                    ], is_admin_user() && !$sidebar_customer_wallet_module ? [
+                    ],
+                    // Customers' Previous Due/Advance (under Multi Branch only the company admin enters them).
+                    !is_agent_user() && (!company_multi_branch_enabled($conn, (int)$_SESSION['user_id']) || is_admin_user()) ? [
+                        [
+                            'href' => app_path('sales/opening_due_entry.php'),
+                            'label' => 'Previous Due/Advance',
+                        ],
+                    ] : [],
+                    is_admin_user() && !$sidebar_customer_wallet_module ? [
                         [
                             'href' => app_path('customers/form_settings.php'),
                             'label' => 'Cus. form settings',

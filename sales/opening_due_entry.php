@@ -15,13 +15,21 @@ if(is_agent_user()){
 $user_id = (int)$_SESSION['user_id'];
 ensure_customer_opening_due_tables($conn);
 
+// Each customer with the same figures as the list (and the Customer Ledger): Total Due
+// (invoices + previous due/advance entries), Paid and the balance (Due or Advance). Shown under
+// the Customer box when one is picked.
 $customers = mysqli_query(
     $conn,
-    "SELECT id, customer_name, phone
-     FROM customers
-     WHERE user_id={$user_id}
-     AND status='active'
-     ORDER BY customer_name ASC"
+    "SELECT c.id, c.customer_name, c.phone,
+            COALESCE(inv.total, 0) + COALESCE(od.total, 0) AS total_amount,
+            COALESCE(pay.paid, 0) AS paid_amount
+     FROM customers c
+     LEFT JOIN (SELECT customer_id, SUM(total_amount) AS total FROM invoices WHERE user_id={$user_id} AND accounting_status='posted' GROUP BY customer_id) inv ON inv.customer_id = c.id
+     LEFT JOIN (SELECT customer_id, SUM(amount) AS total FROM customer_opening_dues WHERE user_id={$user_id} GROUP BY customer_id) od ON od.customer_id = c.id
+     LEFT JOIN (SELECT customer_id, SUM(amount) AS paid FROM customer_payments WHERE user_id={$user_id} GROUP BY customer_id) pay ON pay.customer_id = c.id
+     WHERE c.user_id={$user_id}
+     AND c.status='active'
+     ORDER BY c.customer_name ASC"
 );
 
 // Amounts without decimals (paisa shows only when there is some).
@@ -68,8 +76,10 @@ if($partner_table && mysqli_num_rows($partner_table) > 0){
 
         <?php if(isset($_GET['success'])){ ?>
             <div class="alert alert-success">
-                Previous due entry saved successfully.
+                Previous due / advance entry saved successfully.
             </div>
+            <?php // The message shows once: a reload does not bring it back. ?>
+            <script>if (window.history.replaceState) history.replaceState(null, '', 'opening_due_entry.php' + location.hash);</script>
         <?php } ?>
 
         <?php if(isset($_GET['paid'])){ ?>
@@ -90,10 +100,10 @@ if($partner_table && mysqli_num_rows($partner_table) > 0){
         <div class="row">
             <div class="col-md-5 col-lg-4 col-xl-3">
                 <?php // Short form: tighter spacing and a 2-line note. ?>
-                <style>.od-form .form-group{margin-bottom:.55rem}.od-form label{margin-bottom:.15rem}</style>
+                <style>.od-form .form-group{margin-bottom:.55rem}.od-form label{margin-bottom:.15rem}#recent-previous-due .opening-due-pay,#recent-previous-due .opening-advance-pay,#recent-previous-due a[title^="Partner Shop"]{min-width:66px}</style>
                 <div class="card">
                     <div class="card-header py-2">
-                        <h3 class="card-title">Add Previous Due</h3>
+                        <h3 class="card-title">Add Previous Entry</h3>
                     </div>
                     <div class="card-body py-2">
                         <form method="post" action="opening_due_save.php" class="od-form">
@@ -102,17 +112,34 @@ if($partner_table && mysqli_num_rows($partner_table) > 0){
                                 <select name="customer_id" class="form-control customer-select" required>
                                     <option value="">Select Customer</option>
                                     <?php while($customer = mysqli_fetch_assoc($customers)){ ?>
-                                        <option value="<?= (int)$customer['id']; ?>">
+                                        <?php $opt_total = round((float)$customer['total_amount'], 2); $opt_paid = round((float)$customer['paid_amount'], 2); $opt_balance = round($opt_total - $opt_paid, 2); ?>
+                                        <option value="<?= (int)$customer['id']; ?>" data-total="<?= $opt_total; ?>" data-paid="<?= $opt_paid; ?>" data-due="<?= max($opt_balance, 0) + 0; ?>" data-advance="<?= max(-$opt_balance, 0) + 0; ?>">
                                             <?= htmlspecialchars($customer['customer_name'] . ' (Ph. ' . $customer['phone'] . ')'); ?>
                                         </option>
                                     <?php } ?>
                                 </select>
                             </div>
 
+                            <div id="od-customer-summary" class="d-none mb-2">
+                                <table class="table table-sm table-bordered mb-0 small text-center">
+                                    <thead class="thead-light"><tr><th>Total Due</th><th>Paid</th><th>Due</th><th>Advance</th></tr></thead>
+                                    <tbody><tr><td data-k="total"></td><td data-k="paid"></td><td data-k="due" class="text-danger font-weight-bold"></td><td data-k="advance" class="text-success font-weight-bold"></td></tr></tbody>
+                                </table>
+                            </div>
+
+                            <?php // Due: the customer owes us; Advance: the customer paid over (we owe them). ?>
+                            <div class="form-group">
+                                <label>Type</label>
+                                <select name="entry_type" class="form-control">
+                                    <option value="due">Due</option>
+                                    <option value="advance">Advance</option>
+                                </select>
+                            </div>
+
                             <div class="form-row">
                                 <div class="form-group col-12">
-                                    <label>Due Amount</label>
-                                    <input type="number" step="0.01" name="amount" class="form-control" required>
+                                    <label>Amount</label>
+                                    <input type="number" step="0.01" min="0.01" name="amount" class="form-control" required>
                                 </div>
                                 <div class="form-group col-12">
                                     <label>Entry Date</label>
@@ -141,37 +168,40 @@ if($partner_table && mysqli_num_rows($partner_table) > 0){
             <div class="col-md col-lg" style="min-width:0">
                 <div class="card">
                     <div class="card-header d-flex align-items-center">
-                        <h3 class="card-title">Customer Due</h3>
+                        <h3 class="card-title">Customer Due/Advance List</h3>
                         <a href="<?= htmlspecialchars(app_path('reports/previous_due_report.php')); ?>" class="btn btn-outline-primary btn-sm ml-auto" title="Every entry">More <i class="fas fa-angle-double-right ml-1"></i></a>
                     </div>
                     <div class="card-body">
                         <div class="table-responsive">
-                        <table id="recent-previous-due" class="table table-bordered table-striped mb-0 text-nowrap">
+                        <table id="recent-previous-due" class="table table-bordered table-striped mb-0">
                             <thead>
                                 <tr>
-                                    <th>Customer</th>
-                                    <th>Total Due</th>
-                                    <th>Paid</th>
-                                    <th>Due</th>
+                                    <?php // Customer narrower; the money columns a little wider. ?>
+                                    <th style="width:1%">SL No.</th>
+                                    <th style="width:30%">Customer</th>
+                                    <th style="width:13%">Total Due</th>
+                                    <th style="width:13%">Paid</th>
+                                    <th style="width:13%">Due</th>
+                                    <th style="width:13%">Advance</th>
                                     <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <?php while($row = mysqli_fetch_assoc($customer_dues)){ $row_balance = round((float)$row['balance'], 2); $row_due = max($row_balance, 0); ?>
+                                <?php $row_sl = 0; while($row = mysqli_fetch_assoc($customer_dues)){ $row_sl++; $row_balance = round((float)$row['balance'], 2); $row_due = max($row_balance, 0); ?>
                                     <tr>
+                                        <td><?= $row_sl; ?></td>
                                         <td>
                                             <strong><?= htmlspecialchars($row['customer_name']); ?></strong><?php if(trim((string)$row['phone']) !== ''){ ?>, <span class="text-muted">Phone: <?= htmlspecialchars($row['phone']); ?></span><?php } ?>
                                         </td>
                                         <td><?= opening_due_amount_text($row['total_amount']); ?></td>
                                         <td><?= opening_due_amount_text($row['paid_amount']); ?></td>
-                                        <td>
-                                            <strong class="<?= $row_due > 0.009 ? 'text-danger' : ''; ?>"><?= opening_due_amount_text($row_due); ?></strong>
-                                            <?php if($row_balance < -0.009){ ?><br><small class="text-success font-weight-bold" title="Advance: the customer is to get this back">Advance <?= opening_due_amount_text(abs($row_balance)); ?></small><?php } ?>
-                                        </td>
-                                        <td class="text-nowrap"><?php // Pay: all of the customer's due, or part of it, in a popup; Ledger: the customer's ledger. ?><?php $row_partner = $partner_of_customer[(int)$row['customer_id']] ?? 0; if($row_due > 0.009 && $row_partner > 0){ ?><a href="partner_ledger.php?id=<?= $row_partner; ?>" class="btn btn-primary btn-sm" title="Partner Shop: receive from its Partner Ledger">Pay</a><?php }elseif($row_due > 0.009){ ?><a href="payment_entry.php?customer_id=<?= (int)$row['customer_id']; ?>" class="btn btn-primary btn-sm opening-due-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Receive payment">Pay</a><?php }elseif((float)$row['total_amount'] > 0){ ?><span class="badge badge-success">Paid</span><?php } ?> <a href="<?= htmlspecialchars(app_path('customers/customer_ledger.php?id=' . (int)$row['customer_id'])); ?>" class="btn btn-success btn-sm" title="Customer ledger">Ledger</a></td>
+                                        <?php // Due (the customer owes us) and Advance (the customer paid over) in their own columns. ?>
+                                        <td><?php if($row_due > 0.009){ ?><strong class="text-danger"><?= opening_due_amount_text($row_due); ?></strong><?php }else{ ?><span class="text-muted">-</span><?php } ?></td>
+                                        <td><?php if($row_balance < -0.009){ ?><strong class="text-success" title="Advance: the customer is to get this back"><?= opening_due_amount_text(abs($row_balance)); ?></strong><?php }else{ ?><span class="text-muted">-</span><?php } ?></td>
+                                        <td class="text-nowrap"><?php // Pay: all of the customer's due, or part of it, in a popup; Ledger: the customer's ledger. ?><?php $row_partner = $partner_of_customer[(int)$row['customer_id']] ?? 0; if($row_due > 0.009 && $row_partner > 0){ ?><a href="partner_ledger.php?id=<?= $row_partner; ?>" class="btn btn-primary btn-sm" title="Partner Shop: receive from its Partner Ledger">Receive</a><?php }elseif($row_due > 0.009){ ?><a href="payment_entry.php?customer_id=<?= (int)$row['customer_id']; ?>" class="btn btn-primary btn-sm opening-due-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Receive payment">Receive</a><?php }elseif($row_balance < -0.009){ // Advance: pay it back in cash (Payment Voucher). ?><a href="advance_refund.php?customer_id=<?= (int)$row['customer_id']; ?>&amp;modal=1" class="btn btn-warning btn-sm opening-advance-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Pay the advance back in cash">Pay</a><?php }elseif((float)$row['total_amount'] > 0){ ?><span class="badge badge-success">Paid</span><?php } ?> <a href="<?= htmlspecialchars(app_path('customers/customer_ledger.php?id=' . (int)$row['customer_id'])); ?>" class="btn btn-success btn-sm" title="Customer ledger">Ledger</a></td>
                                     </tr>
                                 <?php } ?>
-                                <?php if(mysqli_num_rows($customer_dues) === 0){ ?><tr><td colspan="5" class="text-center text-muted">Nobody has anything due.</td></tr><?php } ?>
+                                <?php if(mysqli_num_rows($customer_dues) === 0){ ?><tr><td colspan="7" class="text-center text-muted">Nobody has anything due.</td></tr><?php } ?>
                             </tbody>
                         </table>
                         </div>
@@ -210,11 +240,55 @@ $(function(){
         placeholder: 'Select Customer',
         allowClear: true
     });
+    // The picked customer's Total Due, Paid, Due and Advance (0 shows as "-").
+    $('.customer-select').on('change', function(){
+        var option = $(this).find('option:selected'), box = $('#od-customer-summary');
+        if (!this.value) { box.addClass('d-none'); return; }
+        var money = function(v){ v = parseFloat(v) || 0; return v > 0.004 ? v.toLocaleString(undefined, {maximumFractionDigits: 2}) : (v < -0.004 ? v.toLocaleString(undefined, {maximumFractionDigits: 2}) : '0'); };
+        box.find('[data-k]').each(function(){
+            var k = $(this).data('k'), v = parseFloat(option.data(k)) || 0;
+            $(this).text((k === 'due' || k === 'advance') && v <= 0.004 ? '-' : money(v));
+        });
+        box.removeClass('d-none');
+    });
 
     var payModal = $('#opening-due-pay-modal'), payBody = $('#opening-due-pay-body');
+    // Pay (advance): the customer's advance paid back in cash; the Payment Voucher opens to print.
+    $(document).on('click', '.opening-advance-pay', function(e){
+        e.preventDefault();
+        $('#opening-due-pay-title').html('<i class="fas fa-money-bill-wave mr-2"></i>Pay Advance Back');
+        payBody.html('<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin mr-2"></i>Loading…</div>');
+        payModal.modal('show');
+        $.get('advance_refund.php', {customer_id: $(this).data('customer'), modal: 1}).done(function(html){
+            payBody.html(html);
+        }).fail(function(){
+            payBody.html('<div class="alert alert-danger mb-0">Could not open the form. Please try again.</div>');
+        });
+    });
+    payBody.on('submit', 'form.advance-refund-form', function(e){
+        e.preventDefault();
+        var form = $(this), button = form.find('button[type="submit"]').prop('disabled', true);
+        var printWindow = window.open('about:blank', '_blank');
+        $.post('advance_refund.php', form.serialize(), null, 'json').done(function(res){
+            if (res && res.ok) {
+                if (printWindow) printWindow.location = res.print_url; else window.open(res.print_url, '_blank');
+                location.reload();
+            } else {
+                if (printWindow) printWindow.close();
+                form.find('.alert').remove();
+                form.prepend('<div class="alert alert-danger py-2">' + $('<div>').text(res && res.message ? res.message : 'Could not save.').html() + '</div>');
+                button.prop('disabled', false);
+            }
+        }).fail(function(){
+            if (printWindow) printWindow.close();
+            form.prepend('<div class="alert alert-danger py-2">Could not save. Please try again.</div>');
+            button.prop('disabled', false);
+        });
+    });
     // Pay: load the payment form into the popup (the link still works without JavaScript).
     $(document).on('click', '.opening-due-pay', function(e){
         e.preventDefault();
+        $('#opening-due-pay-title').html('<i class="fas fa-hand-holding-usd mr-2"></i>Receive Due Payment');
         payBody.html('<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin mr-2"></i>Loading…</div>');
         payModal.modal('show');
         $.get('payment_entry.php', {customer_id: $(this).data('customer'), modal: 1}).done(function(html){

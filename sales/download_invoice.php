@@ -264,7 +264,7 @@ if (abs($due) > 0.01) {
     $pdf->SetX(120);
     $pdf->SetFont('Arial', 'B', 10);
     $pdf->SetTextColor(200, 35, 51);
-    $pdf->Cell(45, 7, $due < 0 ? 'Outstanding Amount' : 'Due', 0, 0, 'L');
+    $pdf->Cell(45, 7, $due < 0 ? 'Advance Amount' : 'Due', 0, 0, 'L');
     $pdf->Cell(35, 7, 'BDT ' . $money(abs($due)), 0, 1, 'R');
     $pdf->SetTextColor(33, 37, 41);
 }

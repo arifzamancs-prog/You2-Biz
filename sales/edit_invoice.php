@@ -371,7 +371,7 @@ require_once '../includes/sidebar.php';
                 <div class="col-md-4">
 
                     <label id="customer_balance_label">
-                        <?= $outstanding_amount_total > 0 ? 'Outstanding Amount' : 'Previous Due'; ?>
+                        <?= $outstanding_amount_total > 0 ? 'Advance Amount' : 'Previous Due'; ?>
                     </label>
 
                     <input
@@ -846,7 +846,7 @@ $(function(){
         $('#customer_balance_amount').val(balance.toFixed(2));
         const label = $('#customer_balance_label');
         if(label.length){
-            label.text(balance < 0 ? 'Outstanding Amount' : 'Previous Due');
+            label.text(balance < 0 ? 'Advance Amount' : 'Previous Due');
             label.closest('.col-md-4').find('input.form-control').val('BDT ' + Math.abs(balance).toFixed(2));
         }
         // Changing the customer does not change the Paid Amount.
@@ -1007,7 +1007,7 @@ function calculateInvoice(){
         $('#due_amount_label').text('Due Amount');
         $('#due_amount').val((grandTotal - paid).toFixed(2));
     }else if(outstandingPayable > 0.01){
-        $('#due_amount_label').text('Outstanding Amount');
+        $('#due_amount_label').text('Advance Amount');
         $('#due_amount').val(outstandingPayable.toFixed(2));
     }else{
         $('#due_amount_label').text('Due Amount');

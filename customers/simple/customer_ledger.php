@@ -194,7 +194,7 @@ while(
             (string)($row['created_at'] ?? ''),
 
         'type' =>
-            'Payment',
+            ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? 'Advance Refund' : 'Payment'),
 
         'reference' =>
             $row['note'],
@@ -209,10 +209,10 @@ while(
             $row['id'],
 
         'debit' =>
-            0,
+            ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? -(float)$row['amount'] : 0),
 
         'credit' =>
-            $row['amount']
+            ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? 0 : $row['amount'])
 
     ];
 
@@ -442,7 +442,7 @@ $current_due =
 
 $current_due_label =
     $current_due < 0
-        ? 'Current Outstanding'
+        ? 'Advance'
         : 'Current Due';
 
 $current_due_display =
@@ -681,7 +681,8 @@ echo number_format(
 <?= htmlspecialchars($current_due_label); ?>
 </th>
 
-<td>
+<?php // Due (the customer owes us) in red, Advance (we owe the customer) in green. ?>
+<td class="font-weight-bold <?= $current_due < -0.004 ? 'text-success' : ($current_due > 0.004 ? 'text-danger' : ''); ?>">
 
 <?php
 echo number_format(

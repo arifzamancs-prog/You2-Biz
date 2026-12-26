@@ -62,7 +62,7 @@ require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 
-$invoice_due_label = ((float)$invoice['due_amount']) < 0 ? 'Outstanding Amount' : 'Due';
+$invoice_due_label = ((float)$invoice['due_amount']) < 0 ? 'Advance Amount' : 'Due';
 $invoice_due_display = abs((float)$invoice['due_amount']);
 $show_invoice_due_line = $invoice_due_display > 0.01;
 

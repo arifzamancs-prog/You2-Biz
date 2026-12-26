@@ -126,14 +126,17 @@ function supplier_ledger_data($conn, $user_id, $supplier_id)
             $reference = trim((string)$row['note']) !== '' ? trim((string)$row['note']) : 'Payment';
         }
 
+        // The vendor's advance given back in cash (Previous Due/Advance -> Receive): its own row on the
+        // debit side, not a negative payment.
+        $advance_received = (float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Received - ') === 0;
         $ledger[] = [
             'trx_date' => $row['payment_date'],
-            'type' => 'Payment',
-            'reference' => $reference,
+            'type' => $advance_received ? 'Advance Received' : 'Payment',
+            'reference' => $advance_received ? (string)preg_replace('/^Advance Received - /', '', (string)$row['note']) : $reference,
             'sort_order' => 2,
             'reference_id' => (int)$row['id'],
-            'debit' => 0,
-            'credit' => (float)$row['amount'],
+            'debit' => $advance_received ? -(float)$row['amount'] : 0,
+            'credit' => $advance_received ? 0 : (float)$row['amount'],
         ];
     }
 
@@ -147,7 +150,7 @@ function supplier_ledger_data($conn, $user_id, $supplier_id)
         while($row = mysqli_fetch_assoc($result)){
             $ledger[] = [
                 'trx_date' => $row['entry_date'],
-                'type' => 'Previous Due',
+                'type' => (float)$row['amount'] < 0 ? 'Previous Advance' : 'Previous Due',
                 'reference' => $row['due_no'] . (trim((string)$row['notes']) !== '' ? ' - ' . trim((string)$row['notes']) : ''),
                 'sort_order' => 0,
                 'reference_id' => (int)$row['id'],
@@ -223,7 +226,7 @@ function supplier_ledger_data($conn, $user_id, $supplier_id)
         'total_purchase' => $total_purchase,
         'total_paid' => $total_paid,
         'current_due' => $current_due,
-        'current_due_label' => $current_due < 0 ? 'Current Outstanding' : 'Current Due',
+        'current_due_label' => $current_due < 0 ? 'Advance' : 'Current Due', // paid over: adjusted on the next purchase
         'current_due_display' => abs($current_due),
     ];
 }

@@ -203,7 +203,7 @@ while(
             $row['payment_date'],
 
         'type' =>
-            'Payment',
+            ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? 'Advance Refund' : 'Payment'),
 
         'reference' =>
             $row['note'],
@@ -230,10 +230,10 @@ while(
             $row['id'],
 
         'debit' =>
-            0,
+            ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? -(float)$row['amount'] : 0),
 
         'credit' =>
-            $row['amount']
+            ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? 0 : $row['amount'])
 
     ];
 

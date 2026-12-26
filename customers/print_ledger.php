@@ -177,14 +177,14 @@ while($row=mysqli_fetch_assoc($result)){
     $ledger[] = [
 
         'trx_date'  => $row['payment_date'],
-        'type'      => 'Payment',
+        'type'      => ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? 'Advance Refund' : 'Payment'),
         'reference' => $row['note'],
         'invoice_no' => $payment_invoice_no,
         'wallet_name' => '',
         'sort_order' => 2,
         'reference_id' => $row['id'],
-        'debit'     => 0,
-        'credit'    => $row['amount']
+        'debit'     => ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? -(float)$row['amount'] : 0),
+        'credit'    => ((float)$row['amount'] < 0 && strpos((string)$row['note'], 'Advance Refund - ') === 0 ? 0 : $row['amount'])
 
     ];
 

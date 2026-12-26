@@ -20,8 +20,12 @@ $notes = trim(mb_substr((string)($_POST['notes'] ?? ''), 0, 1000));
 mysqli_begin_transaction($conn);
 try {
     if ($supplier_id <= 0) throw new Exception('Please select a ' . strtolower(supplier_display_text('Supplier')) . '.');
-    // A negative amount is an advance: the vendor owes the company.
-    if (!is_finite($amount) || abs($amount) < 0.01) throw new Exception('Due Amount cannot be zero. Use a negative amount for an advance the vendor is to give back.');
+    // Type Advance (or a negative amount) is an advance the company paid: the vendor owes it back.
+    // Type Due is what the company owes the vendor.
+    $entry_type = (string)($_POST['entry_type'] ?? '');
+    if ($entry_type === 'advance') $amount = -abs($amount);
+    elseif ($entry_type === 'due') $amount = abs($amount);
+    if (!is_finite($amount) || abs($amount) < 0.01) throw new Exception('Amount cannot be zero.');
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $entry_date)) throw new Exception('Invalid entry date.');
     $vendor = mysqli_fetch_row(mysqli_query($conn, 'SELECT id FROM suppliers WHERE id=' . $supplier_id . ' AND user_id=' . $user_id . ' LIMIT 1'));
     if (!$vendor) throw new Exception(supplier_display_text('Supplier') . ' not found.');

@@ -183,7 +183,7 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('purchases', 'Purchase List', app_path('purchases/index.php'), 'suppliers', 102),
         // Inventory & Sales / Fashion Retail: Previous Due instead of Vendor Due Payment.
         in_array($company_type !== '' ? $company_type : (string)($_SESSION['company_type'] ?? ''), ['Stock Product', 'Fashion house'], true)
-            ? sidebar_setting_item('supplier_previous_due', 'Previous Due', app_path('suppliers/opening_due_entry.php'), 'suppliers', 103)
+            ? sidebar_setting_item('supplier_previous_due', 'Previous Due/Advance', app_path('suppliers/opening_due_entry.php'), 'suppliers', 103)
             : sidebar_setting_item('supplier_due_payment', supplier_display_text('Supplier Due Payment'), app_path('suppliers/supplier_payment.php'), 'suppliers', 103),
         sidebar_setting_item('lead_management', 'Lead Management', '', '', 110, '', $lead_management_visible),
         sidebar_setting_item('new_lead', 'New Lead', app_path('lead_management/index.php?filter=lead'), 'lead_management', 111),
@@ -691,7 +691,11 @@ function sidebar_rendered_layout($html, $conn, $user_id, $labels = [])
                 $item['visible'] = $match['visible'];
             }
             if (isset($saved[$id])) {
+                // Customers' Previous Due/Advance moved from Sales to Customer Manage: a layout saved
+                // earlier keeps its order and visibility, but not its old place under Sales.
+                $keep_rendered_parent = strpos($href, 'sales/opening_due_entry.php') !== false;
                 foreach (['parent','sort','visible','section'] as $key) {
+                    if ($keep_rendered_parent && in_array($key, ['parent', 'sort'], true)) continue;
                     if (isset($saved[$id][$key])) $item[$key] = $saved[$id][$key];
                 }
             } elseif ($saved && $match && isset($last_sort[$parent])) {

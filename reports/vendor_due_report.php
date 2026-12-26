@@ -74,7 +74,7 @@ $money = static function ($value) { $value = round((float)$value, 2); return num
 <div class="card"><div class="card-body">
 <div class="table-responsive">
 <table id="vendor-due-report" class="table table-bordered table-striped mb-0">
-<thead><tr><th style="width:110px">Date</th><th style="width:26%">Reference</th><th style="width:20%"><?= $h(supplier_display_text('Supplier')) ?></th><th class="text-right" style="width:11%">Total</th><th class="text-right" style="width:11%">Paid</th><th class="text-right" style="width:11%">Due</th><th>Action</th></tr></thead>
+<thead><tr><th style="width:110px">Date</th><th style="width:26%">Reference</th><th style="width:20%"><?= $h(supplier_display_text('Supplier')) ?></th><th class="text-right" style="width:11%">Total</th><th class="text-right" style="width:11%">Paid</th><th class="text-right" style="width:11%">Due</th></tr></thead>
 <tbody>
 <?php foreach ($rows as $row) { $advance = (float)$row['amount'] < 0; ?>
 <tr>
@@ -84,8 +84,6 @@ $money = static function ($value) { $value = round((float)$value, 2); return num
     <td class="text-right"><?= $h($money($row['amount'])) ?></td>
     <td class="text-right"><?= $h($money($row['paid_amount'])) ?></td>
     <td class="text-right"><?php if ($advance) { ?><span class="text-success font-weight-bold" title="Advance: the vendor is to give this back">Advance <?= $h($money(abs((float)$row['amount']))) ?></span><?php } else { ?><?= $h($money($row['due_amount'])) ?><?php } ?></td>
-    <td class="text-nowrap"><?php if ((float)$row['due_amount'] > 0.009) { ?><a href="<?= $h(app_path('suppliers/opening_due_pay.php?supplier_id=' . (int)$row['supplier_id'])) ?>" class="btn btn-primary btn-sm" title="Pay">Pay</a><?php } elseif (!$advance) { ?><span class="badge badge-success">Paid</span><?php } ?>
-        <a href="<?= $h(app_path('suppliers/supplier_ledger.php?id=' . (int)$row['supplier_id'])) ?>" class="btn btn-success btn-sm" title="Ledger">Ledger</a></td>
 </tr>
 <?php } ?>
 </tbody>
