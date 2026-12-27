@@ -141,8 +141,21 @@ while ($filter_used_result && ($filter_used = mysqli_fetch_assoc($filter_used_re
 }
 if (!isset($filter_categories[$filter_category_id])) $filter_category_id = 0;
 if ($filter_category_id === 0 || !in_array($filter_sub_category, $filter_sub_categories[$filter_category_id] ?? [], true)) $filter_sub_category = '';
+// Model filter (Sale by Model on): the models written in the products' details, between Sub Cat. and Branch.
+$filter_models = [];
+$filter_model = '';
+if ($product_model_brand_columns) {
+    product_purchase_details_schema($conn);
+    $filter_model_result = mysqli_query($conn, "SELECT DISTINCT model FROM product_purchase_details WHERE user_id=" . (int)$user_id . " AND model IS NOT NULL AND model<>''");
+    while ($filter_model_result && ($filter_model_row = mysqli_fetch_row($filter_model_result))) $filter_models[] = trim((string)$filter_model_row[0]);
+    $filter_models = array_values(array_unique(array_filter($filter_models, 'strlen')));
+    natcasesort($filter_models);
+    $filter_model = trim((string)($_GET['model'] ?? ''));
+    if (!in_array($filter_model, $filter_models, true)) $filter_model = '';
+}
 $filter_sql = ($filter_category_id > 0 ? ' AND p.category_id=' . $filter_category_id : '')
-    . ($filter_sub_category !== '' ? " AND p.sub_category='" . mysqli_real_escape_string($conn, $filter_sub_category) . "'" : '');
+    . ($filter_sub_category !== '' ? " AND p.sub_category='" . mysqli_real_escape_string($conn, $filter_sub_category) . "'" : '')
+    . ($filter_model !== '' ? " AND p.id IN (SELECT ppd.product_id FROM product_purchase_details ppd WHERE ppd.user_id=" . (int)$user_id . " AND ppd.model='" . mysqli_real_escape_string($conn, $filter_model) . "')" : '');
 
 $sql = "SELECT
             p.*,
@@ -259,31 +272,40 @@ require_once '../includes/sidebar.php';
         <?php } ?>
 
         <?php // Placed by the script below on the table's top line, between "Show entries" and "Search". ?>
-        <form method="get" class="form-inline flex-nowrap" id="product-filter">
-            <label for="filter_category" class="mr-1 mb-0 font-weight-normal">Category</label>
+        <form method="get" class="form-inline" id="product-filter">
+            <span class="pf-pair"><label for="filter_category" class="mr-1 mb-0 font-weight-normal">Category</label>
             <select id="filter_category" name="category_id" class="custom-select custom-select-sm mr-2" style="max-width:170px">
                 <option value="">All</option>
                 <?php foreach ($filter_categories as $filter_id => $filter_name) { ?>
                     <option value="<?= (int)$filter_id; ?>" <?= $filter_id === $filter_category_id ? 'selected' : ''; ?>><?= htmlspecialchars($filter_name); ?></option>
                 <?php } ?>
-            </select>
-            <label for="filter_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Cat.</label>
+            </select></span>
+            <span class="pf-pair"><label for="filter_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Cat.</label>
             <select id="filter_sub_category" name="sub_category" class="custom-select custom-select-sm mr-2" style="max-width:170px" <?= $filter_category_id === 0 ? 'disabled title="Select a category first"' : ''; ?>>
                 <option value="">All</option>
                 <?php foreach ($filter_sub_categories[$filter_category_id] ?? [] as $filter_sub) { ?>
                     <option value="<?= htmlspecialchars($filter_sub); ?>" <?= $filter_sub === $filter_sub_category ? 'selected' : ''; ?>><?= htmlspecialchars($filter_sub); ?></option>
                 <?php } ?>
-            </select>
+            </select></span>
+            <?php if ($product_model_brand_columns) { ?>
+                <span class="pf-pair"><label for="filter_model" class="mr-1 mb-0 font-weight-normal">Model</label>
+                <select id="filter_model" name="model" class="custom-select custom-select-sm mr-2" style="width:auto;max-width:120px">
+                    <option value="">All</option>
+                    <?php foreach ($filter_models as $filter_model_name) { ?>
+                        <option value="<?= htmlspecialchars($filter_model_name); ?>" <?= $filter_model_name === $filter_model ? 'selected' : ''; ?>><?= htmlspecialchars($filter_model_name); ?></option>
+                    <?php } ?>
+                </select></span>
+            <?php } ?>
             <?php if ($multi_branch) { ?>
-                <label for="filter_branch" class="mr-1 mb-0 font-weight-normal">Branch</label>
+                <span class="pf-pair"><label for="filter_branch" class="mr-1 mb-0 font-weight-normal">Branch</label>
                 <select id="filter_branch" name="branch_id" class="custom-select custom-select-sm mr-2" style="max-width:170px">
                     <option value="">All Branch</option>
                     <?php foreach ($filter_branches as $filter_id => $filter_name) { ?>
                         <option value="<?= (int)$filter_id; ?>" <?= $filter_id === $filter_branch_id ? 'selected' : ''; ?>><?= htmlspecialchars($filter_name); ?></option>
                     <?php } ?>
-                </select>
+                </select></span>
             <?php } ?>
-            <?php if ($filter_category_id > 0) { ?>
+            <?php if ($filter_category_id > 0 || $filter_model !== '') { ?>
                 <a href="index.php" class="btn btn-sm btn-outline-secondary text-nowrap" title="Clear filter"><i class="fas fa-times mr-1"></i><?= $product_rows_total; ?> found</a>
             <?php } ?>
         </form>
@@ -297,10 +319,17 @@ require_once '../includes/sidebar.php';
             // With product_filter_ajax.js loaded the list changes without a reload instead.
             category.addEventListener('change', function () { if (form.dataset.ajaxReady === '1') return; sub.value = ''; form.submit(); });
             sub.addEventListener('change', function () { if (form.dataset.ajaxReady === '1') return; form.submit(); });
+            var model = document.getElementById('filter_model');
+            if (model) model.addEventListener('change', function () { if (form.dataset.ajaxReady === '1') return; form.submit(); });
         })();
         </script>
 
         <style>
+            /* Filter labels on one line ("Sub Cat." never breaks); boxes keep a readable width. */
+            #product-filter{flex-wrap:wrap;justify-content:center;row-gap:6px}
+            #product-filter .pf-pair{display:inline-flex;align-items:center;flex-wrap:nowrap}
+            #product-filter label{white-space:nowrap}
+            #product-filter select{min-width:60px;max-width:140px!important}
             #product-list .product-name-column{min-width:240px}
             #product-list .product-barcode-column{min-width:150px;white-space:nowrap}
             #product-list .purchase-price-column{width:1%;white-space:nowrap}
@@ -456,7 +485,7 @@ $(function () {
     const table = $('#product-list').DataTable({
         responsive: false, autoWidth: false, order: [], pageLength: 10,
         lengthMenu: [10, 25, 50, 100],
-        dom: '<"row align-items-center mb-3"<"col-lg-3 col-md-6"l><"col-lg-6 col-md-12 order-3 order-lg-2 product-filter-slot d-flex justify-content-lg-center mt-2 mt-lg-0"><"col-lg-3 col-md-6 order-2 order-lg-3"f>>rtip',
+        dom: '<"row align-items-center mb-3"<"col-lg-2 col-md-6"l><"col-lg-7 col-md-12 order-3 order-lg-2 product-filter-slot d-flex justify-content-lg-center mt-2 mt-lg-0"><"col-lg-3 col-md-6 order-2 order-lg-3"f>>rtip',
         columnDefs: [{targets: __NON_SORTABLE_COLUMNS__, orderable: false, searchable: false}]
     });
     // Category / Sub Category filter on the same line as "Show entries" and "Search".

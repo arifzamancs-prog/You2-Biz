@@ -243,7 +243,8 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
         <tr class="grand"<?= invoice_pad_ui_remove_attr($pad_ui, 'sum_grand'); ?>><td>Total</td><td class="num">BDT <?= number_format((float)$doc['grand_total'], 2); ?></td></tr>
     </table>
     <?php } else { ?>
-    <p class="challan-total">Total items: <strong><?= count($print_items); ?></strong> &middot; Total quantity: <strong><?= $qty(array_sum(array_column($doc['items'], 'quantity'))); ?></strong></p>
+    <?php // Total items / Total quantity: moved with Move Objects, or removed with × (↺ brings it back). ?>
+    <p class="challan-total"<?= invoice_pad_ui_part_attr($pad_ui, 'ctotal'); ?><?= invoice_pad_ui_remove_attr($pad_ui, 'ctotal'); ?>>Total items: <strong><?= count($print_items); ?></strong> &middot; Total quantity: <strong><?= $qty(array_sum(array_column($doc['items'], 'quantity'))); ?></strong></p>
     <?php } ?>
 
     <?php if (trim((string)$doc['notes']) !== '') { ?><div class="notes"><?= htmlspecialchars(trim((string)$doc['notes'])); ?></div><?php } ?>

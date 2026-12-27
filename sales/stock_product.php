@@ -195,7 +195,7 @@ function my_stock_rows_html($conn, $user_id, $branch_id, $offset = 0, $limit = 5
         // they are displayed separately and do not reduce on-hand stock.
         $available = max(0, (float)$row['on_hand'] - (float)$row['reserved']);
     ?>
-        <tr data-stock-search="<?= htmlspecialchars(strtolower($row['product_name'] . ' ' . ($row['sku'] ?? '') . ' ' . implode(' ', $variants)), ENT_QUOTES, 'UTF-8'); ?>" data-category="<?= (int)$row['category_id']; ?>" data-sub-category="<?= htmlspecialchars((string)($row['sub_category'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+        <tr data-stock-search="<?= htmlspecialchars(strtolower($row['product_name'] . ' ' . ($row['sku'] ?? '') . ' ' . implode(' ', $variants)), ENT_QUOTES, 'UTF-8'); ?>" data-category="<?= (int)$row['category_id']; ?>" data-sub-category="<?= htmlspecialchars((string)($row['sub_category'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" data-model="<?= htmlspecialchars(trim((string)($stock_details[(int)$row['id']]['model'] ?? '')), ENT_QUOTES, 'UTF-8'); ?>">
             <?php if ($show_photo) { $stock_photo_url = product_image_url($conn, $row['photo_path'] ?? ''); ?><td><button type="button" class="stock-photo-preview" data-photo-src="<?= htmlspecialchars($stock_photo_url); ?>" data-photo-alt="<?= htmlspecialchars((string)$row['product_name']); ?>" title="View photo" aria-label="View photo of <?= htmlspecialchars((string)$row['product_name']); ?>"><img src="<?= htmlspecialchars($stock_photo_url); ?>" alt="" style="width:38px;height:38px;object-fit:cover;border-radius:3px"></button></td><?php } ?>
             <td><?= htmlspecialchars($row['product_name']); ?><?php if ($variants) { ?><small class="d-block text-muted"><?= implode(' || ', $variants); ?></small><?php } ?></td>
             <?php if ($show_model_brand) { ?><td class="my-stock-model"><?= htmlspecialchars(trim((string)($stock_details[(int)$row['id']]['model'] ?? '')) ?: '-'); ?></td><td class="my-stock-brand"><?= htmlspecialchars(trim((string)($row['sub_category'] ?? '')) ?: '-'); ?></td><?php } ?>
@@ -526,20 +526,39 @@ while ($stock_filter_used && ($stock_filter_row = mysqli_fetch_assoc($stock_filt
         $stock_filter_subs[$used_id][] = $stock_filter_row['sub_category'];
     }
 }
+// Model filter (Sale by Model on): the models written in the products' details.
+$stock_filter_models = [];
+if (my_stock_model_brand_columns($conn, $user_id)) {
+    product_purchase_details_schema($conn);
+    $stock_filter_model_result = mysqli_query($conn, "SELECT DISTINCT model FROM product_purchase_details WHERE user_id=" . (int)$user_id . " AND model IS NOT NULL AND model<>''");
+    while ($stock_filter_model_result && ($stock_filter_model_row = mysqli_fetch_row($stock_filter_model_result))) $stock_filter_models[] = trim((string)$stock_filter_model_row[0]);
+    $stock_filter_models = array_values(array_unique(array_filter($stock_filter_models, 'strlen')));
+    natcasesort($stock_filter_models);
+}
 ?>
 <div id="my-stock-filter-holder" class="d-none">
-    <div class="form-inline flex-nowrap" id="my-stock-filter" data-subs="<?= htmlspecialchars(json_encode((object)$stock_filter_subs, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>">
-        <label for="my_stock_category" class="mr-1 mb-0 font-weight-normal">Category</label>
+    <style>#my-stock-filter{flex-wrap:wrap;justify-content:center;row-gap:6px}#my-stock-filter .pf-pair{display:inline-flex;align-items:center;flex-wrap:nowrap}#my-stock-filter label{white-space:nowrap}#my-stock-filter select{min-width:60px;max-width:140px!important}</style>
+    <div class="form-inline" id="my-stock-filter" data-subs="<?= htmlspecialchars(json_encode((object)$stock_filter_subs, JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8'); ?>">
+        <span class="pf-pair"><label for="my_stock_category" class="mr-1 mb-0 font-weight-normal">Category</label>
         <select id="my_stock_category" class="custom-select custom-select-sm mr-2" style="max-width:170px">
             <option value="">All</option>
             <?php foreach ($stock_filter_categories as $stock_filter_id => $stock_filter_name) { ?>
                 <option value="<?= (int)$stock_filter_id; ?>"><?= htmlspecialchars($stock_filter_name); ?></option>
             <?php } ?>
-        </select>
-        <label for="my_stock_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Cat.</label>
-        <select id="my_stock_sub_category" class="custom-select custom-select-sm" style="max-width:170px" disabled title="Select a category first">
+        </select></span>
+        <span class="pf-pair"><label for="my_stock_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Cat.</label>
+        <select id="my_stock_sub_category" class="custom-select custom-select-sm mr-2" style="max-width:170px" disabled title="Select a category first">
             <option value="">All</option>
-        </select>
+        </select></span>
+        <?php if (my_stock_model_brand_columns($conn, $user_id)) { ?>
+        <span class="pf-pair"><label for="my_stock_model" class="mr-1 mb-0 font-weight-normal">Model</label>
+        <select id="my_stock_model" class="custom-select custom-select-sm" style="width:auto;max-width:120px">
+            <option value="">All</option>
+            <?php foreach ($stock_filter_models as $stock_filter_model) { ?>
+                <option value="<?= htmlspecialchars($stock_filter_model); ?>"><?= htmlspecialchars($stock_filter_model); ?></option>
+            <?php } ?>
+        </select></span>
+        <?php } ?>
     </div>
 </div>
 
@@ -837,7 +856,7 @@ $page_script = <<<HTML
         const table = \$('#my-stock-table').DataTable({
             pageLength: 10,
             lengthMenu: [10, 25, 50, 100],
-            dom: "<'row align-items-center'<'col-lg-3 col-md-6'l><'col-lg-6 col-md-12 order-3 order-lg-2 my-stock-filter-slot d-flex justify-content-lg-center mb-2 mb-lg-0'><'col-lg-3 col-md-6 order-2 order-lg-3'f>>" + "<'row'<'col-sm-12'tr>>" + "<'row'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>",
+            dom: "<'row align-items-center'<'col-lg-2 col-md-6'l><'col-lg-7 col-md-12 order-3 order-lg-2 my-stock-filter-slot d-flex justify-content-lg-center mb-2 mb-lg-0'><'col-lg-3 col-md-6 order-2 order-lg-3'f>>" + "<'row'<'col-sm-12'tr>>" + "<'row'<'col-sm-12 col-md-5'i><'col-sm-12 col-md-7'p>>",
             order: [],
             autoWidth: false,
             language: {emptyTable: 'No stock is available in this branch.', zeroRecords: 'No matching product was found.'}
@@ -857,6 +876,7 @@ $page_script = <<<HTML
         if(!box) return;
         const category = document.getElementById('my_stock_category');
         const sub = document.getElementById('my_stock_sub_category');
+        const model = document.getElementById('my_stock_model');
         let subsByCategory = {};
         try { subsByCategory = JSON.parse(box.dataset.subs || '{}'); } catch (e) {}
         \$.fn.dataTable.ext.search.push(function(settings, data, dataIndex){
@@ -864,6 +884,7 @@ $page_script = <<<HTML
             const row = settings.aoData[dataIndex].nTr;
             if(category.value !== '' && row.dataset.category !== category.value) return false;
             if(sub.value !== '' && row.dataset.subCategory !== sub.value) return false;
+            if(model && model.value !== '' && (row.dataset.model || '') !== model.value) return false;
             return true;
         });
         const redraw = function(){ if(\$.fn.DataTable.isDataTable('#my-stock-table')) \$('#my-stock-table').DataTable().draw(); };
@@ -876,6 +897,7 @@ $page_script = <<<HTML
             redraw();
         });
         sub.addEventListener('change', redraw);
+        if(model) model.addEventListener('change', redraw);
     })();
     function destroyStockTable(){
         // The filter lives inside the table's wrapper; keep it out of the way while the table is rebuilt.

@@ -104,6 +104,11 @@ foreach ($product_rows as $p) {
     ];
 }
 $barcodes = product_barcode_lookup_map($conn, $user_id, $product_rows, $variant_map);
+// Sale by Model (Super Admin): a Model box left of Product; picking a model lists only its products
+// (as on Create Invoice).
+require_once '../includes/sale_by_model_helper.php';
+$sale_by_model_on = sale_by_model_enabled($conn, (int)$user_id);
+$sale_by_model_map = $sale_by_model_on ? array_intersect_key(sale_by_model_map($conn, (int)$user_id), $products) : [];
 $customer_type = (int)($form['customer_id'] ?? 0) > 0 ? 'existing' : 'instant';
 // Quotation: the invoice charges, with what this quotation saved (or each charge's default percent).
 $charge_types = $is_quotation ? sales_document_charge_types($conn, $user_id) : [];
@@ -276,6 +281,7 @@ require_once '../includes/sidebar.php';
                     <thead>
                         <tr>
                             <?php // Balanced columns: Product the widest, the number boxes wide enough to read. ?>
+                            <?= $sale_by_model_on ? sale_by_model_th('13%') : ''; ?>
                             <th style="width:<?= $is_quotation ? '30' : '50'; ?>%;min-width:200px">Product</th>
                             <th class="sd-variant-col" style="width:<?= $is_quotation ? '12' : '16'; ?>%">Variant</th>
                             <th style="width:<?= $is_quotation ? '10' : '15'; ?>%;min-width:90px">Stock</th>
@@ -407,10 +413,32 @@ if (empty($_SESSION['sales_document_csrf'])) $_SESSION['sales_document_csrf'] = 
     var body = document.querySelector('#sd-lines tbody');
     var esc = function (s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; };
     var num = function (v) { var n = parseFloat(v); return isFinite(n) ? n : 0; };
-    var productOptions = '<option value="">Select Product</option>' + Object.keys(products).map(function (id) {
-        var p = products[id];
-        return '<option value="' + id + '">' + esc(p.name + (p.code ? ' [Code: ' + p.code + ']' : '')) + '</option>';
-    }).join('');
+    // Sale by Model: [product id => model]; a model narrows a line's Product list ("" = all products).
+    var sbmOn = <?= $sale_by_model_on ? 'true' : 'false'; ?>, sbmMap = <?= json_encode((object)$sale_by_model_map, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+    var sbmModels = Object.keys(sbmMap).map(function (id) { return sbmMap[id]; }).filter(function (m, i, all) { return m !== '' && all.indexOf(m) === i; })
+        .sort(function (a, b) { return a.localeCompare(b, undefined, {numeric: true, sensitivity: 'base'}); });
+    function productOptionsFor(model) {
+        return '<option value="">Select Product</option>' + Object.keys(products).filter(function (id) { return !model || (sbmMap[id] || '') === model; }).map(function (id) {
+            var p = products[id];
+            return '<option value="' + id + '">' + esc(p.name + (p.code ? ' [Code: ' + p.code + ']' : '')) + '</option>';
+        }).join('');
+    }
+    var productOptions = productOptionsFor('');
+    function initProductSelect(row, select) {
+        if (!window.jQuery || !jQuery.fn.select2) return;
+        jQuery(select).off('select2:select select2:clear').select2({theme: 'bootstrap4', width: '100%', placeholder: 'Select Product'})
+            .on('select2:select select2:clear', function () { setProduct(row, select.value, '', false); });
+    }
+    // The line's Product box with this model's products; a product of another model is cleared.
+    function filterByModel(row, model) {
+        var select = row.querySelector('.sd-product'), current = select.value;
+        if (window.jQuery && jQuery(select).hasClass('select2-hidden-accessible')) jQuery(select).select2('destroy');
+        select.innerHTML = productOptionsFor(model);
+        var keep = current && Array.prototype.some.call(select.options, function (o) { return o.value === current; });
+        select.value = keep ? current : '';
+        initProductSelect(row, select);
+        if (!keep && current) setProduct(row, '', '', false);
+    }
 
     function hasVariants() { return Array.prototype.some.call(body.querySelectorAll('.sd-variant'), function (s) { return s.options.length > 1; }); }
     function syncVariantColumn() {
@@ -511,7 +539,9 @@ if (empty($_SESSION['sales_document_csrf'])) $_SESSION['sales_document_csrf'] = 
     function addRow(item) {
         item = item || {};
         var row = document.createElement('tr');
-        row.innerHTML = '<td><select name="product_id[]" class="form-control sd-product">' + productOptions + '</select></td>'
+        row.innerHTML = (sbmOn ? '<td class="sbm-model-column"><select class="form-control sd-model" aria-label="Model"><option value="">All models</option>'
+                + sbmModels.map(function (m) { return '<option value="' + esc(m) + '">' + esc(m) + '</option>'; }).join('') + '</select></td>' : '')
+            + '<td><select name="product_id[]" class="form-control sd-product">' + productOptions + '</select></td>'
             + '<td class="sd-variant-col"><select name="variant_name[]" class="sd-variant d-none"></select><div class="variant-choice-list sd-variant-list"></div></td>'
             + '<td><input type="text" class="form-control sd-stock" readonly tabindex="-1"></td>'
             + (isQuotation ? '<td><input type="number" step="0.01" min="0" name="price[]" class="form-control sd-price"></td>'
@@ -530,8 +560,13 @@ if (empty($_SESSION['sales_document_csrf'])) $_SESSION['sales_document_csrf'] = 
         if (item.quantity) row.querySelector('.sd-qty').value = item.quantity;
         if (isQuotation && item.product_id && item.unit_price !== undefined) row.querySelector('.sd-price').value = num(item.unit_price).toFixed(2);
         if (isQuotation && item.discount) row.querySelector('.sd-dis').value = num(item.discount).toFixed(2);
-        if (window.jQuery && jQuery.fn.select2) {
-            jQuery(select).select2({theme: 'bootstrap4', width: '100%', placeholder: 'Select Product'}).on('select2:select select2:clear', function () { setProduct(row, select.value, '', false); });
+        initProductSelect(row, select);
+        if (sbmOn) {
+            // A line that already has a product (edit, scan): its model is picked and the list narrowed.
+            var model = row.querySelector('.sd-model');
+            if (item.product_id && sbmMap[item.product_id]) { model.value = sbmMap[item.product_id]; filterByModel(row, model.value); }
+            if (window.jQuery && jQuery.fn.select2) jQuery(model).select2({theme: 'bootstrap4', width: '100%', placeholder: 'All models'}).on('change', function () { filterByModel(row, model.value); });
+            else model.addEventListener('change', function () { filterByModel(row, model.value); });
         }
         select.addEventListener('change', function () { setProduct(row, select.value, '', false); });
         total();

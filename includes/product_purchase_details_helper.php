@@ -123,7 +123,15 @@ function product_purchase_details_fields_html($on, $values)
     $html .= '</div>';
     $html .= '<script>(function(){var sw=document.getElementById("purchase_details_on"),wrap=document.getElementById("purchase-details-wrap");if(!sw||!wrap)return;'
         . 'var sync=function(){wrap.classList.toggle("d-none",!sw.checked);};sw.addEventListener("change",sync);'
-        . 'window.productPurchaseDetailsReset=function(){wrap.querySelectorAll("input").forEach(function(i){i.value="";});sync();};sync();})();</script>';
+        . 'window.productPurchaseDetailsReset=function(){wrap.querySelectorAll("input").forEach(function(i){i.value="";});sync();};sync();'
+        // SH Cost + BDT = Purchase Price: typing either one fills Purchase Price (it can still be changed by hand).
+        . 'var sh=document.getElementById("purchase_details_sh_cost"),bdt=document.getElementById("purchase_details_bdt"),form=wrap.closest("form");'
+        . 'var price=form?form.querySelector("[name=purchase_price]"):null;'
+        . 'var fill=function(){if(!sw.checked||!price||price.readOnly)return;if(sh.value.trim()===""&&bdt.value.trim()==="")return;'
+        . 'var total=(parseFloat(sh.value)||0)+(parseFloat(bdt.value)||0);price.value=String(Math.round(total*100)/100);'
+        . 'price.dispatchEvent(new Event("input",{bubbles:true}));price.dispatchEvent(new Event("change",{bubbles:true}));};'
+        . 'if(sh&&bdt){sh.addEventListener("input",fill);bdt.addEventListener("input",fill);}'
+        . '})();</script>';
     return $html;
 }
 
