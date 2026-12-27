@@ -17,6 +17,8 @@
         + '.tt-grip:hover,.tt-grip.tt-on{background:rgba(13,110,253,.35)}'
         + 'body.tt-resizing,body.tt-resizing *{cursor:col-resize!important;user-select:none!important}'
         + 'table.tt-fixed td,table.tt-fixed th{overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}'
+        // a narrow column cuts its heading (…) instead of wrapping it letter by letter into a tall header row
+        + 'table.tt-fixed thead th{white-space:nowrap!important}'
         + '.tt-grip{touch-action:none}'
         + '.tt-menu{min-width:200px;max-height:60vh;overflow:auto;padding:.4rem .6rem}'
         + '.tt-menu label{display:flex;align-items:center;gap:6px;margin:0;padding:3px 0;font-weight:400;cursor:pointer;white-space:nowrap}'
@@ -172,17 +174,11 @@
             if (!table[0].offsetWidth) return;
             // Natural widths first (for columns never resized), then the saved ones.
             table.find('colgroup').remove(); // a page's own fixed column sizes give way to the user's
-            natural();
-            table[0].style.setProperty('min-width', '0', 'important');
-            var widths = ths.map(function () {
-                var w = saved.widths[headerName(this)] || this.offsetWidth;
-                return Math.min(MAX_W, Math.max(MIN_W, Math.round(w)));
-            }).get();
-            ths.each(function (i) { setW(this, widths[i]); });
-            var total = widths.reduce(function (a, b) { return a + b; }, 0);
-            table.addClass('tt-fixed').css({tableLayout: 'fixed'});
-            table[0].style.setProperty('width', total + 'px', 'important');
-            table[0].style.setProperty('max-width', 'none', 'important');
+            table.removeClass('tt-fixed').css({tableLayout: 'auto', width: '', minWidth: '0'});
+            ths.each(function () { this.style.width = ''; });
+            var widths = ths.map(function () { return saved.widths[headerName(this)] || this.offsetWidth; }).get();
+            ths.each(function (i) { this.style.width = widths[i] + 'px'; });
+            table.addClass('tt-fixed').css({tableLayout: 'fixed', width: widths.reduce(function (a, b) { return a + b; }, 0) + 'px'});
         }
         function grips() {
             table.find('thead th').each(function () {
@@ -195,12 +191,8 @@
                     if (e.button !== 0) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    // Every visible column keeps its present width; only this one changes. A width already
-                    // chosen stays as saved (it is not measured again, so a squeezed moment is never kept).
-                    visibleHeaders().each(function () {
-                        var n = headerName(this);
-                        if (!saved.widths[n] && this.offsetWidth >= MIN_W) saved.widths[n] = this.offsetWidth;
-                    });
+                    // Every visible column keeps its present width; only this one changes.
+                    visibleHeaders().each(function () { saved.widths[headerName(this)] = this.offsetWidth; });
                     layout();
                     var startX = e.clientX, startW = th.offsetWidth, tableW = table[0].offsetWidth, next = startW, frame = 0;
                     grip.addClass('tt-on');

@@ -108,10 +108,11 @@ body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;mar
 /* Opened: at most half the screen, scrolling inside (the toolbar stays on top while scrolling, so it
    must never be taller than the screen). */
 .cat-tabs.expanded{max-height:50vh;overflow-y:auto}
-.cat-tabs button{display:inline-flex;align-items:center;gap:6px;height:29px;padding:0 11px;background:#f3f5f8;color:#374151;border:1px solid #e3e7ec;border-radius:999px;font-size:12.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
-.cat-tabs button span{min-width:18px;padding:2px 6px;border-radius:999px;background:#fff;color:#6b7280;font-size:11px;font-weight:600;text-align:center;box-sizing:border-box}
-.cat-tabs button:hover{background:#e8edf3;border-color:#cfd6df;color:#111827}
-.cat-tabs button.active{background:#111827;border-color:#111827;color:#fff}
+/* Each tab has its own colour (--c): a light tint, filled when chosen. */
+.cat-tabs button{--c:#111827;display:inline-flex;align-items:center;gap:6px;height:29px;padding:0 11px;background:#f3f5f8;background:color-mix(in srgb,var(--c) 9%,#fff);color:var(--c);border:1px solid color-mix(in srgb,var(--c) 35%,#fff);border-radius:999px;font-size:12.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
+.cat-tabs button span{min-width:18px;padding:2px 6px;border-radius:999px;background:#fff;color:var(--c);font-size:11px;font-weight:600;text-align:center;box-sizing:border-box}
+.cat-tabs button:hover{background:color-mix(in srgb,var(--c) 18%,#fff);border-color:var(--c)}
+.cat-tabs button.active{background:var(--c);border-color:var(--c);color:#fff}
 .cat-tabs button.active span{background:rgba(255,255,255,.18);color:#fff}
 .cat-more{margin-top:8px;padding:0;border:0;background:none;color:#2563eb;font-size:12.5px;font-weight:600;cursor:pointer}
 .cat-more:hover{text-decoration:underline}
@@ -186,7 +187,8 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
     <div class="tb-cats">
         <div class="cat-tabs" id="category-tabs" role="tablist" aria-label="Category">
             <button type="button" class="active" data-category="">All <span><?= count($products); ?></span></button>
-            <?php foreach (array_values($categories) as $category) { ?><button type="button" data-category="<?= htmlspecialchars($category); ?>"><?= htmlspecialchars($category); ?> <span><?= (int)($category_counts[$category] ?? 0); ?></span></button><?php } ?>
+            <?php $tab_colors = ['#2563eb', '#16a34a', '#db2777', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626', '#0d9488', '#9333ea']; ?>
+            <?php foreach (array_values($categories) as $tab_index => $category) { ?><button type="button" data-category="<?= htmlspecialchars($category); ?>" style="--c:<?= $tab_colors[$tab_index % count($tab_colors)]; ?>"><?= htmlspecialchars($category); ?> <span><?= (int)($category_counts[$category] ?? 0); ?></span></button><?php } ?>
         </div>
         <button type="button" class="cat-more" id="cat-more" hidden>More categories &#9662;</button>
     </div>

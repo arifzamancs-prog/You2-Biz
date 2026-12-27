@@ -680,11 +680,11 @@ unset($_SESSION['company_switch_notice']);
                                 'icon' => 'fas fa-random',
                             ],
                             [
-                                // Error Log: problems recorded on the pages; the badge is today's errors.
+                                // Error Log: problems recorded on the pages; the badge is new errors not yet seen in Error Log.
                                 'href' => app_path('super_admin/error_log.php'),
                                 'label' => 'Error Log',
                                 'icon' => 'fas fa-bug',
-                                'badge' => function_exists('el_today_problem_count') ? el_today_problem_count() : 0,
+                                'badge' => function_exists('el_new_problem_count') ? el_new_problem_count() : 0,
                             ],
                             [
                                 // Live Support: requests, answers, pages and changes of the last 30 days.
@@ -699,7 +699,7 @@ unset($_SESSION['company_switch_notice']);
                             ],
                             [
                                 'href' => app_path('super_admin/installed_websites.php'),
-                                'label' => 'Installed Websites',
+                                'label' => 'You2 Biz running from',
                                 'badge' => $sidebar_new_installations,
                             ],
                             [
@@ -1290,6 +1290,8 @@ unset($_SESSION['company_switch_notice']);
                     if(is_admin_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) $sidebar_admin_items[] = ['href' => app_path('user_management/barcode_labels.php'), 'label' => 'Barcode Labels', 'icon' => 'fas fa-barcode'];
                     if(is_admin_user() && project_package_company_type($conn, (int)$_SESSION['user_id']) === 'Stock Product') $sidebar_admin_items[] = ['href' => app_path('user_management/product_management.php'), 'label' => 'Product Management', 'icon' => 'fas fa-boxes'];
                     if(!is_manager_user() || manager_has_selected_admin_sidebar_permission('profit_cash_out')) $sidebar_admin_items[] = ['href' => app_path('profit_cash_out/index.php'), 'label' => 'Wallet Cash In/Out', 'icon' => 'fas fa-coins'];
+                    // Personal Loan: the owner's own loans (a record only; admin; not Car Parking).
+                    if(is_admin_user() && !is_super_admin_user() && !$sidebar_is_car_parking) { $sidebar_admin_items[] = ['href' => app_path('personal_loan/index.php'), 'label' => 'Personal Loan', 'icon' => 'fas fa-hand-holding-usd']; }
                     // Recycle Bin: deleted records kept 45 days for the admin to restore.
                     if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/recycle_bin.php'), 'label' => 'Recycle Bin', 'icon' => 'fas fa-trash-restore'];
                     if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/theme.php'), 'label' => 'Theme', 'icon' => 'fas fa-palette'];

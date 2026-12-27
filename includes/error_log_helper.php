@@ -188,6 +188,66 @@ function el_today_problem_count()
     return (int)($count['fatal'] ?? 0) + (int)($count['error'] ?? 0);
 }
 
+// "Seen" marks: how many different fatal + error problems each day had when the Super Admin last
+// opened that day in Error Log. The menu badge shows only what came after that (new problems).
+function el_seen_file()
+{
+    return el_dir() . '/seen.php';
+}
+function el_seen()
+{
+    $raw = @file_get_contents(el_seen_file());
+    $data = $raw ? json_decode((string)substr($raw, strlen(EL_FILE_HEAD)), true) : null;
+    return is_array($data) ? $data : [];
+}
+function el_seen_save(array $seen)
+{
+    $limit = date('Y-m-d', strtotime('-' . EL_KEEP_DAYS . ' days'));
+    foreach (array_keys($seen) as $day) if ($day < $limit) unset($seen[$day]);
+    if (!is_dir(el_dir())) @mkdir(el_dir(), 0775, true);
+    @file_put_contents(el_seen_file(), EL_FILE_HEAD . json_encode($seen), LOCK_EX);
+}
+function el_day_problem_count($date)
+{
+    if (!is_file(el_stats_file($date))) return 0;
+    $stats = el_stats($date);
+    $count = isset($stats['groups']) ? $stats['groups'] : $stats['total'];
+    return (int)($count['fatal'] ?? 0) + (int)($count['error'] ?? 0);
+}
+// Error Log was opened: every problem so far (all kept days) is seen.
+function el_mark_seen($date = null)
+{
+    $seen = el_seen();
+    $changed = false;
+    foreach (glob(el_dir() . '/stats-*.php') ?: [] as $file) {
+        if (!preg_match('/stats-(\d{4}-\d{2}-\d{2})\.php$/', $file, $m)) continue;
+        $count = el_day_problem_count($m[1]);
+        if ((int)($seen[$m[1]] ?? -1) !== $count) { $seen[$m[1]] = $count; $changed = true; }
+    }
+    if ($changed) el_seen_save($seen);
+}
+// A day's log was cleared: start counting that day again from nothing.
+function el_forget_seen($date = null)
+{
+    $seen = el_seen();
+    if ($date === null) $seen = []; else unset($seen[$date]);
+    el_seen_save($seen);
+}
+// New problems not yet seen, over the last EL_KEEP_DAYS (30) days (the red badge on the Super Admin menu).
+function el_new_problem_count()
+{
+    $seen = el_seen();
+    $total = 0;
+    // Only days that have a counter file (no file: nothing happened that day).
+    foreach (glob(el_dir() . '/stats-*.php') ?: [] as $file) {
+        if (!preg_match('/stats-(\d{4}-\d{2}-\d{2})\.php$/', $file, $m)) continue;
+        $day = $m[1];
+        if ($day < date('Y-m-d', strtotime('-' . EL_KEEP_DAYS . ' days'))) continue;
+        $total += max(0, el_day_problem_count($day) - (int)($seen[$day] ?? 0));
+    }
+    return $total;
+}
+
 // Called by the live super_admin/error_log.php (a newer copy made outside this repo: "seen" marks
 // for the red badge). Kept here so the page never stops; they do nothing until the live version of
 // that feature is brought into this repo.
