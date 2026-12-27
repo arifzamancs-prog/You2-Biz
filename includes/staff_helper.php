@@ -93,11 +93,17 @@ function staff_photo_public_url($photo)
 
     $photo = str_replace('\\', '/', $photo);
 
-    if(str_starts_with($photo, 'uploads/')){
-        return '../' . implode('/', array_map('rawurlencode', explode('/', $photo)));
+    // The old generic "default-avatar.png" (never a real file), or a photo that is no longer on the
+    // server: no photo, so the page shows its own placeholder instead of a broken image.
+    if(basename($photo) === 'default-avatar.png'){
+        return '';
+    }
+    $relative = str_starts_with($photo, 'uploads/') ? $photo : 'uploads/avatars/' . basename($photo);
+    if(!is_file(dirname(__DIR__) . '/' . $relative)){
+        return '';
     }
 
-    return '../uploads/avatars/' . rawurlencode(basename($photo));
+    return '../' . implode('/', array_map('rawurlencode', explode('/', $relative)));
 }
 
 function staff_sync_linked_manager_photo($conn, $owner_user_id, $staff_id, $photo)

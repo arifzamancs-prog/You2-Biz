@@ -43,6 +43,15 @@
     }
     function load(key) { try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { return {}; } }
     function store(key, data) { try { localStorage.setItem(key, JSON.stringify(data)); } catch (e) {} }
+    // A column's name for the saved choices: data-tt-name, else data-filter-head (a heading whose text
+    // follows a filter, e.g. "All Branch Stock" / "Gulshan Stock"), else its text.
+    function colKey($, th, index) {
+        return th.getAttribute('data-tt-name') || th.getAttribute('data-filter-head') || $.trim($(th).text()) || ('Column ' + (index + 1));
+    }
+    var MIN_W = 40, MAX_W = 1600;
+    // Widths are set with !important, so a page's own column CSS (width:1%!important …) cannot squeeze them.
+    function setW(el, px) { ['width', 'min-width', 'max-width'].forEach(function (p) { el.style.setProperty(p, px + 'px', 'important'); }); }
+    function clearW(el) { ['width', 'min-width', 'max-width'].forEach(function (p) { el.style.removeProperty(p); }); }
     function esc(text) { var d = document.createElement('div'); d.textContent = text; return d.innerHTML; }
 
     // dt: the DataTable API, or null for a plain table (columns hidden with CSS).
@@ -66,15 +75,21 @@
         function redraw() { if (dt) dt.columns.adjust().draw(false); else { grips(); layout(); } }
         var key = 'table-tools:' + location.pathname + ':' + (table.attr('id') || ('table' + $('table').index(table)));
         var saved = load(key);
-        saved.hidden = saved.hidden || [];
-        saved.widths = saved.widths || {};
+        saved.hidden = Array.isArray(saved.hidden) ? saved.hidden : [];
+        saved.widths = saved.widths && typeof saved.widths === 'object' ? saved.widths : {};
+        // A width saved in a bad moment (too narrow, too wide, not a number) is dropped.
+        Object.keys(saved.widths).forEach(function (n) {
+            var w = saved.widths[n];
+            if (typeof w !== 'number' || !isFinite(w) || w < MIN_W || w > MAX_W) delete saved.widths[n];
+        });
         var wrap = dt ? table.closest('.dataTables_wrapper') : $();
         var top = wrap.children('.row').first();
 
         // Column names (the header text), by index.
         var names = [];
-        if (dt) dt.columns().every(function (index) { names[index] = $.trim($(this.header()).text()) || ('Column ' + (index + 1)); });
-        else table.find('thead tr').last().children('th,td').each(function (index) { names[index] = $.trim($(this).text()) || ('Column ' + (index + 1)); });
+        var labels = [];
+        if (dt) dt.columns().every(function (index) { var th = this.header(); names[index] = colKey($, th, index); labels[index] = $.trim($(th).text()) || names[index]; });
+        else table.find('thead tr').last().children('th,td').each(function (index) { names[index] = colKey($, this, index); labels[index] = $.trim($(this).text()) || names[index]; });
 
         // The middle form (date filter …) between "Show entries" and "Search".
         if (options.middle && top.children().length >= 2) {
@@ -98,7 +113,7 @@
         var menu = menuWrap.find('.tt-menu');
         menu.on('click', function (e) { e.stopPropagation(); }); // ticking keeps the menu open
         names.forEach(function (name, index) {
-            var row = $('<label><input type="checkbox"> ' + esc(name) + '</label>');
+            var row = $('<label><input type="checkbox"> ' + esc(labels[index]) + '</label>');
             row.find('input').prop('checked', saved.hidden.indexOf(name) < 0).on('change', function () {
                 var show = this.checked;
                 if (!show && menu.find('input:checked').length === 0) { this.checked = true; return; } // keep at least one
@@ -117,8 +132,9 @@
             saved = {hidden: [], widths: {}};
             menu.find('input').prop('checked', true);
             names.forEach(function (name, index) { setVisible(index, true); });
-            table.removeClass('tt-fixed').css({tableLayout: '', width: '', minWidth: ''});
-            table.find('thead th').each(function () { this.style.width = ''; this.style.minWidth = ''; this.style.maxWidth = ''; });
+            table.removeClass('tt-fixed').css({tableLayout: ''});
+            clearW(table[0]);
+            table.find('thead th').each(function () { clearW(this); });
             redraw();
         }).appendTo(menu);
         var anchor = dt ? $() : $(options.anchor || null).first();
@@ -141,22 +157,32 @@
         // Resize: a grip on each header's right edge. While a width is set, the table uses fixed column
         // widths, so dragging one column moves only that column (the table grows or shrinks and scrolls
         // sideways when it is wider than the page), smoothly (one change per frame).
-        function headerName(th) { return $.trim($(th).text()); }
+        function headerName(th) { return colKey($, th, $(th).index()); }
         function visibleHeaders() { return table.find('thead th').filter(function () { return this.offsetParent !== null; }); }
+        function natural() {
+            table.removeClass('tt-fixed').css({tableLayout: ''});
+            clearW(table[0]);
+            table.find('thead th').each(function () { clearW(this); });
+        }
         function layout() {
             var ths = visibleHeaders();
-            if (!Object.keys(saved.widths).length) {
-                table.removeClass('tt-fixed').css({tableLayout: '', width: ''});
-                ths.each(function () { this.style.width = ''; });
-                return;
-            }
+            var used = ths.filter(function () { return saved.widths[headerName(this)]; }).length;
+            if (!used) { natural(); return; }
+            // Not on screen yet (a hidden tab, still loading): sized later, when it is drawn again.
+            if (!table[0].offsetWidth) return;
             // Natural widths first (for columns never resized), then the saved ones.
             table.find('colgroup').remove(); // a page's own fixed column sizes give way to the user's
-            table.removeClass('tt-fixed').css({tableLayout: 'auto', width: '', minWidth: '0'});
-            ths.each(function () { this.style.width = ''; });
-            var widths = ths.map(function () { return saved.widths[headerName(this)] || this.offsetWidth; }).get();
-            ths.each(function (i) { this.style.width = widths[i] + 'px'; });
-            table.addClass('tt-fixed').css({tableLayout: 'fixed', width: widths.reduce(function (a, b) { return a + b; }, 0) + 'px'});
+            natural();
+            table[0].style.setProperty('min-width', '0', 'important');
+            var widths = ths.map(function () {
+                var w = saved.widths[headerName(this)] || this.offsetWidth;
+                return Math.min(MAX_W, Math.max(MIN_W, Math.round(w)));
+            }).get();
+            ths.each(function (i) { setW(this, widths[i]); });
+            var total = widths.reduce(function (a, b) { return a + b; }, 0);
+            table.addClass('tt-fixed').css({tableLayout: 'fixed'});
+            table[0].style.setProperty('width', total + 'px', 'important');
+            table[0].style.setProperty('max-width', 'none', 'important');
         }
         function grips() {
             table.find('thead th').each(function () {
@@ -169,8 +195,12 @@
                     if (e.button !== 0) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    // Every visible column keeps its present width; only this one changes.
-                    visibleHeaders().each(function () { saved.widths[headerName(this)] = this.offsetWidth; });
+                    // Every visible column keeps its present width; only this one changes. A width already
+                    // chosen stays as saved (it is not measured again, so a squeezed moment is never kept).
+                    visibleHeaders().each(function () {
+                        var n = headerName(this);
+                        if (!saved.widths[n] && this.offsetWidth >= MIN_W) saved.widths[n] = this.offsetWidth;
+                    });
                     layout();
                     var startX = e.clientX, startW = th.offsetWidth, tableW = table[0].offsetWidth, next = startW, frame = 0;
                     grip.addClass('tt-on');
@@ -178,11 +208,11 @@
                     try { grip[0].setPointerCapture(e.pointerId); } catch (x) {}
                     function apply() {
                         frame = 0;
-                        th.style.width = next + 'px';
-                        table[0].style.width = (tableW + next - startW) + 'px';
+                        setW(th, next);
+                        table[0].style.setProperty('width', (tableW + next - startW) + 'px', 'important');
                     }
                     function move(m) {
-                        next = Math.max(40, Math.round(startW + m.clientX - startX));
+                        next = Math.min(MAX_W, Math.max(MIN_W, Math.round(startW + m.clientX - startX)));
                         if (!frame) frame = requestAnimationFrame(apply);
                     }
                     function up() {
@@ -192,7 +222,7 @@
                         if (frame) { cancelAnimationFrame(frame); apply(); }
                         grip.removeClass('tt-on');
                         $('body').removeClass('tt-resizing');
-                        saved.widths[headerName(th)] = th.offsetWidth;
+                        saved.widths[headerName(th)] = Math.min(MAX_W, Math.max(MIN_W, next));
                         store(key, saved);
                     }
                     grip[0].addEventListener('pointermove', move);
@@ -205,7 +235,7 @@
         layout();
         if (dt) {
             table.on('column-visibility.dt', function () { grips(); layout(); });
-            table.on('draw.dt', grips);
+            table.on('draw.dt', function () { grips(); if (!table.hasClass('tt-fixed')) layout(); });
         }
     }
 

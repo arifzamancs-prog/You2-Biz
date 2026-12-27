@@ -493,12 +493,12 @@ $sidebar_product_items = [
     ],
 ];
 
-// Product Settings: turns Expired Product on / off (off by default; then Expiry on is hidden on the
-// product forms) and, while on, lists the expired products. Not for Fashion Retail (no expiry).
-if(isset($conn) && $conn instanceof mysqli && !restaurant_catalog_enabled($conn, (int)($_SESSION['user_id'] ?? 0)) && product_settings_available($conn)){
+// Expired Product: listed only while Super Admin has Expired Product active for the company
+// (Company Settings). Not for Fashion Retail (no expiry).
+if(isset($conn) && $conn instanceof mysqli && !restaurant_catalog_enabled($conn, (int)($_SESSION['user_id'] ?? 0)) && product_settings_available($conn) && is_product_expiry_enabled($conn)){
     $sidebar_product_items[] = [
         'href' => app_path('products/expired.php'),
-        'label' => 'Product Settings',
+        'label' => 'Expired Product',
     ];
 }
 
@@ -556,11 +556,17 @@ if(!$sidebar_has_saved_layout){
         'visible' => 0,
     ];
 }
-// Create Invoice(Cash Box) starts hidden; Sidebar Settings can show it.
-if(!$sidebar_has_saved_layout){
+// Create Invoice(CB) (Super Admin → Company Settings): on, the Sales menu has Create Invoice(CB) in
+// place of Create Invoice; off (default), Create Invoice only.
+require_once __DIR__ . '/invoice_cash_box_helper.php';
+$sidebar_cash_box_on = isset($conn) && $conn instanceof mysqli && invoice_cash_box_menu_enabled($conn, (int)($_SESSION['user_id'] ?? 0));
+$sidebar_create_invoice_item = $sidebar_cash_box_on
+    ? ['href' => app_path('sales/create_invoice_cashbox.php'), 'label' => 'Create Invoice(CB)']
+    : ['href' => app_path('sales/create_invoice.php'), 'label' => 'Create Invoice'];
+if(!$sidebar_has_saved_layout && !$sidebar_cash_box_on){
     $sidebar_layout_items[] = [
         'id' => 'stock_create_cashbox',
-        'label' => 'Create Invoice(Cash Box)',
+        'label' => 'Create Invoice(CB)',
         'href' => app_path('sales/create_invoice_cashbox.php'),
         'parent' => 'stock_sales',
         'sort' => 1,
@@ -887,9 +893,7 @@ unset($_SESSION['company_switch_notice']);
                         if(manager_has_permission('stock_live_report') && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true) && company_multi_branch_enabled($conn, (int)$_SESSION['user_id'])) sidebar_item(app_path('warehouse/live_report.php'), 'Stock Live Report', 'fas fa-chart-bar');
                         if(manager_has_permission('stock_sales')) {
                             $stock_sales_items = [
-                                ['href'=>app_path('sales/create_invoice.php'),'label'=>'Create Invoice'],
-                                // Hidden until shown from Sidebar Settings.
-                                ['href'=>app_path('sales/create_invoice_cashbox.php'),'label'=>'Create Invoice(Cash Box)'],
+                                $sidebar_create_invoice_item, // Create Invoice, or Create Invoice(CB) (Super Admin)
                                 ['href'=>app_path('sales/invoice_list.php'),'label'=>'Invoice List'],
                             ];
                             if(in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {
@@ -929,15 +933,7 @@ unset($_SESSION['company_switch_notice']);
                 }
                 if(sales_module_enabled()){
                 $sidebar_sales_items = [
-                    [
-                        'href' => app_path('sales/create_invoice.php'),
-                        'label' => 'Create Invoice',
-                    ],
-                    // Hidden until shown from Sidebar Settings.
-                    [
-                        'href' => app_path('sales/create_invoice_cashbox.php'),
-                        'label' => 'Create Invoice(Cash Box)',
-                    ],
+                    $sidebar_create_invoice_item, // Create Invoice, or Create Invoice(CB) (Super Admin)
                     [
                         'href' => app_path('sales/invoice_list.php'),
                         'label' => 'Invoice List',
@@ -1372,6 +1368,11 @@ if (is_manager_user() && manager_has_permission('customers')) {
 if (sidebar_saved_layout_exists($conn, (int)($_SESSION['user_id'] ?? 0))) {
     $sidebar_layout_items = $sidebar_available_items;
 }
+// The Create Invoice item Super Admin chose is always shown (a Sidebar Settings "hidden" does not hide it).
+foreach ($sidebar_layout_items as &$sidebar_layout_entry) {
+    if (($sidebar_layout_entry['href'] ?? '') === $sidebar_create_invoice_item['href']) $sidebar_layout_entry['visible'] = 1;
+}
+unset($sidebar_layout_entry);
 echo $sidebar_rendered_html;
 // Admins arrange the sidebar by dragging its menus (saved to Sidebar Settings).
 $sidebar_drag_enabled = is_admin_user() && !is_super_admin_user() && !is_manager_user() && isset($conn) && $conn instanceof mysqli;

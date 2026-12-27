@@ -3,9 +3,6 @@
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/invoice_charge_helper.php';
-require_once '../includes/sale_by_model_helper.php';
-require_once '../includes/custom_doc_no_helper.php';
-require_once '../includes/sale_any_branch_helper.php';
 
 require_admin_module_access();
 ensure_invoice_charge_columns($conn);
@@ -15,50 +12,8 @@ $user_id = (int)$_SESSION['user_id'];
 $message = '';
 $message_type = '';
 
-// Sale by Model (Inventory & Sales): Create Invoice / Vendor Purchase get a Model box left of Product.
-$sale_by_model_available = product_purchase_details_enabled();
-if(empty($_SESSION['sale_by_model_csrf'])) $_SESSION['sale_by_model_csrf'] = bin2hex(random_bytes(32));
-if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sale_by_model' && $sale_by_model_available){
-    if(hash_equals($_SESSION['sale_by_model_csrf'], (string)($_POST['csrf'] ?? '')) && sale_by_model_save($conn, $user_id, ($_POST['sale_by_model'] ?? '') === '1')){
-        $_SESSION['sale_by_model_message'] = 'Sale by Model saved.';
-    }else{
-        $_SESSION['sale_by_model_message'] = 'Sale by Model could not be saved.';
-    }
-    header('Location: invoice_charges.php');
-    exit;
-}
-$sale_by_model_message = $_SESSION['sale_by_model_message'] ?? '';
-unset($_SESSION['sale_by_model_message']);
-$sale_by_model_is_on = $sale_by_model_available && sale_by_model_saved($conn, $user_id);
-
-// Use customized Bill No. as auto Invoice No. (also Quotation No. / Challan No.).
-if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'custom_doc_no'){
-    if(hash_equals($_SESSION['sale_by_model_csrf'], (string)($_POST['csrf'] ?? '')) && custom_doc_no_save($conn, $user_id, ($_POST['custom_doc_no'] ?? '') === '1')){
-        $_SESSION['custom_doc_no_message'] = 'Customized Bill No. setting saved.';
-    }else{
-        $_SESSION['custom_doc_no_message'] = 'Customized Bill No. setting could not be saved.';
-    }
-    header('Location: invoice_charges.php');
-    exit;
-}
-$custom_doc_no_message = $_SESSION['custom_doc_no_message'] ?? '';
-unset($_SESSION['custom_doc_no_message']);
-$custom_doc_no_is_on = custom_doc_no_enabled($conn, $user_id);
-
-// Sale with Any Branch (admin only, Multi Branch): a line's stock can come from any branch.
-$sale_any_branch_available = is_admin_user() && company_multi_branch_enabled($conn, $user_id);
-if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'sale_any_branch' && $sale_any_branch_available){
-    if(hash_equals($_SESSION['sale_by_model_csrf'], (string)($_POST['csrf'] ?? '')) && sale_any_branch_save($conn, $user_id, ($_POST['sale_any_branch'] ?? '') === '1')){
-        $_SESSION['sale_any_branch_message'] = 'Sale with Any Branch saved.';
-    }else{
-        $_SESSION['sale_any_branch_message'] = 'Sale with Any Branch could not be saved.';
-    }
-    header('Location: invoice_charges.php');
-    exit;
-}
-$sale_any_branch_message = $_SESSION['sale_any_branch_message'] ?? '';
-unset($_SESSION['sale_any_branch_message']);
-$sale_any_branch_is_on = $sale_any_branch_available && sale_any_branch_saved($conn, $user_id);
+// Sale by Model, Bill No. as Invoice No. and Sale from any Branch: set by Super Admin → Company Settings
+// (no longer on this page).
 
 if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'ajax_action'){
     header('Content-Type: application/json');
@@ -365,76 +320,6 @@ require_once '../includes/sidebar.php';
 ?>
 
 <div class="row">
-    <?php if($sale_by_model_available){ ?>
-    <div class="col-12">
-        <div class="card">
-            <div class="card-body py-2">
-                <?php if($sale_by_model_message !== ''){ ?><div class="alert alert-<?= strpos($sale_by_model_message, 'not') === false ? 'success' : 'danger'; ?> py-2"><?= htmlspecialchars($sale_by_model_message); ?></div><?php } ?>
-                <form method="post" class="d-flex flex-wrap align-items-center" style="gap:14px">
-                    <input type="hidden" name="action" value="sale_by_model">
-                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['sale_by_model_csrf']); ?>">
-                    <strong>Sale by Model</strong>
-                    <div class="custom-control custom-radio custom-control-inline mr-0">
-                        <input type="radio" class="custom-control-input" id="sbm_on" name="sale_by_model" value="1" <?= $sale_by_model_is_on ? 'checked' : ''; ?>>
-                        <label class="custom-control-label" for="sbm_on">Active</label>
-                    </div>
-                    <div class="custom-control custom-radio custom-control-inline">
-                        <input type="radio" class="custom-control-input" id="sbm_off" name="sale_by_model" value="0" <?= $sale_by_model_is_on ? '' : 'checked'; ?>>
-                        <label class="custom-control-label" for="sbm_off">Inactive</label>
-                    </div>
-                    <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save mr-1"></i>Save</button>
-                    <small class="text-muted">Active: Create Invoice and Vendor Purchase get a Model box left of Product; pick a model and only its products are listed (Model is written in the product's Purchase Details).</small>
-                </form>
-            </div>
-        </div>
-    </div>
-    <?php } ?>
-    <div class="col-12">
-        <div class="card">
-            <div class="card-body py-2">
-                <?php if($custom_doc_no_message !== ''){ ?><div class="alert alert-<?= strpos($custom_doc_no_message, 'not') === false ? 'success' : 'danger'; ?> py-2"><?= htmlspecialchars($custom_doc_no_message); ?></div><?php } ?>
-                <form method="post" class="d-flex flex-wrap align-items-center" style="gap:14px">
-                    <input type="hidden" name="action" value="custom_doc_no">
-                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['sale_by_model_csrf']); ?>">
-                    <strong>Use customized Bill No. as auto Invoice No.</strong>
-                    <div class="custom-control custom-radio custom-control-inline mr-0">
-                        <input type="radio" class="custom-control-input" id="cdn_on" name="custom_doc_no" value="1" <?= $custom_doc_no_is_on ? 'checked' : ''; ?>>
-                        <label class="custom-control-label" for="cdn_on">Active</label>
-                    </div>
-                    <div class="custom-control custom-radio custom-control-inline">
-                        <input type="radio" class="custom-control-input" id="cdn_off" name="custom_doc_no" value="0" <?= $custom_doc_no_is_on ? '' : 'checked'; ?>>
-                        <label class="custom-control-label" for="cdn_off">Inactive</label>
-                    </div>
-                    <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save mr-1"></i>Save</button>
-                    <small class="text-muted">Active: Create Invoice gets a Bill No. box (Quotation / Challan get Quotation No. / Challan No.); a number written there is used instead of the auto number, and its barcode is printed. Empty: auto number.</small>
-                </form>
-            </div>
-        </div>
-    </div>
-    <?php if($sale_any_branch_available){ ?>
-    <div class="col-12">
-        <div class="card">
-            <div class="card-body py-2">
-                <?php if($sale_any_branch_message !== ''){ ?><div class="alert alert-<?= strpos($sale_any_branch_message, 'not') === false ? 'success' : 'danger'; ?> py-2"><?= htmlspecialchars($sale_any_branch_message); ?></div><?php } ?>
-                <form method="post" class="d-flex flex-wrap align-items-center" style="gap:14px">
-                    <input type="hidden" name="action" value="sale_any_branch">
-                    <input type="hidden" name="csrf" value="<?= htmlspecialchars($_SESSION['sale_by_model_csrf']); ?>">
-                    <strong>Sale with Any Branch</strong>
-                    <div class="custom-control custom-radio custom-control-inline mr-0">
-                        <input type="radio" class="custom-control-input" id="sab_on" name="sale_any_branch" value="1" <?= $sale_any_branch_is_on ? 'checked' : ''; ?>>
-                        <label class="custom-control-label" for="sab_on">Active</label>
-                    </div>
-                    <div class="custom-control custom-radio custom-control-inline">
-                        <input type="radio" class="custom-control-input" id="sab_off" name="sale_any_branch" value="0" <?= $sale_any_branch_is_on ? '' : 'checked'; ?>>
-                        <label class="custom-control-label" for="sab_off">Inactive</label>
-                    </div>
-                    <button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save mr-1"></i>Save</button>
-                    <small class="text-muted">Admin only. Active: after picking a product on Create / Edit Invoice, the branches that have it are shown with their stock; each line can be sold from any branch. Stock from another branch is moved to the invoice's branch with a Product Send record (sent back with a new record when the invoice is edited or deleted).</small>
-                </form>
-            </div>
-        </div>
-    </div>
-    <?php } ?>
     <?php // The list, with the Add / Edit Invoice Charge boxes (small) between "Show entries" and Search. ?>
     <div class="col-12">
         <div class="card">

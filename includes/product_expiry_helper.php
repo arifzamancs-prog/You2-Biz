@@ -100,7 +100,11 @@ function product_settings_available($conn)
 
 function is_product_expiry_enabled($conn)
 {
-    return current_product_expiry_option($conn) === 'active';
+    // Read once per request (the sidebar, the menu settings and the page all ask).
+    static $cache = [];
+    $key = is_super_admin_user() ? 'sa' : (int)($_SESSION['user_id'] ?? 0);
+    if(!array_key_exists($key, $cache)) $cache[$key] = current_product_expiry_option($conn) === 'active';
+    return $cache[$key];
 }
 
 function save_product_expiry_option($conn, $option)

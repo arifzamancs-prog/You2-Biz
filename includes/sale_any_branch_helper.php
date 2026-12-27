@@ -96,9 +96,9 @@ function sale_any_branch_apply($conn, $user_id, $invoice_branch, array $old_map,
         [$source, $product_id, $variant] = explode('|', $map_key, 3);
         $difference = round(($new_map[$map_key] ?? 0) - ($old_map[$map_key] ?? 0), 4);
         if ($difference > 0) {
-            sale_any_branch_move($conn, $user_id, (int)$source, (int)$invoice_branch, (int)$product_id, $variant, $difference, 'Sale with Any Branch: brought for ' . $invoice_no);
+            sale_any_branch_move($conn, $user_id, (int)$source, (int)$invoice_branch, (int)$product_id, $variant, $difference, 'Sale from any Branch: brought for ' . $invoice_no);
         } elseif ($difference < 0) {
-            sale_any_branch_move($conn, $user_id, (int)$invoice_branch, (int)$source, (int)$product_id, $variant, -$difference, 'Sale with Any Branch: sent back from ' . $invoice_no);
+            sale_any_branch_move($conn, $user_id, (int)$invoice_branch, (int)$source, (int)$product_id, $variant, -$difference, 'Sale from any Branch: sent back from ' . $invoice_no);
         }
     }
 }

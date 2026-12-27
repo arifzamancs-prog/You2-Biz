@@ -5,6 +5,7 @@ require_once __DIR__ . '/supplier_label_helper.php';
 require_once __DIR__ . '/travel_agency_helper.php';
 
 require_once __DIR__ . '/product_expiry_helper.php';
+require_once __DIR__ . '/product_purchase_details_helper.php';
 require_once __DIR__ . '/pricing_plan_visibility_helper.php';
 require_once __DIR__ . '/multi_branch_helper.php';
 require_once __DIR__ . '/restaurant_module_helper.php';
@@ -91,7 +92,9 @@ function sidebar_default_layout_items($project_package_labels = [], $company_typ
         }
         $items[] = sidebar_setting_item('travel_reports', 'Travel Reports', app_path('travel/reports.php'), 'reports', 121);
     }
-    if ($company_type === 'Stock Product') {
+    // Service Center / Warranty: only while Super Admin has Product Serial/Warranty/Service active.
+    if ($company_type === 'Stock Product' && isset($GLOBALS['conn']) && $GLOBALS['conn'] instanceof mysqli && function_exists('product_form_option_enabled')
+        && product_form_option_enabled($GLOBALS['conn'], (int)($_SESSION['user_id'] ?? 0), 'serial')) {
         $items[] = sidebar_setting_item('service_center', 'Service Center', '', '', 77);
         $items[] = sidebar_setting_item('service_receive', 'Receive for Service', app_path('sales/service_receive.php'), 'service_center', 1);
         $items[] = sidebar_setting_item('service_jobs', 'Service Jobs', app_path('sales/service_jobs.php'), 'service_center', 2);
@@ -155,7 +158,7 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('products', 'Products', '', '', 70),
         sidebar_setting_item('product_categories', 'Categories', app_path('product_categories/index.php'), 'products', 71),
         sidebar_setting_item('product_list', 'Products', app_path('products/index.php'), 'products', 72),
-        sidebar_setting_item('expired_product', 'Product Settings', app_path('products/expired.php'), 'products', 73),
+        sidebar_setting_item('expired_product', 'Expired Product', app_path('products/expired.php'), 'products', 73),
         sidebar_setting_item('project_package', $module, '', '', 80),
         sidebar_setting_item('project_package_projects', $project, app_path('project_package/projects.php'), 'project_package', 81),
         sidebar_setting_item('project_package_packages', $package_list, app_path('project_package/packages.php'), 'project_package', 82),
@@ -169,7 +172,7 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('stock_sales', 'Sales', '', '', 76),
         sidebar_setting_item('menu_' . substr(sha1('Table Management'), 0, 16), 'Table Management', '', '', 77, 'OPERATIONS'),
         sidebar_setting_item('stock_create', 'Create Invoice', app_path('sales/create_invoice.php'), 'stock_sales', 1),
-        sidebar_setting_item('stock_create_cashbox', 'Create Invoice(Cash Box)', app_path('sales/create_invoice_cashbox.php'), 'stock_sales', 1, '', 0),
+        sidebar_setting_item('stock_create_cashbox', 'Create Invoice(CB)', app_path('sales/create_invoice_cashbox.php'), 'stock_sales', 1, '', 0),
         sidebar_setting_item('stock_invoices', 'Invoice List', app_path('sales/invoice_list.php'), 'stock_sales', 2),
         sidebar_setting_item('stock_product', 'My Stock', app_path('sales/stock_product.php'), 'stock_sales', 3),
         sidebar_setting_item('stock_quotation_challan', 'Quotation/Challan', app_path('sales/quotation_challan.php'), 'stock_sales', 3),
@@ -554,7 +557,7 @@ function sidebar_layout_items_for_current_user($items)
             continue;
         }
 
-        if($id === 'expired_product' && (!isset($GLOBALS['conn']) || !($GLOBALS['conn'] instanceof mysqli) || !product_settings_available($GLOBALS['conn']))){
+        if($id === 'expired_product' && (!isset($GLOBALS['conn']) || !($GLOBALS['conn'] instanceof mysqli) || !product_settings_available($GLOBALS['conn']) || !is_product_expiry_enabled($GLOBALS['conn']))){
             continue;
         }
 

@@ -28,6 +28,9 @@ function invoice_edit_any_schema($conn)
 // invoice transactions, where an ALTER would commit them).
 function invoice_edit_any_enabled($conn, $user_id = null)
 {
+    // The Super Admin option was removed (user, 2026-12-27): off for every company, so invoices with
+    // a return and settled distribution sheets stay locked as before. The rest is kept for reference.
+    return false;
     static $cache = [];
     if (function_exists('is_manager_user') && is_manager_user()) return false;
     if (!empty($_SESSION['super_admin']) && empty($_SESSION['user_id'])) return false;

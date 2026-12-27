@@ -43,6 +43,21 @@ ensure_partner_shop_flag_column($conn);
 ensure_negative_stock_column($conn);
 route_sales_schema($conn);
 require_once '../includes/invoice_edit_any_helper.php';
+require_once '../includes/product_expiry_helper.php';
+require_once '../includes/product_purchase_details_helper.php';
+// Product options (Expired Product, Purchase Details, Product Serial / Warranty): the company list reads their columns.
+ensure_product_management_columns($conn);
+product_form_options($conn, 0);
+// Invoice options (Sale by Model, Bill No. as Invoice No., Sale from any Branch): their columns too.
+require_once '../includes/sale_by_model_helper.php';
+require_once '../includes/custom_doc_no_helper.php';
+require_once '../includes/sale_any_branch_helper.php';
+sale_by_model_schema($conn);
+custom_doc_no_schema($conn);
+sale_any_branch_schema($conn);
+// Create Invoice(CB): its column too.
+require_once '../includes/invoice_cash_box_helper.php';
+invoice_cash_box_menu_schema($conn);
 invoice_edit_any_schema($conn);
 // Company profile website (also made by the company's Profile page).
 $sa_website_column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'website'");
@@ -698,22 +713,81 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         super_admin_flash_and_redirect('Sell at Zero Stock is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
-    // Edit Any Invoice: the company admin may edit / delete any invoice (not only a customer's last).
-    if ($form_action === 'update_invoice_edit_any') {
+    // (Edit Any Invoice: removed 2026-12-27.)
+
+    // Product options for Inventory & Sales: Expired Product, Purchase Details, Product Serial / Warranty.
+    // Inactive by default; a company that already turned one on keeps it (same saved values as its Product Settings page).
+    // Invoice options for Inventory & Sales: Sale by Model, Bill No. as Invoice No., Sale from any Branch.
+    // Inactive by default; a company that already turned one on keeps it (same saved columns as before).
+    if ($form_action === 'update_invoice_option') {
         if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
             super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
         }
-        $enabled = (string)($_POST['invoice_edit_any_enabled'] ?? '');
-        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
-            super_admin_flash_and_redirect('Invalid company or Edit Any Invoice status.', 'danger');
+        $labels = ['sale_by_model' => 'Sale by Model', 'custom_doc_no' => 'Bill No. as Invoice No.', 'sale_any_branch' => 'Sale from any Branch'];
+        $option = (string)($_POST['invoice_option'] ?? '');
+        $enabled = (string)($_POST['invoice_option_enabled'] ?? '');
+        if ($company_id <= 0 || !isset($labels[$option]) || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or invoice option.', 'danger');
         }
         $enabled = (int)$enabled;
-        $stmt = mysqli_prepare($conn, "UPDATE users SET invoice_edit_any_enabled=? WHERE id=? AND role='admin' LIMIT 1");
-        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
-        if (!mysqli_stmt_execute($stmt)) {
-            super_admin_flash_and_redirect('Unable to update Edit Any Invoice.', 'danger');
+        $type_row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT company_type FROM users WHERE id=" . (int)$company_id . " AND role='admin' LIMIT 1"));
+        if (!$type_row) super_admin_flash_and_redirect('Company not found.', 'danger');
+        if ($enabled && normalize_company_type($type_row['company_type'] ?? '') !== 'Stock Product') {
+            super_admin_flash_and_redirect($labels[$option] . ' is only for Inventory & Sales companies.', 'danger');
         }
-        super_admin_flash_and_redirect('Edit Any Invoice is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+        // $option is one of the three keys above (also the column name).
+        $stmt = mysqli_prepare($conn, "UPDATE users SET {$option}=? WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
+        if (!mysqli_stmt_execute($stmt)) super_admin_flash_and_redirect('Unable to update ' . $labels[$option] . '.', 'danger');
+        // Sale by Model is also Product Details (one switch): both are set together.
+        if ($option === 'sale_by_model' && !product_form_options_save($conn, $company_id, ['purchase_details' => $enabled])) {
+            super_admin_flash_and_redirect('Unable to update ' . $labels[$option] . '.', 'danger');
+        }
+        super_admin_flash_and_redirect($labels[$option] . ' is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
+    if ($form_action === 'update_product_option') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $labels = ['expiry' => 'Expired Product', 'serial' => 'Product Serial/Warranty/Service']; // Product Details: part of Sale by Model
+        $option = (string)($_POST['product_option'] ?? '');
+        $enabled = (string)($_POST['product_option_enabled'] ?? '');
+        if ($company_id <= 0 || !isset($labels[$option]) || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or product option.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $type_row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT company_type FROM users WHERE id=" . (int)$company_id . " AND role='admin' LIMIT 1"));
+        if (!$type_row) super_admin_flash_and_redirect('Company not found.', 'danger');
+        if ($enabled && normalize_company_type($type_row['company_type'] ?? '') !== 'Stock Product') {
+            super_admin_flash_and_redirect($labels[$option] . ' is only for Inventory & Sales companies.', 'danger');
+        }
+        if ($option === 'expiry') {
+            $value = $enabled ? 'active' : 'inactive';
+            $stmt = mysqli_prepare($conn, "UPDATE users SET product_expiry_option=? WHERE id=? AND role='admin' LIMIT 1");
+            mysqli_stmt_bind_param($stmt, 'si', $value, $company_id);
+            $saved = mysqli_stmt_execute($stmt);
+        } else {
+            $saved = product_form_options_save($conn, $company_id, [$option => $enabled]);
+        }
+        if (!$saved) super_admin_flash_and_redirect('Unable to update ' . $labels[$option] . '.', 'danger');
+        super_admin_flash_and_redirect($labels[$option] . ' is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
+    // Create Invoice(CB): the Sales menu has Create Invoice(CB) in place of Create Invoice. Off by default.
+    if ($form_action === 'update_cash_box_invoice') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['invoice_cash_box_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Create Invoice(CB) status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $stmt = mysqli_prepare($conn, "UPDATE users SET invoice_cash_box_enabled=? WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
+        if (!mysqli_stmt_execute($stmt)) super_admin_flash_and_redirect('Unable to update Create Invoice(CB).', 'danger');
+        super_admin_flash_and_redirect('Create Invoice(CB) is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
     // Ledger Documents (customer, vendor and staff ledger files): off until turned on here.
@@ -1594,6 +1668,12 @@ $sql = "SELECT
             u.invoice_edit_any_enabled,
             u.route_sales_enabled,
             u.ledger_documents_enabled,
+            u.product_expiry_option,
+            u.product_form_options,
+            u.sale_by_model,
+            u.custom_doc_no,
+            u.sale_any_branch,
+            u.invoice_cash_box_enabled,
             u.air_ticket_enabled,
             u.email,
             u.address AS company_address,
@@ -1642,6 +1722,12 @@ $sql = "SELECT
             u.invoice_edit_any_enabled,
             u.route_sales_enabled,
             u.ledger_documents_enabled,
+            u.product_expiry_option,
+            u.product_form_options,
+            u.sale_by_model,
+            u.custom_doc_no,
+            u.sale_any_branch,
+            u.invoice_cash_box_enabled,
             u.air_ticket_enabled,
             u.email,
             u.address,
@@ -2037,6 +2123,23 @@ document.addEventListener('DOMContentLoaded', function () {
 .sa-settings .input-group { flex-wrap: nowrap; align-items: stretch; }
 .sa-settings .input-group .form-control { height: 26px !important; min-height: 0; padding: 0 .4rem; font-size: .78rem !important; line-height: 1.2; }
 .sa-settings .input-group-append .btn { height: 26px !important; width: 30px; padding: 0 !important; font-size: .72rem; line-height: 1; display: flex; align-items: center; justify-content: center; border-color: #ced4da; }
+/* Company Settings as one line each (see the script at the end of the page): the name on the left,
+   an on/off switch (Active / Inactive options) or a small select on the right. Switching saves at once. */
+.sa-settings form.sa-set-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: 0 !important; padding: .28rem 0; border-top: 1px solid #edf0f3; }
+.sa-settings form.sa-set-row:first-of-type { border-top: 0; padding-top: 0; }
+.sa-settings form.sa-set-row label:not(.sa-switch) { flex: 1 1 auto; min-width: 0; margin: 0; font-size: .76rem; font-weight: 600; color: #343a40; text-transform: none; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sa-settings form.sa-set-row .input-group { flex: 0 0 auto; width: auto; }
+.sa-settings form.sa-set-row.sa-set-switch .input-group { display: none !important; }
+.sa-settings form.sa-set-row .input-group-append { display: none; }
+.sa-settings form.sa-set-row select.form-control { width: 128px; flex: 0 0 auto; border-radius: .25rem !important; }
+.sa-settings form.sa-set-row .sa-switch, .sa-switch { position: relative; flex: 0 0 34px; width: 34px; max-width: 34px; height: 18px; margin: 0; cursor: pointer; overflow: visible; }
+.sa-switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+.sa-switch span { position: absolute; inset: 0; background: #ced4da; border-radius: 999px; transition: background .15s; }
+.sa-switch span::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; background: #fff; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.sa-switch input:checked + span { background: #28a745; }
+.sa-switch input:checked + span::after { transform: translateX(16px); }
+.sa-switch input:focus-visible + span { box-shadow: 0 0 0 3px rgba(40,167,69,.25); }
+.sa-switch.sa-busy { opacity: .55; pointer-events: none; }
 .sa-actions { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .6rem; }
 .sa-actions .btn { margin: 0 !important; }
 .sa-actions-pair { display: inline-flex; flex-wrap: nowrap; gap: .35rem; }
@@ -2351,6 +2454,22 @@ document.addEventListener('DOMContentLoaded', function () {
                                     </div>
                                 </form>
                                 <?php } ?>
+                                <?php // Create Invoice(CB): in place of Create Invoice in the Sales menu; off until turned on here. ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_cash_box_invoice">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label>Create Invoice(CB)</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="invoice_cash_box_enabled" class="form-control">
+                                            <option value="1" <?= !empty($row['invoice_cash_box_enabled']) ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= empty($row['invoice_cash_box_enabled']) ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Create Invoice(CB)"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
                                 <?php // Ledger Documents: files on customer, vendor and staff ledgers; off until turned on here. ?>
                                 <form method="post" class="form-group mb-0 mt-2">
                                     <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
@@ -2401,6 +2520,60 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </div>
                                     </div>
                                 </form>
+                                <?php
+                                // Product options (Inventory & Sales only): Expired Product, Purchase Details, Product Serial / Warranty.
+                                $sa_form_opts = json_decode((string)($row['product_form_options'] ?? ''), true);
+                                $sa_form_opts = is_array($sa_form_opts) ? $sa_form_opts : [];
+                                $sa_product_opts = [
+                                    'expiry' => ['Expired Product', ($row['product_expiry_option'] ?? '') === 'active'],
+                                    'serial' => ['Product Serial/Warranty/Service', !empty($sa_form_opts['serial'])],
+                                ];
+                                foreach ($sa_product_opts as $sa_opt_key => [$sa_opt_label, $sa_opt_on]) { ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_product_option">
+                                    <input type="hidden" name="product_option" value="<?= $sa_opt_key ?>">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label><?= htmlspecialchars($sa_opt_label) ?></label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="product_option_enabled" class="form-control">
+                                            <option value="1" <?= $sa_opt_on ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= !$sa_opt_on ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update <?= htmlspecialchars($sa_opt_label) ?>"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <?php } ?>
+                                <?php
+                                // Invoice options (Inventory & Sales only): Sale by Model, Bill No. as Invoice No., Sale from any Branch.
+                                $sa_invoice_opts = [
+                                    'sale_by_model' => 'Sale by Model',
+                                    'custom_doc_no' => 'Bill No. as Invoice No.',
+                                    'sale_any_branch' => 'Sale from any Branch',
+                                ];
+                                foreach ($sa_invoice_opts as $sa_opt_key => $sa_opt_label) {
+                                    $sa_opt_on = !empty($row[$sa_opt_key]);
+                                    // Sale by Model = Sale by Model + Product Details (one switch): on when either is on.
+                                    if ($sa_opt_key === 'sale_by_model') $sa_opt_on = $sa_opt_on || !empty($sa_form_opts['purchase_details']); ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_invoice_option">
+                                    <input type="hidden" name="invoice_option" value="<?= $sa_opt_key ?>">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label><?= htmlspecialchars($sa_opt_label) ?></label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="invoice_option_enabled" class="form-control">
+                                            <option value="1" <?= $sa_opt_on ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= !$sa_opt_on ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update <?= htmlspecialchars($sa_opt_label) ?>"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <?php } ?>
                                 <?php } ?>
                                 <?php // Sell at Zero Stock: sales may take the stock below zero; vendor purchases fill it. Off until turned on here. ?>
                                 <form method="post" class="form-group mb-0 mt-2">
@@ -2418,22 +2591,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </div>
                                     </div>
                                 </form>
-                                <?php // Edit Any Invoice: the company admin may edit / delete every invoice. Off until turned on here. ?>
-                                <form method="post" class="form-group mb-0 mt-2">
-                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
-                                    <input type="hidden" name="form_action" value="update_invoice_edit_any">
-                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
-                                    <label title="The company admin can edit or delete any invoice (not only a customer's last one).">Edit Any Invoice</label>
-                                    <div class="input-group input-group-sm">
-                                        <select name="invoice_edit_any_enabled" class="form-control">
-                                            <option value="1" <?= !empty($row['invoice_edit_any_enabled']) ? 'selected' : '' ?>>Active</option>
-                                            <option value="0" <?= empty($row['invoice_edit_any_enabled']) ? 'selected' : '' ?>>Inactive</option>
-                                        </select>
-                                        <div class="input-group-append">
-                                            <button type="submit" class="btn btn-outline-primary" title="Update Edit Any Invoice"><i class="fas fa-check"></i></button>
-                                        </div>
-                                    </div>
-                                </form>
+                                <?php // Edit Any Invoice was removed (user, 2026-12-27): no company has it. ?>
                                 <?php } ?>
                             </div>
                         </td>
@@ -3216,6 +3374,48 @@ document.addEventListener("DOMContentLoaded", function(){
 // Live Support (company card button): settings for assets/js/live_support_admin.js.
 $page_script .= '<script>window.LS_ADMIN=' . json_encode(['url' => app_path('super_admin/live_support.php'), 'csrf' => $_SESSION['admin_access_csrf']], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
     . '<script src="' . htmlspecialchars(app_path('assets/js/live_support_admin.js') . '?v=' . (int)@filemtime(__DIR__ . '/../assets/js/live_support_admin.js')) . '"></script>';
+
+// Company Settings: each option on one line. An Active / Inactive option becomes an on/off switch
+// that saves at once (it sets the select and sends its form, as the ✓ did); Company Type keeps a
+// small select that saves when changed. The list is swapped by paging / search, so it runs again then.
+$page_script .= <<<'SAS'
+<script>
+(function () {
+    function enhance(root) {
+        (root || document).querySelectorAll('.sa-settings form:not(.sa-set-row)').forEach(function (form) {
+            var select = form.querySelector('select'), label = form.querySelector('label');
+            if (!select || !label) return;
+            form.classList.add('sa-set-row');
+            var send = function () { if (form.requestSubmit) form.requestSubmit(); else form.submit(); };
+            var texts = [].map.call(select.options, function (o) { return o.text.trim().toLowerCase(); });
+            var onIndex = texts.indexOf('active'), offIndex = texts.indexOf('inactive');
+            if (select.options.length === 2 && onIndex >= 0 && offIndex >= 0) {
+                form.classList.add('sa-set-switch');
+                var sw = document.createElement('label');
+                sw.className = 'sa-switch';
+                sw.title = label.textContent.trim() + ': Active / Inactive';
+                sw.innerHTML = '<input type="checkbox" aria-label="' + label.textContent.trim().replace(/"/g, '') + '"><span></span>';
+                var box = sw.querySelector('input');
+                box.checked = select.selectedIndex === onIndex;
+                box.addEventListener('change', function () {
+                    select.selectedIndex = box.checked ? onIndex : offIndex;
+                    sw.classList.add('sa-busy');
+                    send();
+                });
+                form.appendChild(sw);
+            } else {
+                select.addEventListener('change', send);
+            }
+        });
+    }
+    document.addEventListener('DOMContentLoaded', function () {
+        enhance(document);
+        var wrap = document.getElementById('sa-list-wrap');
+        if (wrap && window.MutationObserver) new MutationObserver(function () { enhance(wrap); }).observe(wrap, {childList: true, subtree: true});
+    });
+})();
+</script>
+SAS;
 
 require_once '../includes/footer.php';
 ?>

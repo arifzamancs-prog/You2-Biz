@@ -20,11 +20,10 @@ function sale_by_model_schema($conn)
 }
 
 // The company's saved choice (whatever its type).
+// One option with Product Details (Super Admin → "Sale by Model"): on when either is saved as on.
 function sale_by_model_saved($conn, $user_id)
 {
-    sale_by_model_schema($conn);
-    $row = mysqli_fetch_row(mysqli_query($conn, 'SELECT sale_by_model FROM users WHERE id=' . (int)$user_id . ' LIMIT 1'));
-    return (int)($row[0] ?? 0) === 1;
+    return product_form_option_enabled($conn, (int)$user_id, 'purchase_details');
 }
 
 // Is the Model column shown (option Active, and an Inventory & Sales company)?

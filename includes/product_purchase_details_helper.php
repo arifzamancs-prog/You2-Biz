@@ -99,7 +99,7 @@ function product_purchase_details_switch_html($on)
     if (!product_purchase_details_enabled()) return '';
     return '<input type="hidden" name="purchase_details_form" value="1"><div class="custom-control custom-switch mt-1">'
         . '<input type="checkbox" class="custom-control-input" id="purchase_details_on" name="purchase_details_on" value="1"' . ($on ? ' checked' : '') . '>'
-        . '<label class="custom-control-label font-weight-bold" for="purchase_details_on">Purchase Details</label>'
+        . '<label class="custom-control-label font-weight-bold" for="purchase_details_on">Product Details</label>'
         . '</div>';
 }
 
@@ -195,11 +195,39 @@ function product_form_options($conn, $company_id)
     if (schema_once('product_form_options_column')) {
         $column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'product_form_options'");
         if ($column && mysqli_num_rows($column) === 0) mysqli_query($conn, 'ALTER TABLE users ADD COLUMN product_form_options TEXT NULL');
+        // Once (2026-12-27, Service Center / Warranty now need Product Serial/Warranty/Service): a company
+        // that already has service jobs or warranty claims gets that option Active, so it keeps its menus.
+        if (function_exists('app_run_once') && app_run_once($conn, 'serial_option_for_service_users_2026_12_27')) {
+            $ids = [];
+            foreach (['service_jobs', 'warranty_claims'] as $table) {
+                $exists = mysqli_query($conn, "SHOW TABLES LIKE '{$table}'");
+                if (!$exists || mysqli_num_rows($exists) === 0) continue;
+                $result = mysqli_query($conn, "SELECT DISTINCT user_id FROM {$table}");
+                while ($result && ($row = mysqli_fetch_row($result))) $ids[(int)$row[0]] = (int)$row[0];
+            }
+            foreach ($ids as $id) {
+                $current = mysqli_fetch_row(mysqli_query($conn, 'SELECT product_form_options FROM users WHERE id=' . $id . ' LIMIT 1'));
+                $options = json_decode((string)($current[0] ?? ''), true);
+                $options = is_array($options) ? $options : [];
+                if (!empty($options['serial'])) continue;
+                $options = ['purchase_details' => !empty($options['purchase_details']) ? 1 : 0, 'serial' => 1];
+                $json = json_encode($options);
+                $stmt = mysqli_prepare($conn, 'UPDATE users SET product_form_options=? WHERE id=?');
+                mysqli_stmt_bind_param($stmt, 'si', $json, $id);
+                mysqli_stmt_execute($stmt);
+            }
+        }
     }
-    $row = $company_id > 0 ? mysqli_fetch_row(mysqli_query($conn, "SELECT product_form_options FROM users WHERE id={$company_id} LIMIT 1")) : null;
+    // Product Details and Sale by Model are one option (Super Admin → "Sale by Model", 2026-12-27):
+    // either saved as on means both are on.
+    if (schema_once('sale_by_model_column')) {
+        $column = mysqli_query($conn, "SHOW COLUMNS FROM users LIKE 'sale_by_model'");
+        if ($column && mysqli_num_rows($column) === 0) mysqli_query($conn, 'ALTER TABLE users ADD COLUMN sale_by_model TINYINT(1) NOT NULL DEFAULT 0');
+    }
+    $row = $company_id > 0 ? mysqli_fetch_row(mysqli_query($conn, "SELECT product_form_options, sale_by_model FROM users WHERE id={$company_id} LIMIT 1")) : null;
     $saved = json_decode((string)($row[0] ?? ''), true);
     $saved = is_array($saved) ? $saved : [];
-    return $cache[$company_id] = ['purchase_details' => !empty($saved['purchase_details']), 'serial' => !empty($saved['serial'])];
+    return $cache[$company_id] = ['purchase_details' => !empty($saved['purchase_details']) || (int)($row[1] ?? 0) === 1, 'serial' => !empty($saved['serial'])];
 }
 
 function product_form_option_enabled($conn, $company_id, $key)
@@ -209,8 +237,13 @@ function product_form_option_enabled($conn, $company_id, $key)
 
 function product_form_options_save($conn, $company_id, array $options)
 {
-    product_form_options($conn, $company_id);
-    $json = json_encode(['purchase_details' => !empty($options['purchase_details']) ? 1 : 0, 'serial' => !empty($options['serial']) ? 1 : 0]);
+    // Only the keys given change; the others keep their saved value (Super Admin saves one at a time).
+    $current = product_form_options($conn, $company_id);
+    $merged = [];
+    foreach (['purchase_details', 'serial'] as $key) {
+        $merged[$key] = array_key_exists($key, $options) ? (!empty($options[$key]) ? 1 : 0) : (!empty($current[$key]) ? 1 : 0);
+    }
+    $json = json_encode($merged);
     $company_id = (int)$company_id;
     $stmt = mysqli_prepare($conn, 'UPDATE users SET product_form_options=? WHERE id=?');
     mysqli_stmt_bind_param($stmt, 'si', $json, $company_id);

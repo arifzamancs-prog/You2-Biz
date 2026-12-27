@@ -21,6 +21,12 @@ require_once '../includes/partner_shop_helper.php';
 invoice_warranty_prepare($conn);
 // Create Invoice (Cash Box) loads this page with Receive / Return in place of Paid / Due.
 $invoice_cash_box_mode = !empty($invoice_cash_box_mode);
+// Create Invoice(CB) is there only while Super Admin has it active for the company.
+require_once '../includes/invoice_cash_box_helper.php';
+if ($invoice_cash_box_mode && !invoice_cash_box_menu_enabled($conn, (int)$_SESSION['user_id'])) {
+    header('Location: create_invoice.php');
+    exit;
+}
 
 $user_id = $_SESSION['user_id'];
 $restaurant_catalog_enabled = restaurant_catalog_enabled($conn, $user_id);
@@ -268,7 +274,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
 
             <i class="fas fa-<?= $exchange_invoice ? 'exchange-alt' : 'file-invoice'; ?> mr-2"></i>
 
-            <?= $exchange_invoice ? 'Exchange' : ($invoice_cash_box_mode ? 'Create Invoice(Cash Box)' : 'Create Invoice'); ?>
+            <?= $exchange_invoice ? 'Exchange' : ($invoice_cash_box_mode ? 'Create Invoice(CB)' : 'Create Invoice'); ?>
 
         </h3>
 

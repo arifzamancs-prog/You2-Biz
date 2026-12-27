@@ -21,10 +21,15 @@
 
 require_once __DIR__ . '/schema_cache_helper.php';
 require_once __DIR__ . '/product_serial_helper.php';
+require_once __DIR__ . '/product_purchase_details_helper.php';
 
+// Also needs Super Admin → Company Settings → Product Serial/Warranty/Service active for the company
+// (off: no Service Center / Warranty menus, and their pages send the user back).
 function sw_module_active($conn = null)
 {
-    return ($_SESSION['company_type'] ?? '') === 'Stock Product' && function_exists('sales_module_enabled') && sales_module_enabled();
+    if (($_SESSION['company_type'] ?? '') !== 'Stock Product' || !function_exists('sales_module_enabled') || !sales_module_enabled()) return false;
+    $conn = $conn instanceof mysqli ? $conn : ($GLOBALS['conn'] ?? null);
+    return $conn instanceof mysqli && product_form_option_enabled($conn, (int)($_SESSION['user_id'] ?? 0), 'serial');
 }
 
 // Page guard for the service and warranty pages (under sales/, so the stock bootstrap,
@@ -32,7 +37,7 @@ function sw_module_active($conn = null)
 function sw_require_module($conn)
 {
     if (!sw_module_active($conn) || is_agent_user()) {
-        header('Location: ' . app_path('dashboard.php?error=' . rawurlencode('Service and Warranty are available for Inventory & Sales companies.')));
+        header('Location: ' . app_path('dashboard.php?error=' . rawurlencode('Service and Warranty are not active for this company.')));
         exit;
     }
     sw_schema($conn);
