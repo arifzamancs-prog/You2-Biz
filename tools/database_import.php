@@ -4,6 +4,7 @@ require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/schema_cache_helper.php';
 require_once '../includes/super_admin_config.php';
+require_once '../includes/db_backup_helper.php';
 
 if(!is_super_admin_user()){
     die('Only Super Admin can import full database.');
@@ -107,9 +108,10 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
     }else{
         $original_name = (string)($_FILES['database_file']['name'] ?? '');
         $extension = strtolower(pathinfo($original_name, PATHINFO_EXTENSION));
-
-        if($extension !== 'sql'){
-            $message = 'Only .sql database backup file is allowed.';
+        // .sql, or .sql.gz (the daily backups, tools/db_backup_cron.php).
+        $is_gzip = $extension === 'gz' && preg_match('/\.sql\.gz$/i', $original_name);
+        if($extension !== 'sql' && !$is_gzip){
+            $message = 'Only a .sql or .sql.gz database backup file is allowed.';
             $message_type = 'danger';
         }else{
             $upload_path = $_FILES['database_file']['tmp_name'];
@@ -123,14 +125,29 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
                 $message_type = 'danger';
             }else{
                 $sql = file_get_contents($upload_path);
+                if($is_gzip && $sql !== false){
+                    $sql = @gzdecode($sql);
+                }
 
                 if($sql === false || trim($sql) === ''){
                     $message = 'SQL file is empty.';
                     $message_type = 'danger';
                 }else{
-                    [$ok, $import_message] = db_import_run_sql($conn, $sql);
-                    $message = $import_message;
-                    $message_type = $ok ? 'success' : 'danger';
+                    // First the present database is saved (biz-sql-backup), so the import can be undone
+                    // by importing that file. No backup, no import.
+                    $backup_dir = db_backup_dir();
+                    $backup_file = $backup_dir . '/you2biz_' . date('Y-m-d') . '_before-import_' . date('His') . '.sql.gz';
+                    [$backup_ok, $backup_info] = db_backup_write($conn, $db, $backup_file);
+                    if(!$backup_ok){
+                        db_backup_log($backup_dir, 'FAILED before import: ' . $backup_info);
+                        $message = 'Import not started: the present database could not be backed up first (' . $backup_info . ').';
+                        $message_type = 'danger';
+                    }else{
+                        db_backup_log($backup_dir, 'OK ' . basename($backup_file) . '  ' . $backup_info . ' (before import of ' . basename($original_name) . ')');
+                        [$ok, $import_message] = db_import_run_sql($conn, $sql);
+                        $message = $import_message . ' The database as it was before is saved as ' . basename($backup_file) . ' (biz-sql-backup folder).';
+                        $message_type = $ok ? 'success' : 'danger';
+                    }
                 }
             }
         }
@@ -158,13 +175,13 @@ require_once '../includes/sidebar.php';
         <div class="alert alert-warning">
             <strong>WARNING!</strong><br>
             Ei option uploaded SQL file current MySQL database-e run korbe. Existing data replace/delete hote pare.
-            Import-er age Full DB Export kore backup rekhe nin.
+            Import shuru howar age current database nije theke backup hoye <strong>biz-sql-backup</strong> folder-e save hobe (you2biz_DATE_before-import_TIME.sql.gz); backup na hole import hobe na.
         </div>
 
         <form method="post" enctype="multipart/form-data">
             <div class="form-group">
                 <label>SQL Backup File</label>
-                <input type="file" name="database_file" class="form-control" accept=".sql" required>
+                <input type="file" name="database_file" class="form-control" accept=".sql,.gz" required>
                 <small class="form-text text-muted">
                     Large imports also depend on PHP upload_max_filesize, post_max_size, and MySQL max_allowed_packet settings.
                 </small>
