@@ -60,15 +60,21 @@ function ensure_partner_shop_schema($conn, $user_id)
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         KEY idx_partner_settlement (user_id, partner_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // The public ledger link's columns, looked up in one query.
+    $share_columns = [];
+    $share_result = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops WHERE Field IN ('share_token','share_code','share_hide_totals')");
+    while ($share_result && ($share_row = mysqli_fetch_assoc($share_result))) $share_columns[$share_row['Field']] = true;
     // Secret key of the partner's public ledger link (no login needed to open it).
-    $share_column = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops LIKE 'share_token'");
-    if ($share_column && mysqli_num_rows($share_column) === 0) {
+    if (empty($share_columns['share_token'])) {
         mysqli_query($conn, "ALTER TABLE partner_shops ADD COLUMN share_token CHAR(32) NULL DEFAULT NULL, ADD UNIQUE KEY uq_partner_share_token (share_token)");
     }
     // Short link: an 8-letter code (you2biz.com/p/Ab3dE9xQ); the long key keeps working.
-    $short_column = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops LIKE 'share_code'");
-    if ($short_column && mysqli_num_rows($short_column) === 0) {
+    if (empty($share_columns['share_code'])) {
         mysqli_query($conn, "ALTER TABLE partner_shops ADD COLUMN share_code VARCHAR(12) NULL DEFAULT NULL, ADD UNIQUE KEY uq_partner_share_code (share_code)");
+    }
+    // Share Link window -> switch: 1 = the link does not show the Brought / Given / Paid / Received line.
+    if (empty($share_columns['share_hide_totals'])) {
+        mysqli_query($conn, "ALTER TABLE partner_shops ADD COLUMN share_hide_totals TINYINT(1) NOT NULL DEFAULT 0");
     }
     ensure_supplier_code_column($conn);
     ensure_contact_code_columns($conn);
@@ -87,6 +93,29 @@ function partner_shop_select_sql()
             INNER JOIN suppliers s ON s.id=ps.supplier_id AND s.user_id=ps.user_id
             INNER JOIN customers c ON c.id=ps.customer_id AND c.user_id=ps.user_id
             LEFT JOIN branches b ON b.id=ps.branch_id AND b.user_id=ps.user_id";
+}
+
+// Does the partner's public link hide the Brought / Given totals line? (Share Link window switch.)
+// Read on its own, so a link opened before the column exists still works (shows the line).
+function partner_shop_share_hides_totals($conn, $user_id, $partner_id)
+{
+    try {
+        $result = mysqli_query($conn, 'SELECT share_hide_totals FROM partner_shops WHERE id=' . (int)$partner_id . ' AND user_id=' . (int)$user_id . ' LIMIT 1');
+        $row = $result ? mysqli_fetch_row($result) : null;
+        return $row && (int)$row[0] === 1;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+function partner_shop_share_set_hide_totals($conn, $user_id, $partner_id, $hide)
+{
+    $hide = $hide ? 1 : 0;
+    $stmt = mysqli_prepare($conn, "UPDATE partner_shops SET share_hide_totals=? WHERE id=? AND user_id=? AND status='active'");
+    $user_id = (int)$user_id;
+    $partner_id = (int)$partner_id;
+    mysqli_stmt_bind_param($stmt, 'iii', $hide, $partner_id, $user_id);
+    return mysqli_stmt_execute($stmt);
 }
 
 // Partners of one branch (0 = every branch).

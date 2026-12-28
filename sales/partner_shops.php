@@ -285,6 +285,8 @@ $page_script = '<script>$(function(){ if ($.fn.DataTable) $("#partner-list").Dat
     // Add Partner: a failed save opens its popup again with the message; the popup starts at Shop Name.
     . ($message !== '' ? ' $("#partner-add-modal").modal("show");' : '')
     . ' $("#partner-add-modal").on("shown.bs.modal", function(){ $(this).find("[name=name]").trigger("focus"); });'
+    // Use existing Vendor / Customer: type to search (Select2 opens inside the popup so its search box takes the typing).
+    . ' if ($.fn.select2) $("#partner-add-modal select[name=supplier_id], #partner-add-modal select[name=customer_id]").select2({theme: "bootstrap4", width: "100%", dropdownParent: $("#partner-add-modal")});'
     // Bring & Give History: newest first; Partner and Type choose the rows.
     . ' if ($.fn.DataTable) { var historyTable = $("#partner-history").DataTable({order: [[0, "desc"]], autoWidth: false, pageLength: 25, language: {emptyTable: "Nothing brought or given yet."}});'
     . ' $("#history-partner").on("change", function(){ var v = this.value; historyTable.column(1).search(v ? "^" + $.fn.dataTable.util.escapeRegex(v) + "$" : "", true, false).draw(); });'

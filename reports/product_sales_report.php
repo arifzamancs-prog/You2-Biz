@@ -201,7 +201,7 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
             if ($quick_active) $quick_found = true; ?>
             <a class="btn btn-sm <?= $quick_active ? 'btn-secondary active' : 'btn-outline-secondary' ?>" href="<?= $h($link($quick_from, $quick_to) . (strpos($link($quick_from, $quick_to), '?') === false ? '?' : '&') . 'range=' . rawurlencode($quick_label)) ?>"><?= $h($quick_label) ?></a>
         <?php } ?>
-            <button type="button" onclick="window.print()" class="btn btn-sm btn-info ml-auto"><i class="fas fa-print mr-1"></i>Print</button>
+            <button type="button" onclick="posReportPrint({tables: '.psr-days, #example1'})" class="btn btn-sm btn-info ml-auto"><i class="fas fa-print mr-1"></i>Print</button>
         </div>
         </div></div>
 
@@ -420,7 +420,7 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
 </section>
 
 <?php
-$page_script = '
+$page_script = printing_pos_report_script($conn) . '
 <style>
 @page{ size:A4 portrait; margin:12mm; }
 @media print{

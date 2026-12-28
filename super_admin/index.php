@@ -28,6 +28,7 @@ require_once '../includes/lead_management_helper.php';
 require_once '../includes/bill_reminder_helper.php';
 require_once '../includes/partner_shop_flag_helper.php';
 require_once '../includes/negative_stock_helper.php';
+require_once '../includes/qty_unit_helper.php';
 require_once '../includes/route_sales_helper.php';
 require_once '../includes/ledger_document_helper.php';
 require_once '../includes/branch_helper.php';
@@ -41,6 +42,7 @@ if(empty($_SESSION['eshop_csrf'])) $_SESSION['eshop_csrf'] = bin2hex(random_byte
 ensure_multi_branch_column($conn);
 ensure_partner_shop_flag_column($conn);
 ensure_negative_stock_column($conn);
+qty_unit_ensure_columns($conn);
 route_sales_schema($conn);
 require_once '../includes/invoice_edit_any_helper.php';
 require_once '../includes/product_expiry_helper.php';
@@ -711,6 +713,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             super_admin_flash_and_redirect('Unable to update Sell at Zero Stock.', 'danger');
         }
         super_admin_flash_and_redirect('Sell at Zero Stock is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
+    // Sell by Pcs/Pair/Set: off by default; only an Inventory & Sales or Fashion Retail company can have it on.
+    if ($form_action === 'update_qty_unit') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['qty_unit_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Sell by Pcs/Pair/Set status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $type_stmt = mysqli_prepare($conn, "SELECT company_type FROM users WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($type_stmt, 'i', $company_id);
+        mysqli_stmt_execute($type_stmt);
+        $type_row = mysqli_fetch_assoc(mysqli_stmt_get_result($type_stmt));
+        if (!$type_row) {
+            super_admin_flash_and_redirect('Company not found.', 'danger');
+        }
+        if ($enabled && !in_array(normalize_company_type($type_row['company_type'] ?? ''), ['Stock Product', 'Fashion house'], true)) {
+            super_admin_flash_and_redirect('Sell by Pcs/Pair/Set is only for Inventory & Sales and Fashion Retail companies.', 'danger');
+        }
+        $stmt = mysqli_prepare($conn, "UPDATE users SET qty_unit_enabled=? WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
+        if (!mysqli_stmt_execute($stmt)) {
+            super_admin_flash_and_redirect('Unable to update Sell by Pcs/Pair/Set.', 'danger');
+        }
+        super_admin_flash_and_redirect('Sell by Pcs/Pair/Set is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
     // (Edit Any Invoice: removed 2026-12-27.)
@@ -1665,6 +1695,7 @@ $sql = "SELECT
             u.multi_branch_enabled,
             u.partner_shop_enabled,
             u.negative_stock_enabled,
+            u.qty_unit_enabled,
             u.invoice_edit_any_enabled,
             u.route_sales_enabled,
             u.ledger_documents_enabled,
@@ -1719,6 +1750,7 @@ $sql = "SELECT
             u.multi_branch_enabled,
             u.partner_shop_enabled,
             u.negative_stock_enabled,
+            u.qty_unit_enabled,
             u.invoice_edit_any_enabled,
             u.route_sales_enabled,
             u.ledger_documents_enabled,
@@ -2588,6 +2620,22 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </select>
                                         <div class="input-group-append">
                                             <button type="submit" class="btn btn-outline-primary" title="Update Sell at Zero Stock"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <?php // Sell by Pcs/Pair/Set: each product gets a unit (Pcs, Pair, Set) shown beside its quantity on entry forms and prints. ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_qty_unit">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label>Sell by Pcs/Pair/Set</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="qty_unit_enabled" class="form-control">
+                                            <option value="1" <?= !empty($row['qty_unit_enabled']) ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= empty($row['qty_unit_enabled']) ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Sell by Pcs/Pair/Set"><i class="fas fa-check"></i></button>
                                         </div>
                                     </div>
                                 </form>

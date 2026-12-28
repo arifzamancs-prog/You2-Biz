@@ -85,6 +85,9 @@ foreach($items as &$item){
     $item['variant_summary'] = implode(', ', $variant_parts);
 }
 unset($item);
+// Sell by Pcs/Pair/Set: each line's unit after its quantity ("7 Pair"); nothing when the setting is off.
+require_once '../includes/qty_unit_helper.php';
+$qty_units = qty_unit_print_map($conn, $user_id, array_column($items, 'product_id'));
 
 $sql = "SELECT
             name,
@@ -466,7 +469,7 @@ window.addEventListener('load', preparePosPrintPage);
         <?php foreach($items as $item){ ?>
             <tr>
                 <td class="item"><?= htmlspecialchars($item['product_name']); ?><?php if(!empty($item['variant_summary'])){ ?><small class="product-variants" style="color:#000"><?= htmlspecialchars($item['variant_summary']); ?></small><?php } ?></td>
-                <td class="num"><?= number_format($item['quantity'],0); ?></td>
+                <td class="num"><?= number_format($item['quantity'],0) . htmlspecialchars(qty_unit_suffix($qty_units, $item['product_id'] ?? 0)); ?></td>
                 <td class="num"><?= number_format($item['unit_cost'],2); ?></td>
                 <td class="num"><?= number_format($item['total_cost'],2); ?></td>
             </tr>
@@ -1010,7 +1013,7 @@ td{
         <tr>
             <td><?= $line_no; ?></td>
             <td><?= htmlspecialchars($item['product_name']); ?><?php if(!empty($item['variant_summary'])){ ?><small class="product-variants" style="color:#000"><?= htmlspecialchars($item['variant_summary']); ?></small><?php } ?></td>
-            <td class="text-right"><?= number_format($item['quantity'],0); ?></td>
+            <td class="text-right"><?= number_format($item['quantity'],0) . htmlspecialchars(qty_unit_suffix($qty_units, $item['product_id'] ?? 0)); ?></td>
             <td class="text-right">BDT <?= number_format($item['unit_cost'],2); ?></td>
             <td class="text-right">BDT <?= number_format($item['total_cost'],2); ?></td>
         </tr>

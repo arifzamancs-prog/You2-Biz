@@ -1271,12 +1271,28 @@ function printing_pos_margin_css($conn)
 }
 
 // A narrow 58mm roll gets slightly smaller text and tighter number columns so the lines still fit.
-function printing_pos_narrow_css($conn, $selector = 'body')
+// $bump: px added to both sizes (the POS sales invoice prints one size larger).
+function printing_pos_narrow_css($conn, $selector = 'body', $bump = 0)
 {
     if(current_pos_paper_width($conn) !== 58) return '';
-    return $selector . '{font-size:10px}'
+    return $selector . '{font-size:' . (10 + (int)$bump) . 'px}'
         . '.pos-items th.num,.pos-items td.num{padding-left:4px !important}'
-        . 'h1{font-size:13px !important}';
+        . 'h1{font-size:' . (13 + (int)$bump) . 'px !important}';
+}
+
+// Reports: with POS Print on, a report's Print button (posReportPrint()) prints on the POS roll;
+// otherwise it is the normal A4 print. Put this in the report's $page_script.
+function printing_pos_report_script($conn)
+{
+    $config = [
+        'enabled' => is_pos_printing($conn),
+        'width' => printing_pos_width_css($conn),
+        'margin' => printing_pos_margin_css($conn),
+        'narrow' => current_pos_paper_width($conn) === 58,
+    ];
+    $file = dirname(__DIR__) . '/assets/js/pos_report_print.js';
+    return '<script>window.POS_REPORT=' . json_encode($config) . ';</script>'
+        . '<script src="' . htmlspecialchars(app_path('assets/js/pos_report_print.js') . '?v=' . (int)@filemtime($file)) . '"></script>';
 }
 
 function save_pos_paper_settings($conn, $width, $margin)

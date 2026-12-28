@@ -33,6 +33,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share
     header('Location: partner_ledger.php?id=' . $partner_id);
     exit;
 }
+// Share Link window -> "Show totals on the link" switch (saved at once).
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'share_totals') {
+    header('Content-Type: application/json');
+    $ok = manager_can_modify()
+        && hash_equals(stock_csrf_token(), (string)($_POST['stock_csrf'] ?? ''))
+        && partner_shop_share_set_hide_totals($conn, $user_id, $partner_id, ($_POST['show'] ?? '1') !== '1');
+    echo json_encode(['success' => (bool)$ok, 'message' => $ok ? '' : 'Could not save. Reload the page and try again.']);
+    exit;
+}
+$share_hide_totals = partner_shop_share_hides_totals($conn, $user_id, $partner_id);
 $share_open = !empty($_SESSION['partner_share_open']);
 unset($_SESSION['partner_share_open']);
 $share_url = partner_shop_share_short_url($conn, $user_id, $partner_id);
@@ -294,6 +304,12 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
             }
             list.appendChild(label);
         });
+        // Only one variant to choose from: it is ticked at once.
+        var tiles = list.querySelectorAll('.variant-choice-input');
+        if (tiles.length === 1 && select.value === '') {
+            select.value = tiles[0].value;
+            select.dispatchEvent(new Event('change', {bubbles: true}));
+        }
         sync();
     }
     new MutationObserver(render).observe(select, {childList: true});
@@ -613,6 +629,7 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                             if (modelBox) {
                                 if (newModel !== '' && ![].some.call(modelBox.options, function (o) { return o.value === newModel; })) modelBox.appendChild(new Option(newModel, newModel));
                                 modelBox.value = newModel;
+                                if (window.jQuery) jQuery(modelBox).trigger('change.select2');
                                 filterByModel();
                             } else {
                                 product.appendChild(new Option(label, made.id, true, true));
@@ -1041,6 +1058,13 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                     <a href="<?= htmlspecialchars($share_url); ?>" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener"><i class="fas fa-external-link-alt mr-1"></i>Open</a>
                     <a href="https://wa.me/?text=<?= rawurlencode('Your ledger with us: ' . $share_url); ?>" class="btn btn-outline-success btn-sm" target="_blank" rel="noopener"><i class="fab fa-whatsapp mr-1"></i>WhatsApp</a>
                 </div>
+                <?php if (manager_can_modify()) { ?>
+                <div class="custom-control custom-switch mt-3">
+                    <input type="checkbox" class="custom-control-input" id="partner_share_totals" <?= $share_hide_totals ? '' : 'checked'; ?>>
+                    <label class="custom-control-label" for="partner_share_totals">Show "Brought / Given / Paid / Received" on the link</label>
+                    <small class="d-block text-muted" id="partner_share_totals_note">Off: the partner sees only the Balance above the entries.</small>
+                </div>
+                <?php } ?>
             </div>
             <?php if (manager_can_modify()) { ?>
             <form method="post" class="modal-footer py-2 justify-content-between" onsubmit="return confirm('Make a new link? The old link will stop opening.');">
@@ -1113,6 +1137,7 @@ $page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner
     // Pay, Receive, Bring and Give: opening one form closes the others.
     var partnerBoxes = $("#partner-pay-box, #partner-receive-box, #partner-bring-box, #partner-give-box, #partner-settle-box");
     partnerBoxes.on("show.bs.collapse", function (event) { if (event.target !== this) return; partnerBoxes.not(this).filter(".show").collapse("hide"); });
+    $("#partner_share_totals").on("change", function () { var box = this, note = $("#partner_share_totals_note"), keep = note.text(); var data = new FormData(); data.append("action", "share_totals"); data.append("show", box.checked ? "1" : "0"); data.append("stock_csrf", ' . json_encode(stock_csrf_token()) . '); box.disabled = true; fetch(location.href, {method: "POST", body: data, credentials: "same-origin"}).then(function (r) { return r.json(); }).then(function (d) { if (!d.success) throw new Error(d.message); note.attr("class", "d-block text-success").text("Saved. The link now " + (box.checked ? "shows" : "hides") + " this line."); }).catch(function (e) { box.checked = !box.checked; note.attr("class", "d-block text-danger").text(e.message || "Could not save."); }).finally(function () { box.disabled = false; setTimeout(function () { note.attr("class", "d-block text-muted").text(keep); }, 4000); }); });
     $("#partner_share_copy").on("click", function () { var input = document.getElementById("partner_share_url"), btn = $(this); input.select(); var done = function () { btn.html("<i class=\\"fas fa-check mr-1\\"></i>Copied"); }; if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(input.value).then(done, function () { document.execCommand("copy"); done(); }); } else { document.execCommand("copy"); done(); } });
     ' . ($share_open ? '$("#partner-share-modal").modal("show");' : '') . '
     // Edit a receipt: up to what they owe now plus this receipt itself.
@@ -1154,5 +1179,8 @@ $(function(){ if (!$.fn.DataTable) return;
         $("#ledger-print").attr("href", "partner_ledger_print.php?id=' . (int)$partner_id . '" + (type ? "&type=" + encodeURIComponent(type) : "")); });
     $("#partner-profit").DataTable({order: [[0, "desc"]], autoWidth: false, language: {emptyTable: "None of their products has been sold yet."}});
 });</script>';
+// Model (Bring / Give Product): type to search. Select2 changes only tell jQuery, so a real change
+// event is sent on for the page's own listeners (they fill the Product box with that model's products).
+$page_script = ($page_script ?? '') . '<script>$(function(){ if (!$.fn.select2) return; $("#bring_model, #give_model").each(function(){ var box = this; $(box).select2({theme: "bootstrap4", width: "100%"}).on("select2:select select2:clear", function(){ box.dispatchEvent(new Event("change")); }); }); });</script>';
 require_once '../includes/footer.php';
 ?>

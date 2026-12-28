@@ -134,7 +134,7 @@ function product_share_rows($conn, $user_id)
         FROM products p
         LEFT JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id
         WHERE p.user_id={$user_id} AND p.status='active'{$hidden_sql}
-        ORDER BY FIND_IN_SET('offer', p.share_tag) > 0 DESC, FIND_IN_SET('new', p.share_tag) > 0 DESC, FIND_IN_SET('hot', p.share_tag) > 0 DESC, FIND_IN_SET('soon', p.share_tag) > 0 DESC, p.product_name ASC");
+        ORDER BY FIND_IN_SET('hot', p.share_tag) > 0 DESC, FIND_IN_SET('offer', p.share_tag) > 0 DESC, FIND_IN_SET('best', p.share_tag) > 0 DESC, FIND_IN_SET('new', p.share_tag) > 0 DESC, FIND_IN_SET('soon', p.share_tag) > 0 DESC, p.product_name ASC");
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $row['tracks_stock'] = ($row['category_type'] ?? '') !== 'non_stock';
         $row['variants'] = [];
@@ -174,17 +174,17 @@ function product_share_ensure_hidden_column($conn)
     }
 }
 
-// The tags of a product, in list order: offer, new, hot, soon.
+// The tags of a product, in list order: hot, offer, best, new, soon.
 function product_share_tags($value)
 {
     $tags = array_map('trim', explode(',', (string)$value));
-    return array_values(array_intersect(['offer', 'new', 'hot', 'soon'], $tags));
+    return array_values(array_intersect(['hot', 'offer', 'best', 'new', 'soon'], $tags));
 }
 
 /*
  * Status of an Active product on the shared list: 'active' (shown), 'hide', or one or more tags
  * shown together ("offer,hot"): 'hot' (Hot Sale), 'new' (New Arrival), 'offer' (Offered),
- * 'soon' (Coming Soon); tagged products lead the list. False when there is no such Active product.
+ * 'best' (Best Selling), 'soon' (Coming Soon); tagged products lead the list. False when there is no such Active product.
  */
 function product_share_set_status($conn, $user_id, $product_id, $status)
 {

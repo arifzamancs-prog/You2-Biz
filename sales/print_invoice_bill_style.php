@@ -75,9 +75,11 @@ if (!empty($net_only)) {
 .bill-grid tr.bill-total td{text-align:center;font-weight:bold}
 .bill-grid tr.bill-total td.num{text-align:right}
 .bill-sum{width:100%;border-collapse:collapse}
-.bill-sum td{border:0;padding:3px 8px;vertical-align:top}
+/* Summary lines: compact rows; the amount column is set to the width of the Total (BDT) column
+   above (script below), so the two line up. */
+.bill-sum td{border:0;padding:1px 8px;line-height:1.25;vertical-align:top}
 .bill-sum td.bill-label{text-align:right;white-space:nowrap;width:24%}
-.bill-sum td.bill-value{width:18%;text-align:right;white-space:nowrap;border-left:1px solid #111;border-right:1px solid #111}
+.bill-sum td.bill-value{width:1%;text-align:right;white-space:nowrap;border-left:1px solid #111;border-right:1px solid #111}
 .bill-sum tr:last-child td.bill-value{border-bottom:1px solid #111}
 .bill-sum tr:last-child td{font-weight:bold}
 .bill-side{font-size:13px;padding:10px 12px 0 0 !important}
@@ -134,7 +136,7 @@ if (!empty($net_only)) {
     <?php } ?>
     <?php foreach ($items as $item) { ?>
     <tr>
-        <td class="qty"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
+        <td class="qty"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price']) . qty_unit_suffix($qty_units ?? [], $item['product_id'] ?? 0)); ?></td>
         <td>
             <?= invoice_print_item_name_html($item); ?><?php $bill_item_code = trim((string)($item['sku'] ?? '')); if ($bill_item_code !== '') { // The product's Code after its name. ?> [Code: <?= htmlspecialchars($bill_item_code); ?>]<?php } ?>
             <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if ($iw_text !== '') { ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
@@ -184,6 +186,34 @@ if (!empty($net_only)) {
     </tr>
     <?php } ?>
 </table>
+<script>
+// The summary's amount column takes the exact width of the Total (BDT) column above.
+(function () {
+    function fit() {
+        // The last column on the sheet (one removed in Move Objects is skipped).
+        var heads = Array.prototype.filter.call(document.querySelectorAll('.bill-grid thead th'), function (th) {
+            return !th.classList.contains('inv-col-off') && th.getBoundingClientRect().width > 0;
+        });
+        var last = heads.length ? heads[heads.length - 1] : null;
+        if (!last) return;
+        var width = last.getBoundingClientRect().width;
+        if (width <= 0) return;
+        document.querySelectorAll('.bill-sum td.bill-value').forEach(function (cell) {
+            cell.style.boxSizing = 'border-box';
+            cell.style.width = width + 'px';
+        });
+    }
+    fit();
+    window.addEventListener('load', fit);
+    window.addEventListener('resize', fit);
+    window.addEventListener('beforeprint', fit);
+    // A column widened / narrowed or removed in Move Objects: fit again.
+    if (window.ResizeObserver) {
+        var watch = new ResizeObserver(fit);
+        document.querySelectorAll('.bill-grid thead th').forEach(function (th) { watch.observe(th); });
+    }
+})();
+</script>
 
 <?php if ($grid_company_seal || $grid_paid_seal) { ?>
 <section class="stamp-grid">

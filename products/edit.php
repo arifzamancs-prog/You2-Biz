@@ -24,6 +24,8 @@ $show_warranty = product_warranty_enabled();
 if ($show_warranty) product_warranty_schema($conn);
 require_once '../includes/product_serial_helper.php';
 require_once '../includes/product_purchase_details_helper.php';
+require_once '../includes/qty_unit_helper.php';
+if(qty_unit_enabled($conn, (int)($_SESSION['user_id'] ?? 0))) qty_unit_ensure_columns($conn); // before any transaction
 require_once '../includes/product_hide_helper.php';
 require_once '../includes/route_sales_helper.php';
 product_hide_schema($conn);
@@ -250,6 +252,8 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     if($stock_saved) product_warranty_save($conn, $user_id, $id, $serial_on ? ($_POST['warranty_months'] ?? 0) : 0);
     // Purchase Details (RMB, USD, BDT, Weight, SH Cost): saved while its switch is on, removed when off.
     if($stock_saved) product_purchase_details_save($conn, $user_id, $id, $_POST);
+    // Sell by Pcs/Pair/Set (Super Admin setting): the product's unit.
+    if($stock_saved && qty_unit_enabled($conn, $user_id)) qty_unit_save($conn, $user_id, $id, $_POST['qty_unit'] ?? 'pcs');
     if($stock_saved && $show_serial){
         try{
             product_serial_set_enabled($conn, $user_id, $id, $serial_on);
@@ -508,6 +512,8 @@ require_once '../includes/sidebar.php';
                         <label>Minimum Stock</label>
                         <input type="number" step="1" min="0" name="minimum_stock" class="form-control" value="<?= (int)$product['minimum_stock']; ?>">
                     </div>
+                    <?php // Sell by Pcs/Pair/Set (Super Admin setting): Pcs, Pair or Set. ?>
+                    <?= qty_unit_select_html($conn, $user_id, qty_unit_of_product($conn, $user_id, $id)); ?>
                 </div>
 
                 <?php if($show_serial){ ?>

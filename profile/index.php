@@ -250,13 +250,17 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
             )
         ){
 
-            $avatar =
+            // The new name is saved only when the file really landed in uploads/avatars
+            // (a failed move used to leave the profile pointing at a missing picture).
+            $new_avatar =
                 time().'_'.$user_id.'.'.$ext;
 
-            move_uploaded_file(
+            if(move_uploaded_file(
                 $_FILES['avatar']['tmp_name'],
-                '../uploads/avatars/'.$avatar
-            );
+                '../uploads/avatars/'.$new_avatar
+            )){
+                $avatar = $new_avatar;
+            }
         }
     }
 
@@ -412,7 +416,8 @@ require_once '../includes/sidebar.php';
 $avatar_image =
                 app_path('uploads/avatars/you2biz.png');
 
-if(!empty($user['avatar'])){
+// A picture whose file is missing shows the default one (like the navbar and sidebar).
+if(!empty($user['avatar']) && is_file(dirname(__DIR__) . '/uploads/avatars/' . basename((string)$user['avatar']))){
 
     $avatar_image =
         app_path('uploads/avatars/') .

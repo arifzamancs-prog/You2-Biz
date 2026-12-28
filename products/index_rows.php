@@ -88,7 +88,7 @@
                         // Several tags can be on at once ("offer,hot"); the page's script draws one badge each.
                         $share_row_tags = product_share_tags($row['share_tag'] ?? '');
                         $share_status = (int)($row['share_hidden'] ?? 0) === 1 ? 'hide' : ($share_row_tags ? implode(',', $share_row_tags) : 'active');
-                        $share_badges = ['active' => ['Active', 'badge-success'], 'hide' => ['Hide', 'badge-secondary'], 'hot' => ['Hot Sale', 'badge-danger'], 'new' => ['New Arrival', 'badge-primary'], 'offer' => ['Offered', 'badge-warning'], 'soon' => ['Coming Soon', 'badge-info']]; ?>
+                        $share_badges = ['active' => ['Active', 'badge-success'], 'hide' => ['Hide', 'badge-secondary'], 'hot' => ['Hot Sale', 'badge-danger'], 'new' => ['New Arrival', 'badge-primary'], 'offer' => ['Offered', 'badge-warning'], 'best' => ['Best Selling', 'bg-purple text-white'], 'soon' => ['Coming Soon', 'badge-info']]; ?>
 
                         <button type="button" class="border-0 bg-transparent p-0 product-share-toggle" data-product-id="<?= (int)$row['id']; ?>" data-status="<?= htmlspecialchars($share_status); ?>" title="Status on the shared Product List. Click to change it." style="cursor:pointer"><?php foreach(($share_row_tags && $share_status !== 'hide' ? $share_row_tags : [$share_status]) as $share_key){ ?><span class="badge mr-1 mb-1 <?= $share_badges[$share_key][1]; ?>"><?= $share_badges[$share_key][0]; ?></span><?php } ?><i class="fas fa-caret-down text-muted"></i></button>
 

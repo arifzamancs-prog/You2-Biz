@@ -134,12 +134,12 @@ td.cat{color:#4b5563;font-size:12px}
 .avail{color:#15803d;font-weight:bold}
 /* New Arrival / Hot Sale mark beside the name (these products lead the list). */
 .tag{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:3px;font-size:9.5px;font-weight:bold;letter-spacing:.4px;color:#fff;vertical-align:1px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-.tag-new{background:#2563eb}.tag-hot{background:#dc2626}.tag-offer{background:#d97706}.tag-soon{background:#0891b2}
+.tag-new{background:#2563eb}.tag-hot{background:#dc2626}.tag-offer{background:#d97706}.tag-soon{background:#0891b2}.tag-best{background:#7c3aed}
 .soon{color:#0891b2;font-weight:bold}
 /* Rows take a light shade of their status colour (kept in print): Offered orange, New Arrival
-   blue, Hot Sale red, Coming Soon cyan. */
-tr.row-offer td,tr.row-new td,tr.row-hot td,tr.row-soon td{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot td{background:#fee2e2}tr.row-soon td{background:#cffafe}
+   blue, Hot Sale red, Best Selling purple, Coming Soon cyan. */
+tr.row-offer td,tr.row-new td,tr.row-hot td,tr.row-best td,tr.row-soon td{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot td{background:#fee2e2}tr.row-soon td{background:#cffafe}tr.row-best td{background:#ede9fe}
 .empty{text-align:center;color:#6b7280;padding:24px 6px}
 .powered{margin-top:18px;text-align:center;font-size:10px;color:#6b7280}
 /* You2 Biz card left of the paper (screen only), below it on narrower screens. */
@@ -226,15 +226,17 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
             <?php if (!$products) { ?><tr><td colspan="<?= $show_price ? 5 : 4; ?>" class="empty">No products yet.</td></tr><?php } ?>
             <?php foreach ($products as $product) {
                 $photo = $file_url('products', $product['photo_path']);
-                $search = strtolower($product['product_name'] . ' ' . implode(' ', array_keys($product['variants'])));
+                // Only the variants in stock are shown (and searched); a stock-out one is left out.
+                $in_stock_variants = array_filter($product['variants'], fn($count) => (float)$count > 0);
+                $search = strtolower($product['product_name'] . ' ' . implode(' ', array_keys($in_stock_variants)));
             ?>
                 <?php $row_tags = product_share_tags($product['share_tag'] ?? ''); // several tags at once ?>
                 <tr<?= $row_tags ? ' class="row-' . $row_tags[0] . '"' : ''; ?> data-search="<?= htmlspecialchars($search); ?>" data-category="<?= htmlspecialchars(trim((string)($product['category_name'] ?? ''))); ?>">
                     <td class="photo"><img src="<?= htmlspecialchars($photo !== '' ? $photo : $fallback_photo); ?>" alt="" loading="lazy"></td>
                     <td>
                         <?= htmlspecialchars($product['product_name']); ?>
-                        <?php foreach ($row_tags as $row_tag) { ?><span class="tag tag-<?= $row_tag; ?>"><?= ['offer' => 'OFFER', 'new' => 'NEW ARRIVAL', 'hot' => 'HOT SALE', 'soon' => 'COMING SOON'][$row_tag]; ?></span><?php } ?>
-                        <?php if ($product['variants']) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name, $count) => $name . ': ' . ((float)$count > 0 ? 'Available' : 'Stock out'), array_keys($product['variants']), $product['variants']))); ?></span><?php } ?>
+                        <?php foreach ($row_tags as $row_tag) { ?><span class="tag tag-<?= $row_tag; ?>"><?= ['offer' => 'OFFER', 'new' => 'NEW ARRIVAL', 'hot' => 'HOT SALE', 'best' => 'BEST SELLING', 'soon' => 'COMING SOON'][$row_tag]; ?></span><?php } ?>
+                        <?php if ($in_stock_variants) { ?><span class="variants"><?= htmlspecialchars(implode(' · ', array_map(fn($name) => $name . ': Available', array_keys($in_stock_variants)))); ?></span><?php } ?>
                     </td>
                     <td class="cat"><?= htmlspecialchars(trim((string)($product['category_name'] ?? '')) !== '' ? (string)$product['category_name'] : '-'); ?></td>
                     <?php // Stock out or Coming Soon: the price shows N/A. ?>

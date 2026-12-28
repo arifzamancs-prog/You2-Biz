@@ -43,6 +43,22 @@ function app_root_path()
     }
 
     $script_name = str_replace('\\', '/', $_SERVER['SCRIPT_NAME'] ?? '');
+
+    // DOCUMENT_ROOT does not contain the project (a host alias such as www. with another document
+    // root): the script's path inside the project, cut off the end of its URL, leaves the root.
+    // /products/index.php -> '' (not '/products', which broke the CSS links on www.you2biz.com).
+    $script_file = realpath($_SERVER['SCRIPT_FILENAME'] ?? '');
+    if($script_file && $project_root){
+        $script_file = str_replace('\\', '/', $script_file);
+        $project_root = str_replace('\\', '/', $project_root);
+        if(str_starts_with($script_file, $project_root . '/')){
+            $inside = substr($script_file, strlen($project_root));
+            if($inside !== '' && str_ends_with($script_name, $inside)){
+                return rtrim(substr($script_name, 0, -strlen($inside)), '/');
+            }
+        }
+    }
+
     $script_dir = dirname($script_name);
     $script_dir = $script_dir === '.' || $script_dir === '/' ? '' : rtrim($script_dir, '/');
 

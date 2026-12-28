@@ -36,6 +36,9 @@ foreach ($doc['items'] as $item) {
     if ($variant !== '') $print_items[$key]['variants'][$variant] = ($print_items[$key]['variants'][$variant] ?? 0) + (float)$item['quantity'];
 }
 $print_items = array_values($print_items);
+// Sell by Pcs/Pair/Set: each line's unit after its quantity ("7 Pair"); nothing when the setting is off.
+require_once '../includes/qty_unit_helper.php';
+$qty_units = qty_unit_print_map($conn, $user_id, array_column($print_items, 'product_id'));
 $branch_id = (int)$doc['branch_id'];
 $GLOBALS['printing_branch_context'] = $branch_id;
 
@@ -219,7 +222,7 @@ th,td{padding:4px 3px}.totals{width:100%}.sign{margin-top:36px}
                     foreach ($item['variants'] as $variant_name => $variant_qty) $item_details[] = $variant_name . '[' . $qty($variant_qty) . ']';
                     if ($item_details) { ?><div class="small" style="color:#000"><?= htmlspecialchars(implode(', ', $item_details)); ?></div><?php } ?>
                 </td>
-                <td class="<?= $is_quotation ? 'num' : 'ctr'; ?>"><?= $qty($item['quantity']); ?></td>
+                <td class="<?= $is_quotation ? 'num' : 'ctr'; ?>"><?= $qty($item['quantity']) . htmlspecialchars(qty_unit_suffix($qty_units, $item['product_id'] ?? 0)); ?></td>
                 <?php if ($is_quotation) { ?>
                 <td class="num"><?= number_format((float)$item['unit_price'], 2); ?></td>
                 <?php if ($show_dis) { ?><td class="num"><?= (float)$item['discount'] > 0 ? number_format((float)$item['discount'], 2) : '-'; ?></td><?php } ?>

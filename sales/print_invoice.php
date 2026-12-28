@@ -293,6 +293,9 @@ foreach($items as $item){
     if($variant !== '') $print_items[$key]['print_variants'][$variant] = ($print_items[$key]['print_variants'][$variant] ?? 0) + (float)$item['quantity'];
 }
 $print_items = array_values($print_items);
+// Sell by Pcs/Pair/Set: each line's unit after its quantity ("7 Pair"); nothing when the setting is off.
+require_once '../includes/qty_unit_helper.php';
+$qty_units = qty_unit_print_map($conn, (int)$user_id, array_column($items, 'product_id'));
 // Sale by Model on (the Model column on Create Invoice): the lines also show the Brand (the
 // product's Sub Cat.) and the Code, right of Product.
 require_once '../includes/sale_by_model_helper.php';
@@ -677,7 +680,7 @@ body{
     background:#f5f5f5;
     color:#111;
     font-family:Arial, Helvetica, sans-serif;
-    font-size:11px;
+    font-size:12px;
     line-height:1.35;
     margin:0;
 }
@@ -717,7 +720,7 @@ body{
 }
 
 h1{
-    font-size:15px;
+    font-size:16px;
     margin:0 0 3px;
 }
 
@@ -751,7 +754,7 @@ td{
 }
 
 th{
-    font-size:10px;
+    font-size:11px;
     text-align:left;
 }
 
@@ -766,7 +769,7 @@ th{
 
 .grand td{
     border-top:1px dashed #111;
-    font-size:13px;
+    font-size:14px;
     font-weight:bold;
     padding-top:5px;
 }
@@ -801,7 +804,7 @@ th{
         width:auto;
     }
 }
-<?= printing_pos_narrow_css($conn); ?>
+<?= printing_pos_narrow_css($conn, 'body', 1); ?>
 </style>
 <?php if($reload_parent_url !== ''){ ?>
 <script>
@@ -864,7 +867,7 @@ window.addEventListener('load', preparePosPrintPage);
             <div class="muted">Website: <?= htmlspecialchars($account_website); ?></div>
         <?php } ?>
         <?php if(($pos_vat_text = print_vat_text($conn)) !== ''){ ?>
-            <div style="display:inline-block;margin-top:3px;padding:1px 6px;border:1px solid #000;border-radius:3px;font-size:11px;color:#000"><strong>VAT Reg. No:</strong> <?= htmlspecialchars(substr($pos_vat_text, strlen('VAT Reg. No: '))); ?></div>
+            <div style="display:inline-block;margin-top:3px;padding:1px 6px;border:1px solid #000;border-radius:3px;font-size:12px;color:#000"><strong>VAT Reg. No:</strong> <?= htmlspecialchars(substr($pos_vat_text, strlen('VAT Reg. No: '))); ?></div>
         <?php } ?>
     </div>
     <?php } ?>
@@ -904,7 +907,7 @@ window.addEventListener('load', preparePosPrintPage);
         <?php foreach($print_items as $item){ ?>
             <tr>
                 <td class="item"><?= invoice_print_item_name_html($item); ?><?php $iv_line = invoice_print_variant_line($item); if($iv_line !== ''){ ?><br><small style="color:#000"><?= htmlspecialchars($iv_line); ?></small><?php } ?><?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?></td>
-                <td class="num"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
+                <td class="num"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price']) . qty_unit_suffix($qty_units, $item['product_id'] ?? 0)); ?></td>
                 <td class="num"><?= pos_price_text($item['pos_price'] ?? $item['unit_price']); ?></td>
                 <?php if($pos_show_discount){ ?><td class="num"><?= ($item['pos_discount'] ?? 0) > 0.004 ? number_format($item['pos_discount'],2) : ''; ?></td><?php } ?>
                 <td class="num"><?= number_format($item['total_price'],2); ?></td>
@@ -1598,7 +1601,7 @@ window.addEventListener('load', function () {
                 <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if($iw_text !== ''){ ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
             </td>
             <?php if($print_brand_code){ ?><td style="text-align:center"><?= htmlspecialchars(trim((string)($item['sub_category'] ?? ''))); ?><?php $ip_model = $print_model_map[(int)($item['product_id'] ?? 0)] ?? ''; if($ip_model !== '' && !$print_model_column){ ?><div style="font-size:80%;color:#000">[Model: <?= htmlspecialchars($ip_model); ?>]</div><?php } ?></td><td style="text-align:center"><?= htmlspecialchars($print_model_column ? $ip_model : trim((string)($item['sku'] ?? ''))); ?></td><?php } ?>
-            <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
+            <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price']) . qty_unit_suffix($qty_units, $item['product_id'] ?? 0)); ?></td>
             <?php if($pos_show_discount){ $iv_before = (float)($item['pos_price'] ?? $item['unit_price']); ?>
             <td class="text-right">BDT <?= number_format($iv_before,2); ?></td>
             <td class="text-right"><?= abs($iv_before - (float)$item['unit_price']) > 0.004 ? 'BDT ' . number_format($item['unit_price'],2) : '-'; ?></td>

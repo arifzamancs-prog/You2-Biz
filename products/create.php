@@ -29,6 +29,8 @@ $show_warranty = product_warranty_enabled();
 if ($show_warranty) product_warranty_schema($conn);
 require_once '../includes/product_serial_helper.php';
 require_once '../includes/product_purchase_details_helper.php';
+require_once '../includes/qty_unit_helper.php';
+if(qty_unit_enabled($conn, (int)($_SESSION['user_id'] ?? 0))) qty_unit_ensure_columns($conn); // before any transaction
 // Product Settings: the Product Serial / Warranty and Purchase Details switches (hidden by default).
 $show_serial = product_serial_schema($conn) && product_form_option_enabled($conn, (int)$user_id, 'serial');
 $show_purchase_details = product_form_option_enabled($conn, (int)$user_id, 'purchase_details');
@@ -252,6 +254,8 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         product_warranty_save($conn, $user_id, $product_id, $serial_on ? ($_POST['warranty_months'] ?? 0) : 0);
         // Purchase Details (RMB, USD, BDT, Weight, SH Cost) when its switch is on.
         product_purchase_details_save($conn, $user_id, $product_id, $_POST);
+        // Sell by Pcs/Pair/Set (Super Admin setting): the product's unit.
+        if(qty_unit_enabled($conn, $user_id)) qty_unit_save($conn, $user_id, $product_id, $_POST['qty_unit'] ?? 'pcs');
         if(!empty($category_variants)){
             $variant_stmt = mysqli_prepare($conn, 'INSERT INTO product_variants(user_id,product_id,variant_name) VALUES (?,?,?)');
             foreach($variant_opening as $variant => $variant_qty){
@@ -609,6 +613,9 @@ if (!$modal_form) {
 
                 </div>
 
+                <?php // Sell by Pcs/Pair/Set (Super Admin setting): Pcs, Pair or Set. ?>
+                <?= qty_unit_select_html($conn, $user_id, $form_data['qty_unit'] ?? 'pcs'); ?>
+
 
             </div>
 
@@ -713,6 +720,7 @@ category.addEventListener('change',syncVariants); syncVariants();
     ['product_name','sku'].forEach(n=>{const f=form.querySelector('[name="'+n+'"]');if(f)f.value='';});
     ['purchase_price','sale_price','current_stock'].forEach(n=>{const f=form.querySelector('[name="'+n+'"]');if(f)f.value='0';});
     const min=form.querySelector('[name="minimum_stock"]'); if(min)min.value='5';
+    const unit=form.querySelector('[name="qty_unit"]'); if(unit)unit.value='pcs';
     const exp=form.querySelector('[name="expired_on"]'); if(exp)exp.value='';
     const war=form.querySelector('[name="warranty_months"]'); if(war)war.value='0';
     const status=form.querySelector('[name="status"]'); if(status)status.value='active';

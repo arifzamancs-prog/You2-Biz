@@ -151,6 +151,12 @@ echo maintenance_watch_html();
 if (isset($page_script)) {
     echo $page_script;
 }
+// Sell by Pcs/Pair/Set: the product's unit inside the Qty box, only on the item entry pages.
+$qty_unit_script_name = str_replace('\\', '/', (string)($_SERVER['SCRIPT_NAME'] ?? ''));
+if (preg_match('~/(sales/(create_invoice|edit_invoice|stock_product|sales_document)|purchases/(create|edit))\.php$~', $qty_unit_script_name) && !empty($_SESSION['user_id'])) {
+    require_once __DIR__ . '/qty_unit_helper.php';
+    echo qty_unit_form_script($conn, (int)$_SESSION['user_id']);
+}
 ?>
 
 <style>

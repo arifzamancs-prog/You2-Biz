@@ -509,10 +509,10 @@ $(function () {
         finally {button.disabled=false;}
     });
     // Status on the shared Product List (Partner Shop companies): a small menu under the badge.
-    // Active or Hide is one choice; Hot Sale, New Arrival, Offered and Coming Soon can be ticked
+    // Active or Hide is one choice; Hot Sale, New Arrival, Offered, Best Selling and Coming Soon can be ticked
     // together (each click adds or removes that tag; the menu stays open).
-    const shareStatuses = {active: ['Active', 'badge-success'], hide: ['Hide', 'badge-secondary'], hot: ['Hot Sale', 'badge-danger'], new: ['New Arrival', 'badge-primary'], offer: ['Offered', 'badge-warning'], soon: ['Coming Soon', 'badge-info']};
-    const shareTagOrder = ['offer', 'new', 'hot', 'soon'];
+    const shareStatuses = {active: ['Active', 'badge-success'], hide: ['Hide', 'badge-secondary'], hot: ['Hot Sale', 'badge-danger'], offer: ['Offered', 'badge-warning'], best: ['Best Selling', 'bg-purple text-white'], new: ['New Arrival', 'badge-primary'], soon: ['Coming Soon', 'badge-info']};
+    const shareTagOrder = ['hot', 'offer', 'best', 'new', 'soon'];
     const shareTags = status => String(status || '').split(',').filter(tag => shareTagOrder.indexOf(tag) >= 0);
     function renderShareButton(button, status) {
         const tags = shareTags(status);

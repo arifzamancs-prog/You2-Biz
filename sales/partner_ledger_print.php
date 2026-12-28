@@ -249,9 +249,13 @@ tfoot td{font-weight:bold;border-top:2px solid #111827}
             <?php if (!empty($partner['address'])) { ?><div><?= htmlspecialchars($partner['address']); ?></div><?php } ?>
         </div>
         <div class="box"<?= $part('box2'); ?>>
+            <?php // The shared link leaves these two lines out when its Share Link switch is off. ?>
+            <?php $show_totals = !$public_view || !partner_shop_share_hides_totals($conn, $user_id, (int)$partner['id']); ?>
+            <?php if ($show_totals) { ?>
             <div><?= $label['brought']; ?>: <strong><?= $money($balance['brought']); ?></strong> · <?= $label['paid']; ?>: <?= $money($balance['paid']); ?></div>
             <div><?= $label['given']; ?>: <strong><?= $money($balance['given']); ?></strong> · <?= $label['received']; ?>: <?= $money($balance['received']); ?></div>
-            <div style="margin-top:4px">Balance: <strong class="<?= ($partner_copy ? $balance['net'] > 0.004 : $balance['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($balance['net'])); ?></strong></div>
+            <?php } ?>
+            <div<?= $show_totals ? ' style="margin-top:4px"' : ''; ?>>Balance: <strong class="<?= ($partner_copy ? $balance['net'] > 0.004 : $balance['net'] < -0.004) ? 'owe-you' : 'owe-them'; ?>"><?= htmlspecialchars($balance_text($balance['net'])); ?></strong></div>
         </div>
     </section>
 

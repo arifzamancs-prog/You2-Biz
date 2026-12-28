@@ -344,21 +344,51 @@ if (!is_agent_user()) {
         $customer_advance = 0.0;
     }
     try {
-        // Vendor ledger figures, only for vendors that can have an advance (a Previous Advance entry,
-        // or more paid than bought), so the dashboard stays fast.
-        require_once __DIR__ . '/includes/supplier_ledger_helper.php';
-        $advance_od = supplier_opening_due_table_exists($conn) ? "SELECT supplier_id, SUM(amount) AS total, MIN(amount) AS low FROM supplier_opening_dues WHERE user_id={$user_id} GROUP BY supplier_id" : "SELECT 0 AS supplier_id, 0 AS total, 0 AS low";
-        $advance_candidates = mysqli_query($conn,
-            "SELECT s.id FROM suppliers s
-             LEFT JOIN (SELECT supplier_id, SUM(total_amount) AS total FROM purchases WHERE user_id={$user_id} GROUP BY supplier_id) pu ON pu.supplier_id=s.id
-             LEFT JOIN ({$advance_od}) od ON od.supplier_id=s.id
-             LEFT JOIN (SELECT supplier_id, SUM(amount) AS paid FROM supplier_payments WHERE user_id={$user_id} GROUP BY supplier_id) sp ON sp.supplier_id=s.id
-             WHERE s.user_id={$user_id}
-             AND (COALESCE(od.low,0) < 0 OR COALESCE(sp.paid,0) > COALESCE(pu.total,0) + COALESCE(od.total,0) + 0.009)");
-        while ($advance_candidates && ($advance_row = mysqli_fetch_assoc($advance_candidates))) {
-            $advance_ledger = supplier_ledger_data($conn, $user_id, (int)$advance_row['id']);
-            if ($advance_ledger && (float)$advance_ledger['current_due'] < -0.009) $vendor_advance += -(float)$advance_ledger['current_due'];
+        // Vendor Advance: each vendor's ledger balance (Vendors -> Ledger, supplier_ledger_data()) in
+        // one query, summed over the vendors paid over. Balance = purchases less what was paid on them
+        // + Previous Due (an advance is negative) - payments (an advance received back is a negative
+        // payment) - returns (goods returned less cash the vendor refunded).
+        $returns_on = schema_recall('dashboard_purchase_returns');
+        if ($returns_on === null) {
+            $returns_check = mysqli_query($conn, "SHOW TABLES LIKE 'purchase_returns'");
+            $returns_on = $returns_check && mysqli_num_rows($returns_check) > 0 ? 1 : 0;
+            schema_remember('dashboard_purchase_returns', $returns_on);
         }
+        $vendor_params = [$user_id, $user_id, $user_id];
+        $vendor_od = '0';
+        $vendor_od_join = '';
+        if (supplier_opening_due_table_exists($conn)) {
+            $vendor_od = 'COALESCE(od.total,0)';
+            $vendor_od_join = ' LEFT JOIN (SELECT supplier_id, SUM(amount) AS total FROM supplier_opening_dues WHERE user_id=? GROUP BY supplier_id) od ON od.supplier_id=s.id';
+            $vendor_params[] = $user_id;
+        }
+        $vendor_rt = '0';
+        $vendor_rt_join = '';
+        if ($returns_on) {
+            $vendor_rt = 'COALESCE(rt.net,0)';
+            $vendor_rt_join = ' LEFT JOIN (SELECT supplier_id, SUM(total_amount - cash_refund) AS net FROM purchase_returns WHERE user_id=? GROUP BY supplier_id) rt ON rt.supplier_id=s.id';
+            $vendor_params[] = $user_id;
+        }
+        $vendor_params[] = $user_id;
+        $vendor_advance = (float)dashboard_value(
+            $conn,
+            "SELECT COALESCE(SUM(-due),0) FROM (
+                SELECT COALESCE(pu.net,0) + {$vendor_od} - COALESCE(sp.paid,0) - {$vendor_rt} AS due
+                FROM suppliers s
+                LEFT JOIN (
+                    SELECT p.supplier_id, SUM(p.total_amount - GREATEST(0, p.paid_amount - COALESCE(lp.paid,0))) AS net
+                    FROM purchases p
+                    LEFT JOIN (SELECT supplier_id, purchase_id, SUM(amount) AS paid FROM supplier_payments WHERE user_id=? AND purchase_id>0 GROUP BY supplier_id, purchase_id) lp
+                        ON lp.purchase_id=p.id AND lp.supplier_id=p.supplier_id
+                    WHERE p.user_id=? GROUP BY p.supplier_id
+                ) pu ON pu.supplier_id=s.id
+                LEFT JOIN (SELECT supplier_id, SUM(amount) AS paid FROM supplier_payments WHERE user_id=? GROUP BY supplier_id) sp ON sp.supplier_id=s.id"
+                . $vendor_od_join . $vendor_rt_join . "
+                WHERE s.user_id=?
+             ) t WHERE t.due < -0.009",
+            str_repeat('i', count($vendor_params)),
+            $vendor_params
+        );
     } catch (Throwable $e) {
         $vendor_advance = 0.0;
     }
