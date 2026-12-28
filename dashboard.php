@@ -320,6 +320,50 @@ if(supplier_opening_due_table_exists($conn)){
     );
 }
 
+// Customer Advance / Vendor Advance (cards in the Edit tray): the same figures as the Advance
+// column of Customers → Previous Due/Advance and Vendors → Previous Due/Advance.
+$customer_advance = 0.0;
+$vendor_advance = 0.0;
+if (!is_agent_user()) {
+    try {
+        ensure_customer_opening_due_tables($conn);
+        $customer_advance = dashboard_value(
+            $conn,
+            "SELECT COALESCE(SUM(-balance),0) FROM (
+                SELECT COALESCE(inv.total,0) + COALESCE(od.total,0) - COALESCE(pay.paid,0) AS balance
+                FROM customers c
+                LEFT JOIN (SELECT customer_id, SUM(total_amount) AS total FROM invoices WHERE user_id=? AND accounting_status='posted' GROUP BY customer_id) inv ON inv.customer_id=c.id
+                LEFT JOIN (SELECT customer_id, SUM(amount) AS total FROM customer_opening_dues WHERE user_id=? GROUP BY customer_id) od ON od.customer_id=c.id
+                LEFT JOIN (SELECT customer_id, SUM(amount) AS paid FROM customer_payments WHERE user_id=? GROUP BY customer_id) pay ON pay.customer_id=c.id
+                WHERE c.user_id=?
+             ) t WHERE t.balance < -0.009",
+            "iiii",
+            [$user_id, $user_id, $user_id, $user_id]
+        );
+    } catch (Throwable $e) {
+        $customer_advance = 0.0;
+    }
+    try {
+        // Vendor ledger figures, only for vendors that can have an advance (a Previous Advance entry,
+        // or more paid than bought), so the dashboard stays fast.
+        require_once __DIR__ . '/includes/supplier_ledger_helper.php';
+        $advance_od = supplier_opening_due_table_exists($conn) ? "SELECT supplier_id, SUM(amount) AS total, MIN(amount) AS low FROM supplier_opening_dues WHERE user_id={$user_id} GROUP BY supplier_id" : "SELECT 0 AS supplier_id, 0 AS total, 0 AS low";
+        $advance_candidates = mysqli_query($conn,
+            "SELECT s.id FROM suppliers s
+             LEFT JOIN (SELECT supplier_id, SUM(total_amount) AS total FROM purchases WHERE user_id={$user_id} GROUP BY supplier_id) pu ON pu.supplier_id=s.id
+             LEFT JOIN ({$advance_od}) od ON od.supplier_id=s.id
+             LEFT JOIN (SELECT supplier_id, SUM(amount) AS paid FROM supplier_payments WHERE user_id={$user_id} GROUP BY supplier_id) sp ON sp.supplier_id=s.id
+             WHERE s.user_id={$user_id}
+             AND (COALESCE(od.low,0) < 0 OR COALESCE(sp.paid,0) > COALESCE(pu.total,0) + COALESCE(od.total,0) + 0.009)");
+        while ($advance_candidates && ($advance_row = mysqli_fetch_assoc($advance_candidates))) {
+            $advance_ledger = supplier_ledger_data($conn, $user_id, (int)$advance_row['id']);
+            if ($advance_ledger && (float)$advance_ledger['current_due'] < -0.009) $vendor_advance += -(float)$advance_ledger['current_due'];
+        }
+    } catch (Throwable $e) {
+        $vendor_advance = 0.0;
+    }
+}
+
 $month_sales = dashboard_value(
     $conn,
     "SELECT COALESCE(SUM(total_amount),0)
@@ -1175,6 +1219,10 @@ $dashboard_cards[] = ['key' => 'month_purchases', 'href' => 'purchases/index.php
 if ($dashboard_uses_sales_invoices) {
     $dashboard_cards[] = ['key' => 'today_received', 'href' => 'reports/sales_report.php', 'color' => 'success', 'icon' => 'fas fa-hand-holding-usd', 'label' => "Today's Received", 'value' => 'BDT ' . number_format($today_received), 'row' => 'tray'];
     $dashboard_cards[] = ['key' => 'today_due', 'href' => 'reports/sales_report.php', 'color' => 'warning', 'icon' => 'fas fa-file-invoice', 'label' => "Today's Due", 'value' => 'BDT ' . number_format($today_due), 'row' => 'tray'];
+}
+if ($dashboard_stock_cards && !is_agent_user()) {
+    $dashboard_cards[] = ['key' => 'customer_advance', 'href' => 'sales/opening_due_entry.php', 'color' => 'success', 'icon' => 'fas fa-user-check', 'label' => 'Customer Advance', 'value' => 'BDT ' . number_format($customer_advance), 'row' => 'tray'];
+    $dashboard_cards[] = ['key' => 'vendor_advance', 'href' => 'suppliers/opening_due_entry.php', 'color' => 'info', 'icon' => 'fas fa-truck', 'label' => supplier_display_text('Supplier') . ' Advance', 'value' => 'BDT ' . number_format($vendor_advance), 'row' => 'tray'];
 }
 // Staff (branch) login, Inventory & Fashion: the default card layout is
 // top: Wallet Balance, Today's Sale, Today's Expense, Products;

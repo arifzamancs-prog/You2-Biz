@@ -12,3 +12,7 @@ uploads/system/
 storage/logs/
 # Live Support files (requests, online logins, running sessions, signing key)
 storage/live/
+
+# Server PHP error files and per-server PHP settings (live hosting)
+error_log
+.user.ini

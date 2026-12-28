@@ -38,7 +38,7 @@ require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 ?>
 <section class="content"><div class="container-fluid"><div class="card">
-<div class="card-header"><h3 class="card-title">Installed Websites <span class="badge badge-danger"><?= $newCount ?> New</span></h3></div>
+<div class="card-header"><h3 class="card-title">You2 Biz running from</h3></div>
 <div class="card-body">
 <?php if ($message !== '') { ?><div class="alert alert-info"><?= htmlspecialchars($message) ?></div><?php } ?>
 <p>Installation reporting sends only the site URL and a random installation ID to you2biz.com. The server records first/last check-in times. No customer, invoice, password or sales data is sent.</p>

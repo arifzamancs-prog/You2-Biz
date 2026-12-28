@@ -19,13 +19,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && hash_equals($_SESSION['sa_error_log
     $clear = (string)($_POST['clear'] ?? '');
     if ($clear === 'all') {
         foreach (array_merge(glob(el_dir() . '/errors-*.php') ?: [], glob(el_dir() . '/stats-*.php') ?: []) as $file) @unlink($file);
+        el_forget_seen();
     } elseif (preg_match('/^\d{4}-\d{2}-\d{2}$/', $clear)) {
         @unlink(el_file($clear));
         @unlink(el_stats_file($clear));
+        el_forget_seen($clear);
     }
     header('Location: error_log.php' . ($clear !== 'all' && $clear !== $date ? '?date=' . urlencode($date) : ''));
     exit;
 }
+
+// Seen: the menu badge drops to 0 (only newer problems raise it again).
+el_mark_seen();
 
 $types = ['fatal' => ['Fatal', 'danger', 'The page stopped'], 'error' => ['Error', 'warning', 'PHP warning / error'], 'slow' => ['Slow', 'info', 'Page took ' . (int)EL_SLOW_SECONDS . ' s or more'], 'js' => ['JS', 'secondary', 'Browser JavaScript error']];
 $type = isset($types[$_GET['type'] ?? '']) ? $_GET['type'] : '';

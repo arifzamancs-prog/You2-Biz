@@ -122,13 +122,15 @@ if (!empty($net_only)) {
     <tr>
         <th style="width:13%">Quantity</th>
         <th>Description</th>
-        <th style="width:18%">Unit Rate(BDT)</th>
+        <th style="width:<?= $pos_show_discount ? 14 : 18; ?>%">Unit Rate(BDT)</th>
+        <?php // A product discount: the rate before it, then after it. ?>
+        <?php if ($pos_show_discount) { ?><th style="width:14%">After Dis.(BDT)</th><?php } ?>
         <th style="width:18%">Total (BDT)</th>
     </tr>
     </thead>
     <tbody>
     <?php if (empty($items)) { ?>
-    <tr class="bill-empty"><td></td><td></td><td></td><td></td></tr>
+    <tr class="bill-empty"><td></td><td></td><td></td><td></td><?php if ($pos_show_discount) { ?><td></td><?php } ?></tr>
     <?php } ?>
     <?php foreach ($items as $item) { ?>
     <tr>
@@ -137,13 +139,18 @@ if (!empty($net_only)) {
             <?= invoice_print_item_name_html($item); ?><?php $bill_item_code = trim((string)($item['sku'] ?? '')); if ($bill_item_code !== '') { // The product's Code after its name. ?> [Code: <?= htmlspecialchars($bill_item_code); ?>]<?php } ?>
             <?php $iw_text = function_exists('invoice_item_warranty_text') ? invoice_item_warranty_text($item, $invoice['invoice_date']) : ''; if ($iw_text !== '') { ?><br><small><?= htmlspecialchars($iw_text); ?></small><?php } ?>
         </td>
+        <?php if ($pos_show_discount) { $bill_before = (float)($item['pos_price'] ?? $item['unit_price']); ?>
+        <td class="num"><?= number_format($bill_before, 2); ?></td>
+        <td class="num"><?= abs($bill_before - (float)$item['unit_price']) > 0.004 ? number_format((float)$item['unit_price'], 2) : '-'; ?></td>
+        <?php } else { ?>
         <td class="num"><?= number_format((float)$item['unit_price'], 2); ?></td>
+        <?php } ?>
         <td class="num"><?= number_format((float)$item['total_price'], 2); ?></td>
     </tr>
     <?php } ?>
     <tr class="bill-total">
         <td colspan="2">Total</td>
-        <td colspan="2" class="num"><?= bill_style_amount($bill_items_total); ?></td>
+        <td colspan="<?= $pos_show_discount ? 3 : 2; ?>" class="num"><?= bill_style_amount($bill_items_total); ?></td>
     </tr>
     </tbody>
 </table>

@@ -73,6 +73,32 @@
         setTimeout(function () { box.remove(); }, 5000);
     }
 
+    /* ---------- one tab only ----------
+     * The browser tab and the installed desktop app (or a second tab) share one login. Live Support
+     * runs only in the tab that accepted / joined; the others stay quiet. If that tab is closed or
+     * stops answering for a while, the next tab in use takes over. */
+    var TAB = '';
+    try { TAB = sessionStorage.getItem('ls-tab') || ''; if (!TAB) { TAB = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); sessionStorage.setItem('ls-tab', TAB); } } catch (e) {}
+    // Per session and side: the agent's and the client's windows never take each other's turn.
+    function ownerKey() { var x = S || C.session || {}; return 'ls-owner-' + (x.id || 0) + '-' + (x.side || ''); }
+    function owns() {
+        if (!TAB) return true;
+        try {
+            var v = JSON.parse(localStorage.getItem(ownerKey()) || 'null');
+            return !v || v.tab === TAB || Date.now() - (v.at || 0) > 12000;
+        } catch (e) { return true; }
+    }
+    function claim() { try { if (TAB) localStorage.setItem(ownerKey(), JSON.stringify({tab: TAB, at: Date.now()})); } catch (e) {} }
+    function release() { try { var v = JSON.parse(localStorage.getItem(ownerKey()) || 'null'); if (v && v.tab === TAB) localStorage.removeItem(ownerKey()); } catch (e) {} }
+    var waitTimer = null;
+    function waitTurn() {
+        clearTimeout(waitTimer);
+        waitTimer = setTimeout(function () {
+            if (!C.session || ending) return;
+            if (owns()) startSession(); else waitTurn();
+        }, 3000);
+    }
+
     /* ---------- 1. waiting for a request ---------- */
     var asking = false, shown = 0, askBox = null;
     function ping() {
@@ -97,6 +123,7 @@
         var timer = setTimeout(close, 115000);
         function close() { clearTimeout(timer); if (askBox) askBox.remove(); askBox = null; }
         function answer(value) {
+            try { localStorage.setItem('ls-answered', String(id)); } catch (e) {}
             askBox.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
             post(base + 'respond.php', {id: id, answer: value, csrf: C.csrf}).then(function (d) {
                 if (d && d.error) {
@@ -105,12 +132,16 @@
                     return;
                 }
                 close();
-                if (value === 'accept' && d && d.session) { C.session = d.session; startSession(); }
+                if (value === 'accept' && d && d.session) { C.session = d.session; S = null; claim(); startSession(); }
             }).catch(close);
         }
         askBox.querySelector('.ls-btn-ok').onclick = function () { answer('accept'); };
         askBox.querySelector('.ls-btn-no').onclick = function () { answer('reject'); };
     }
+    // Answered in another window (the app or another tab): close this one's request box too.
+    window.addEventListener('storage', function (e) {
+        if (e.key === 'ls-answered' && askBox && String(shown) === e.newValue) { askBox.remove(); askBox = null; }
+    });
     if (C.idle) {
         setTimeout(ping, 2000);
         setInterval(ping, (C.idle.every || 20) * 1000);
@@ -159,6 +190,8 @@
     function startSession() {
         S = C.session;
         if (!S || bar) return;
+        if (!owns()) { waitTurn(); return; } // another window has this session
+        claim();
         addStyle();
         var agent = S.side === 'agent';
         bar = el('div', 'ls-ui ls-bar',
@@ -176,6 +209,8 @@
         document.body.appendChild(edge);
         bar.querySelector('.ls-btn-end').onclick = endSession;
         if (agent) bar.querySelector('.ls-btn-view').onclick = viewToggle;
+        if (listening) { if (agent) { try { if (sessionStorage.getItem('ls-view-' + S.id) !== '0') viewOpen(); } catch (e) { viewOpen(); } } tick(); return; }
+        listening = true;
 
         document.addEventListener('mousemove', function (e) { mouse = {x: e.clientX, y: e.clientY}; }, {passive: true});
         document.documentElement.addEventListener('mouseleave', function () { mouse = null; });
@@ -185,17 +220,43 @@
             s.n = Date.now() * 10 + Math.floor(Math.random() * 10);
             s.at = Date.now();
             clicks.push(s);
+            soon(); // the other side sees the click at once, not at the next round
         }, true);
-        document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') tick(); });
+        document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') soon(); });
         // The agent sees the user's screen from the start (what they type or scan); it can be closed,
         // and stays closed on the next pages until opened again.
         if (agent) { try { if (sessionStorage.getItem('ls-view-' + S.id) !== '0') viewOpen(); } catch (e) { viewOpen(); } }
         tick();
     }
 
+    var listening = false;
+    // Another window took the session over: this one goes quiet (the session keeps running there).
+    function yieldTab() {
+        clearTimeout(timer);
+        lvWanted(false);
+        viewClose();
+        [bar, ptr, edge, VIEW.panel].forEach(function (n) { if (n) n.remove(); });
+        bar = ptr = edge = null;
+        VIEW.panel = VIEW.frame = null;
+        waitTurn();
+    }
+    // One request at a time; a click or a scroll asks for the next one at once (soon), so the other
+    // side sees it within a moment instead of at the next round.
+    var busy = false, again = false, scrollTimer = null;
+    function soon() {
+        if (ending || !bar) return;
+        if (busy) { again = true; return; }
+        tick();
+    }
+    window.addEventListener('scroll', function () {
+        if (scrollTimer) return;
+        scrollTimer = setTimeout(function () { scrollTimer = null; soon(); }, 120);
+    }, {passive: true});
     function tick() {
         clearTimeout(timer);
-        if (ending) return;
+        if (ending || !bar || busy) return;
+        if (!owns()) { yieldTab(); return; }
+        claim();
         var visible = document.visibilityState === 'visible';
         var now = Date.now();
         clicks = clicks.filter(function (c) { return now - c.at < 3000; }); // a click is shown once, then dropped
@@ -209,11 +270,18 @@
             clicks: clicks.map(function (c) { return {n: c.n, p: c.p, x: c.x, y: c.y}; })
         }};
         if (S.side === 'client') lvTick();
+        busy = true;
+        again = false;
         fetch(base + 'sync.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: JSON.stringify(body), headers: {'Content-Type': 'application/json'}})
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d) show(d); })
+            .then(function (d) { if (d && bar) show(d); })
             .catch(function () {})
-            .then(function () { if (!ending) timer = setTimeout(tick, document.visibilityState === 'visible' ? 700 : 4000); });
+            .then(function () {
+                busy = false;
+                if (ending || !bar) return;
+                // Visible: a new round right after the last one (about 2–3 a second); hidden: slow.
+                timer = setTimeout(tick, again ? 0 : (document.visibilityState === 'visible' ? 350 : 4000));
+            });
     }
 
     function maxScroll() { return Math.max(1, document.documentElement.scrollHeight - window.innerHeight); }
@@ -489,6 +557,8 @@
         viewClose();
         [bar, ptr, edge, VIEW.panel].forEach(function (n) { if (n) n.remove(); });
         bar = null;
+        release();
+        clearTimeout(waitTimer);
         C.session = null;
     }
     function endSession() {

@@ -12,7 +12,7 @@ function installation_reporting_set_receiver($enabled)
     $config['receiver_enabled'] = (bool)$enabled;
     $content = "<?php\n"
         . "// The receiver is enabled ONLY on the original you2biz.com hosting.\n"
-        . "// Managed from Super Admin > Installed Websites.\n"
+        . "// Managed from Super Admin > You2 Biz running from.\n"
         . "return [\n"
         . "    'endpoint' => " . var_export((string)$config['endpoint'], true) . ",\n"
         . "    'receiver_enabled' => " . ($config['receiver_enabled'] ? 'true' : 'false') . ",\n"

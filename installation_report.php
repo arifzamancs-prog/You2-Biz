@@ -29,6 +29,25 @@ try {
         reviewed=IF(site_url=VALUES(site_url),reviewed,0),site_url=VALUES(site_url),last_seen=UTC_TIMESTAMP()");
     mysqli_stmt_bind_param($stmt, 'ss', $data['installation_id'], $data['site_url']);
     mysqli_stmt_execute($stmt);
+    // Alert only for a new website: a site already on the list (another installation of the same
+    // domain, http/https or www. aside) is not new, so it is marked as seen at once.
+    $site_key = static function ($url) {
+        $host = strtolower((string)parse_url((string)$url, PHP_URL_HOST));
+        return preg_replace('/^www\./', '', $host) . rtrim((string)parse_url((string)$url, PHP_URL_PATH), '/');
+    };
+    $this_key = $site_key($data['site_url']);
+    $stmt = mysqli_prepare($conn, 'SELECT site_url FROM installation_checkins WHERE installation_id<>?');
+    mysqli_stmt_bind_param($stmt, 's', $data['installation_id']);
+    mysqli_stmt_execute($stmt);
+    $others = mysqli_stmt_get_result($stmt);
+    while ($other = mysqli_fetch_assoc($others)) {
+        if ($site_key($other['site_url']) === $this_key) {
+            $stmt = mysqli_prepare($conn, 'UPDATE installation_checkins SET reviewed=1 WHERE installation_id=? AND reviewed=0');
+            mysqli_stmt_bind_param($stmt, 's', $data['installation_id']);
+            mysqli_stmt_execute($stmt);
+            break;
+        }
+    }
     installation_report_exit(200, true);
 } catch (Throwable $e) {
     installation_report_exit(503);

@@ -1572,14 +1572,16 @@ window.addEventListener('load', function () {
             <th>Product</th>
             <?php if($print_brand_code){ ?><th style="width:14%;text-align:center">Brand</th><th style="width:12%;text-align:center"><?= $print_model_column ? 'Model' : 'Code'; ?></th><?php } ?>
             <th class="text-right" style="width:15%;">Qty</th>
-            <th class="text-right" style="width:18%;">Unit Price</th>
+            <?php // A product discount (Dis on Create Invoice): the price before it, then the price after it. ?>
+            <th class="text-right" style="width:<?= $pos_show_discount ? '14' : '18'; ?>%;">Unit Price</th>
+            <?php if($pos_show_discount){ ?><th class="text-right" style="width:14%;">After Dis.</th><?php } ?>
             <th class="text-right" style="width:18%;">Total</th>
         </tr>
         </thead>
         <tbody>
         <?php if(empty($items)){ ?>
         <tr>
-            <td colspan="<?= $print_brand_code ? 7 : 5; ?>" class="text-center muted">No invoice items found.</td>
+            <td colspan="<?= ($print_brand_code ? 7 : 5) + ($pos_show_discount ? 1 : 0); ?>" class="text-center muted">No invoice items found.</td>
         </tr>
         <?php } ?>
 
@@ -1593,7 +1595,12 @@ window.addEventListener('load', function () {
             </td>
             <?php if($print_brand_code){ ?><td style="text-align:center"><?= htmlspecialchars(trim((string)($item['sub_category'] ?? ''))); ?><?php $ip_model = $print_model_map[(int)($item['product_id'] ?? 0)] ?? ''; if($ip_model !== '' && !$print_model_column){ ?><div style="font-size:80%;color:#000">[Model: <?= htmlspecialchars($ip_model); ?>]</div><?php } ?></td><td style="text-align:center"><?= htmlspecialchars($print_model_column ? $ip_model : trim((string)($item['sku'] ?? ''))); ?></td><?php } ?>
             <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price'])); ?></td>
+            <?php if($pos_show_discount){ $iv_before = (float)($item['pos_price'] ?? $item['unit_price']); ?>
+            <td class="text-right">BDT <?= number_format($iv_before,2); ?></td>
+            <td class="text-right"><?= abs($iv_before - (float)$item['unit_price']) > 0.004 ? 'BDT ' . number_format($item['unit_price'],2) : '-'; ?></td>
+            <?php }else{ ?>
             <td class="text-right">BDT <?= number_format($item['unit_price'],2); ?></td>
+            <?php } ?>
             <td class="text-right">BDT <?= number_format($item['total_price'],2); ?></td>
         </tr>
         <?php } ?>
