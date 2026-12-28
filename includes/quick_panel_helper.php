@@ -164,12 +164,14 @@ function quick_panel_search($conn, $query)
         // Sales invoices (and their Sales Return credit notes).
         'invoices' => function () use ($conn, $company_id, $like, $query, $limit, $add, $same) {
             if (!current_user_can_open_path('sales/view_invoice.php')) return;
+            require_once __DIR__ . '/custom_doc_no_helper.php';
+            custom_doc_no_schema($conn); // invoices.bill_no (searched below)
             $scope = branch_scope_sql($conn, 'i');
             $rows = quick_panel_rows($conn,
                 "SELECT i.id, i.invoice_no, i.customer_name, i.invoice_date, i.total_amount, i.due_amount, i.created_by_type
-                 FROM invoices i WHERE i.user_id=? {$scope} AND i.invoice_no LIKE ?
-                 ORDER BY (i.invoice_no=?) DESC, i.id DESC LIMIT {$limit}",
-                'iss', [$company_id, $like, $query]);
+                 FROM invoices i WHERE i.user_id=? {$scope} AND (i.invoice_no LIKE ? OR i.bill_no LIKE ?)
+                 ORDER BY (i.invoice_no=? OR i.bill_no=?) DESC, i.id DESC LIMIT {$limit}",
+                'issss', [$company_id, $like, $like, $query, $query]);
             foreach ($rows as $row) {
                 $return = ($row['created_by_type'] ?? '') === 'sales_refund';
                 $add($return ? 'Sales Return' : 'Sales Invoice', $row['invoice_no'],

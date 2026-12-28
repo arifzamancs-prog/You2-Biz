@@ -123,6 +123,10 @@ if($invoice_customer_ids){
 // the Traditional Style print (1st invoice = 1, 11th = 11).
 require_once '../includes/invoice_pad_helper.php';
 $invoice_bill_nos = !empty(invoice_pad_settings($conn, $user_id)['stamps']['bill_style']) ? invoice_bill_no_map($conn, $user_id) : null;
+// Bill No. as Invoice No. (Super Admin): the Bill No the invoice was made with (Bill-101), '-' for one
+// made with the auto INV- number. (Traditional Style's serial Bill No keeps its own column.)
+require_once '../includes/custom_doc_no_helper.php';
+$invoice_custom_bill_col = $invoice_bill_nos === null && custom_doc_no_enabled($conn, (int)$user_id);
 
 // Wallets the paid amount went into, shown small under Paid (includes/paid_wallet_helper.php).
 $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids);
@@ -186,7 +190,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
                         <tr>
 
-                            <?php if($invoice_bill_nos !== null){ ?><th class="invoice-list-bill">Bill No</th><?php } ?>
+                            <?php if($invoice_bill_nos !== null || $invoice_custom_bill_col){ ?><th class="invoice-list-bill">Bill No</th><?php } ?>
                             <th class="invoice-list-date">Date</th>
                             <th class="invoice-list-no">Invoice No</th>
                             <?php if(!$restaurant_invoice_layout){ ?><th class="invoice-list-customer">Customer</th><?php } ?>
@@ -232,6 +236,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 
 
                             <?php if($invoice_bill_nos !== null){ ?><td><?= (int)($invoice_bill_nos[(int)$row['id']] ?? 0); ?></td><?php } ?>
+                            <?php if($invoice_custom_bill_col){ $row_bill = custom_doc_no_bill_of($row); ?><td class="text-nowrap"><?= $row_bill !== '' ? htmlspecialchars($row_bill) : '<span class="text-muted">-</span>'; ?></td><?php } ?>
                             <td>
                                 <?php echo app_date($row['invoice_date']); ?>
                             </td>

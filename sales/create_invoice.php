@@ -186,20 +186,28 @@ if($recent_invoices && ($last_recent_invoice = mysqli_fetch_assoc($recent_invoic
 // may not be edited (an older one of an existing customer, or one tied to a return) keeps View.
 $recent_can_edit = manager_can_modify() && !is_agent_user();
 require_once '../includes/sales_refund_helper.php';
-$recent_editable = function ($invoice) use ($conn, $user_id, $recent_can_edit) {
-    if (!$recent_can_edit || !can_modify_customer_invoice($conn, $user_id, (int)$invoice['id'], (int)$invoice['customer_id'])) return false;
+// Why an invoice cannot be edited / deleted ('' = it can): shown on the inactive Delete button.
+$recent_lock_reason = function ($invoice) use ($conn, $user_id, $recent_can_edit) {
+    if (!$recent_can_edit) return 'You do not have permission to edit or delete invoices.';
+    if (!can_modify_customer_invoice($conn, $user_id, (int)$invoice['id'], (int)$invoice['customer_id'])) return customer_invoice_modify_lock_message();
     try {
         sales_refund_protect_invoice($conn, (int)$user_id, (int)$invoice['id']);
     } catch (Throwable $e) {
-        return false;
+        return 'This invoice has a sales return / refund (or an exchange), so it cannot be edited or deleted.';
     }
-    return true;
+    return '';
+};
+$recent_editable = function ($invoice) use ($recent_lock_reason) {
+    return $recent_lock_reason($invoice) === '';
 };
 // Inventory & Sales and Fashion Retail do not need the Due column in Recent Invoices.
 $recent_show_due = !in_array(project_package_company_type($conn, $user_id), ['Stock Product', 'Fashion house'], true);
 $recent_widths = $recent_show_due
     ? ['18%', '11%', '18%', '10%', '10%', '9%', '8%', '16%']   // Action: Edit / Print / Delete on one line
     : ['20%', '12%', '20%', '11%', '11%', '0', '8%', '18%'];
+// Bill No. as Invoice No. (Super Admin): a Bill No column in Recent 5 Invoices.
+require_once '../includes/custom_doc_no_helper.php';
+$recent_bill_col = custom_doc_no_enabled($conn, (int)$user_id);
 
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
@@ -614,7 +622,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
             <?php
             // PO No. (and, with "Use customized Bill No." Active, Bill No.) right of Scan barcode, on its line.
             require_once '../includes/custom_doc_no_helper.php';
-            $invoice_no_boxes = invoice_po_name_input_html() . invoice_po_input_html() . (custom_doc_no_enabled($conn, (int)$user_id) ? custom_doc_no_input_html('Bill No.', 'bill_no', custom_doc_no_next_bill($conn, (int)$user_id), 45) : '');
+            $invoice_no_boxes = invoice_po_name_input_html() . invoice_po_input_html() . (custom_doc_no_enabled($conn, (int)$user_id) ? custom_doc_no_input_html('Bill No.', 'bill_no', custom_doc_no_auto_bill($conn, (int)$user_id), 45) : '');
             ?>
             <?= $barcode_scan_enabled ? barcode_scan_input_html($invoice_no_boxes) : '<div class="d-flex flex-wrap align-items-center mb-2">' . $invoice_no_boxes . '</div>'; ?>
             <?php if($compact_invoice_layout){ ?></div><?php } ?>
@@ -1150,12 +1158,13 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
 
 <div class="card" id="recent-invoices-card">
     <div class="card-header d-flex align-items-center">
-        <h3 class="card-title"><i class="fas fa-history mr-2"></i>Recent 5 Invoices</h3>
+        <h3 class="card-title"><i class="fas fa-history mr-2"></i>Recent 5 Invoices</h3><span id="recent-invoices-tools"></span><style>#recent-invoices-card > .card-header > .tt-filter{margin-left:auto}</style>
     </div>
     <div class="card-body table-responsive p-0">
-        <table class="table table-bordered table-striped mb-0">
+        <?php // Column width (drag a heading's edge) and show / hide columns (icon above): assets/js/table_tools.js. ?>
+        <table class="table table-bordered table-striped mb-0" id="recent-invoices-table" data-table-tools="#recent-invoices-tools">
             <thead>
-                <tr><th style="width:<?= $recent_widths[0] ?>">Invoice No</th><th style="width:<?= $recent_widths[1] ?>">Date</th><th style="width:<?= $recent_widths[2] ?>">Customer</th><th style="width:<?= $recent_widths[3] ?>">Total</th><th style="width:<?= $recent_widths[4] ?>">Paid</th><?php if ($recent_show_due) { ?><th style="width:<?= $recent_widths[5] ?>">Due</th><?php } ?><th style="width:<?= $recent_widths[6] ?>">Status</th><th style="width:<?= $recent_widths[7] ?>">Action</th></tr>
+                <tr><?php if ($recent_bill_col) { ?><th style="width:10%">Bill No</th><?php } ?><th style="width:<?= $recent_widths[0] ?>">Invoice No</th><th style="width:<?= $recent_widths[1] ?>">Date</th><th style="width:<?= $recent_widths[2] ?>">Customer</th><th style="width:<?= $recent_widths[3] ?>">Total</th><th style="width:<?= $recent_widths[4] ?>">Paid</th><?php if ($recent_show_due) { ?><th style="width:<?= $recent_widths[5] ?>">Due</th><?php } ?><th style="width:<?= $recent_widths[6] ?>">Status</th><th style="width:<?= $recent_widths[7] ?>">Action</th></tr>
             </thead>
             <tbody id="recent-invoices-body">
             <?php while ($recent = mysqli_fetch_assoc($recent_invoices)) {
@@ -1164,6 +1173,7 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                 $recent_badge = $recent_pending ? 'secondary' : (($recent['payment_status'] ?? '') === 'paid' ? 'success' : (($recent['payment_status'] ?? '') === 'partial' ? 'warning' : 'danger'));
             ?>
                 <tr data-invoice-id="<?= (int)$recent['id']; ?>">
+                    <?php if ($recent_bill_col) { $recent_bill = custom_doc_no_bill_of($recent); ?><td><?= $recent_bill !== '' ? htmlspecialchars($recent_bill) : '<span class="text-muted">-</span>'; ?></td><?php } ?>
                     <td><?= htmlspecialchars($recent['invoice_no']); ?></td>
                     <td><?= htmlspecialchars(app_date($recent['invoice_date'])); ?></td>
                     <td><?= htmlspecialchars($recent['customer_name']); ?><?php if ((int)($recent['customer_id'] ?? 0) > 0 && trim((string)($recent['recent_customer_phone'] ?? '')) !== '') { ?><div class="small text-muted"><i class="fas fa-phone-alt mr-1"></i><?= htmlspecialchars(trim((string)$recent['recent_customer_phone'])); ?></div><?php } ?></td>
@@ -1182,13 +1192,15 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
                         <?php } elseif (!$recent_pending) { ?>
                             <a href="print_invoice.php?id=<?= (int)$recent['id']; ?>" target="_blank" class="btn btn-success btn-sm">Print</a>
                         <?php } ?>
-                        <?php if ($recent_editable($recent)) { // Delete (same rule as Edit); comes back here after. ?>
+                        <?php $recent_lock = $recent_lock_reason($recent); if ($recent_lock === '') { // Delete (same rule as Edit); comes back here after. ?>
                             <a href="delete_invoice.php?id=<?= (int)$recent['id']; ?>&return=create" class="btn btn-danger btn-sm" onclick="return confirm('Are you sure you want to delete this invoice?');">Delete</a>
+                        <?php } else { // Inactive: the reason shows when the pointer is on it. ?>
+                            <span class="d-inline-block" tabindex="0" title="<?= htmlspecialchars($recent_lock); ?>" data-toggle="tooltip" style="cursor:not-allowed"><button type="button" class="btn btn-danger btn-sm" disabled style="pointer-events:none">Delete</button></span>
                         <?php } ?>
                     </td>
                 </tr>
             <?php } ?>
-            <?php if (mysqli_num_rows($recent_invoices) === 0) { ?><tr id="recent-invoices-empty"><td colspan="<?= $recent_show_due ? 8 : 7 ?>" class="text-center text-muted">No invoices created yet.</td></tr><?php } ?>
+            <?php if (mysqli_num_rows($recent_invoices) === 0) { ?><tr id="recent-invoices-empty"><td colspan="<?= ($recent_show_due ? 8 : 7) + ($recent_bill_col ? 1 : 0) ?>" class="text-center text-muted">No invoices created yet.</td></tr><?php } ?>
             </tbody>
         </table>
     </div>
@@ -1448,6 +1460,7 @@ if($(this).val()=="instant"){
         const body = $("#recent-invoices-body");
         body.find("#recent-invoices-empty").remove();
         const row = $("<tr>").attr("data-invoice-id", invoice.id);
+        if (' . ($recent_bill_col ? 'true' : 'false') . ') $("<td>").text(invoice.bill_no || "-").appendTo(row);
         $("<td>").text(invoice.invoice_no).appendTo(row);
         $("<td>").text(invoice.invoice_date).appendTo(row);
         const customerCell = $("<td>").text(invoice.customer_name).appendTo(row);
@@ -1522,6 +1535,8 @@ if($(this).val()=="instant"){
             if(normalizedPhone && !existingCustomerPhones.includes(normalizedPhone)) existingCustomerPhones.push(normalizedPhone);
             prependRecentInvoice(result.invoice);
             resetInvoiceFormAfterAjax();
+            // The Bill No. box shows the next Bill No. (the one just used is taken).
+            if(typeof result.next_bill_no === "string") $("input[name=\"bill_no\"]").val(result.next_bill_no).prop("defaultValue", result.next_bill_no);
             showInvoiceAjaxMessage(result.message + " Invoice: " + result.invoice_no, true);
             // Sold to a Partner Shop: the invoice is on its Partner Ledger (not in the Invoice List).
             if(result.partner){

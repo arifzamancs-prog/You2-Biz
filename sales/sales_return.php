@@ -21,12 +21,15 @@ $find_matches = [];
 // of that customer name, mobile number or amount; one opens at once,
 // several are listed to pick from.
 if($find !== ''){
+    require_once '../includes/custom_doc_no_helper.php';
+    custom_doc_no_schema($conn); // invoices.bill_no (looked up below)
     $found = sales_refund_query(
         $conn,
         // Any branch's invoice: a product sold at one branch can be returned at another.
-        'SELECT id FROM invoices WHERE user_id=? AND invoice_no=? LIMIT 1',
-        'is',
-        [$cid, $find]
+        // By its number or its Bill No. (the barcode on a Bill No. invoice is its Bill No.).
+        'SELECT id FROM invoices WHERE user_id=? AND (invoice_no=? OR bill_no=?) LIMIT 1',
+        'iss',
+        [$cid, $find, $find]
     )->get_result()->fetch_assoc();
 
     if($found){
@@ -39,6 +42,7 @@ if($find !== ''){
     $values = [$cid];
     $like = '%' . $find . '%';
     $where[] = 'i.invoice_no LIKE ?'; $types .= 's'; $values[] = $like;
+    $where[] = 'i.bill_no LIKE ?'; $types .= 's'; $values[] = $like;
     $where[] = 'i.customer_name LIKE ?'; $types .= 's'; $values[] = $like;
     $digits = preg_replace('/\D+/', '', $find);
     if(strlen($digits) >= 5 && preg_match('/^[\d\s+()-]+$/', $find)){

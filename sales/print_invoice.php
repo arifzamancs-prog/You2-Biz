@@ -615,6 +615,10 @@ $show_general_paid_seal = $general_printing && should_print_paid_seal($conn) && 
 // Invoice Settings (General A4 print): the company's own pad behind the whole sheet and/or
 // objects (seal, signature…) placed by mouse. Then the sheet prints edge to edge (@page margin 0)
 // and the invoice keeps clear of the pad's printed parts (Pad Print's Writing space).
+// Bill No. as Invoice No. (Super Admin): the invoice's Bill No. (Bill-101) is printed, and barcoded,
+// in place of its INV- number; an invoice without one shows its INV- number.
+$print_bill_no = custom_doc_no_bill_of($invoice);
+$print_doc_no = $print_bill_no !== '' ? $print_bill_no : (string)$invoice['invoice_no'];
 $invoice_pad_ui = invoice_pad_ui(
     $conn, $user_id, 'invoice', $general_printing || $custom_printing,
     $custom_printing
@@ -868,8 +872,8 @@ window.addEventListener('load', preparePosPrintPage);
     <div class="title">Sales Invoice</div>
 
     <div class="line">
-        <span><?= (int)($invoice['custom_bill_no'] ?? 0) === 1 ? 'Bill No.' : 'Invoice'; ?></span>
-        <strong><?= htmlspecialchars($invoice['invoice_no']); ?></strong>
+        <span><?= $print_bill_no !== '' ? 'Bill No.' : 'Invoice'; ?></span>
+        <strong><?= htmlspecialchars($print_doc_no); ?></strong>
     </div>
     <div class="line">
         <span>Date</span>
@@ -968,7 +972,7 @@ window.addEventListener('load', preparePosPrintPage);
 
     <?php if($show_invoice_barcode){ ?>
     <div class="invoice-barcode-wrap">
-        <?= printing_invoice_barcode_html($invoice['invoice_no'], 0.9, 36); ?>
+        <?= printing_invoice_barcode_html($print_doc_no, 0.9, 36); ?>
     </div>
     <?php } ?>
 
@@ -1469,13 +1473,13 @@ window.addEventListener('load', function () {
         <div class="invoice-title"<?= $invoice_part_style('title'); ?>>
             <h2<?= invoice_pad_ui_heading_attr($invoice_pad_ui); ?>>Sales Invoice</h2>
             <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($invoice['invoice_date'] ?? '')); ?></strong></div>
-            <strong data-heading-part><?= htmlspecialchars($invoice['invoice_no']); ?></strong>
+            <strong data-heading-part><?= htmlspecialchars($print_doc_no); ?></strong>
             <?php if(($invoice_challan_no = sales_document_invoice_challan_no($conn, $user_id, $invoice_id)) !== ''){ ?>
             <div data-heading-part><span class="muted">Ref :</span> <strong><?= htmlspecialchars($invoice_challan_no); ?></strong></div>
             <?php } ?>
             <?php if($show_invoice_barcode){ ?>
             <div class="invoice-barcode-wrap" data-heading-part>
-                <?= printing_invoice_barcode_html($invoice['invoice_no'], 1, 40); ?>
+                <?= printing_invoice_barcode_html($print_doc_no, 1, 40); ?>
             </div>
             <?php } ?>
         </div>

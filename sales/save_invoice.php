@@ -636,19 +636,21 @@ try{
     require_once '../includes/custom_doc_no_helper.php';
     $custom_bill_no = custom_doc_no_clean($_POST['bill_no'] ?? '');
     $custom_bill_on = custom_doc_no_enabled($conn, (int)$user_id);
+    // The box left empty: the next Bill No. is used anyway (every invoice gets one while Active).
+    if($custom_bill_on && $custom_bill_no === '') $custom_bill_no = custom_doc_no_auto_bill($conn, (int)$user_id);
     if($custom_bill_no !== '' && $custom_bill_on){
         $bill_problem = custom_doc_no_problem($custom_bill_no, 45, 'Bill No.');
         if($bill_problem !== '') throw new Exception($bill_problem);
         // Saved and shown as "Bill-101" (a "Bill-" already written is not doubled).
         $custom_bill_no = 'Bill-' . preg_replace('/^BILL-/', '', $custom_bill_no);
         if(strlen($custom_bill_no) > 50) throw new Exception('Bill No. is too long.');
-        // Invoice numbers are also payment numbers, which are unique across the system.
-        $bill_check = mysqli_prepare($conn, 'SELECT (SELECT COUNT(*) FROM invoices WHERE invoice_no=?) + (SELECT COUNT(*) FROM transactions WHERE txn_no=?)');
-        mysqli_stmt_bind_param($bill_check, 'ss', $custom_bill_no, $custom_bill_no);
+        // A Bill No. is used once in the company; the invoice keeps its INV- number beside it.
+        $bill_check = custom_doc_no_bill_check($conn, (int)$user_id);
+        $bill_user = (int)$user_id;
+        mysqli_stmt_bind_param($bill_check, 'iss', $bill_user, $custom_bill_no, $custom_bill_no);
         mysqli_stmt_execute($bill_check);
         if((int)(mysqli_fetch_row(mysqli_stmt_get_result($bill_check))[0] ?? 0) > 0) throw new Exception('Bill No. ' . $custom_bill_no . ' is already used. Please write another Bill No.');
-        $invoice_no = $custom_bill_no;
-        $invoice_no_is_custom = true;
+        $invoice_bill_no = $custom_bill_no;
     }
 
     // Sale with Any Branch (admin): lines from another branch bring their stock here first, as a
@@ -805,7 +807,13 @@ try{
     }
 
     // PO No. (optional) from the box right of Scan barcode.
-    if(!empty($invoice_no_is_custom)) mysqli_query($conn, 'UPDATE invoices SET custom_bill_no=1 WHERE id=' . (int)$invoice_id . ' AND user_id=' . (int)$user_id);
+    if(!empty($invoice_bill_no)){
+        $bill_save = mysqli_prepare($conn, 'UPDATE invoices SET bill_no=? WHERE id=? AND user_id=?');
+        $bill_invoice_id = (int)$invoice_id;
+        $bill_user_id = (int)$user_id;
+        mysqli_stmt_bind_param($bill_save, 'sii', $invoice_bill_no, $bill_invoice_id, $bill_user_id);
+        mysqli_stmt_execute($bill_save);
+    }
     if(invoice_po_clean($_POST['po_no'] ?? '') !== '') invoice_po_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_no']);
     if(invoice_po_clean($_POST['po_name'] ?? '') !== '') invoice_po_name_save($conn, (int)$user_id, (int)$invoice_id, $_POST['po_name']);
 
@@ -1366,6 +1374,7 @@ if($is_ajax){
             $recent_invoice = [
                 'id' => (int)$recent_row['id'],
                 'invoice_no' => (string)$recent_row['invoice_no'],
+                'bill_no' => !empty($invoice_bill_no) ? (string)$invoice_bill_no : '',
                 'invoice_date' => app_date($recent_row['invoice_date']),
                 'customer_name' => (string)$recent_row['customer_name'],
                 // Saved customers show their mobile number under the name (not Instant Customer).
@@ -1387,6 +1396,8 @@ if($is_ajax){
         'message' => $should_post ? 'Invoice paid successfully.' : 'Invoice saved successfully.',
         'invoice_id' => (int)$invoice_id,
         'invoice_no' => (string)$invoice_no,
+        // The Bill No. box for the next invoice.
+        'next_bill_no' => $custom_bill_on ? custom_doc_no_auto_bill($conn, (int)$user_id) : '',
         'action' => $action,
         // An exchange prints the exchange slip (returned and new products together).
         'print_url' => $exchange_return ? 'sales_return_print.php?id=' . (int)$exchange_return['id'] : ($should_post ? 'print_invoice.php?id=' . (int)$invoice_id : null),
