@@ -37,7 +37,25 @@ if (!empty($in['visible']) && is_array($in['state'] ?? null)) {
         // The agent has Live View open: the user's page sends its picture (live_support/view.php).
         'lv' => !empty($state['lv']) ? 1 : 0,
         'br' => (int)($state['br'] ?? -1),
+        // Remote control (agent): rm = working in the user's window; rp = the agent's pointer on it;
+        // cmds = clicks / typing / scrolling for the user's page to do (each once, by its number n).
+        'rm' => !empty($state['rm']) ? 1 : 0,
+        'rp' => null,
+        'cmds' => [],
     ];
+    if ($side === 'agent' && is_array($state['rp'] ?? null)) {
+        $clean['rp'] = ['id' => (int)($state['rp']['id'] ?? 0), 'fx' => (float)($state['rp']['fx'] ?? 0), 'fy' => (float)($state['rp']['fy'] ?? 0), 'pg' => mb_substr((string)($state['rp']['pg'] ?? ''), 0, 20)];
+    }
+    if ($side === 'agent') {
+        foreach (array_slice((array)($state['cmds'] ?? []), -40) as $cmd) {
+            if (!is_array($cmd) || !in_array($cmd['k'] ?? '', ['click', 'text', 'key', 'select', 'wheel', 'file'], true)) continue;
+            $clean['cmds'][] = [
+                'n' => (float)($cmd['n'] ?? 0), 'k' => (string)$cmd['k'], 'id' => (int)($cmd['id'] ?? 0), 'pg' => mb_substr((string)($cmd['pg'] ?? ''), 0, 20),
+                'v' => mb_substr((string)($cmd['v'] ?? ''), 0, 2000), 'fx' => (float)($cmd['fx'] ?? 0), 'fy' => (float)($cmd['fy'] ?? 0),
+                'i' => (int)($cmd['i'] ?? 0), 'dx' => (float)($cmd['dx'] ?? 0), 'dy' => (float)($cmd['dy'] ?? 0), 'sh' => !empty($cmd['sh']) ? 1 : 0,
+            ];
+        }
+    }
     // Who leads: the side that opened its page (nav) or scrolled (scr) last is followed by the other.
     // A newly opened page does not lead the scroll (it starts at the top).
     $now = round(microtime(true), 3);

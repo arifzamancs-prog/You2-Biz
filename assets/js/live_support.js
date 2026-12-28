@@ -44,7 +44,7 @@
         + 'padding:4px 6px 4px 14px;font-size:13px;box-shadow:0 4px 14px rgba(13,110,253,.35);display:flex;align-items:center;gap:8px;max-width:94vw;white-space:nowrap}'
         + '.ls-bar .ls-dot{width:8px;height:8px;border-radius:50%;background:#7CFC9A;box-shadow:0 0 0 3px rgba(124,252,154,.3)}'
         + '.ls-bar .ls-where{overflow:hidden;text-overflow:ellipsis;max-width:40vw;opacity:.95}'
-        + '.ls-ptr{position:fixed;left:0;top:0;z-index:19995;pointer-events:none;transition:transform .45s linear;display:none}'
+        + '.ls-ptr{position:fixed;left:0;top:0;z-index:19995;pointer-events:none;transition:transform .2s linear;display:none}'
         + '.ls-ptr svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}'
         + '.ls-ptr span{position:absolute;left:16px;top:18px;background:#e8590c;color:#fff;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:9px;white-space:nowrap}'
         + '.ls-ring{position:fixed;z-index:19994;pointer-events:none;width:34px;height:34px;margin:-17px 0 0 -17px;border:3px solid #e8590c;border-radius:50%;animation:ls-ring .8s ease-out forwards}'
@@ -57,6 +57,13 @@
         + '.ls-view-head{display:flex;align-items:center;gap:8px;background:#343a40;color:#fff;padding:5px 10px;font-size:13px}'
         + '.ls-view-state{opacity:.8;font-size:12px}.ls-view-btn{margin-left:auto;border:0;background:none;color:#fff;font-size:18px;line-height:1;cursor:pointer;padding:0 4px}.ls-view-x{margin-left:4px;font-size:22px}'
         + '.ls-view-body{flex:1;position:relative;overflow:hidden;background:#f4f6f9}.ls-view-body iframe{border:0;position:absolute;left:0;top:0;transform-origin:0 0;background:#f4f6f9}'
+        // Remote control (agent): the user's window, full screen; mouse and keys go to the user's page.
+        + '.ls-view.ls-remote{left:0;right:0;top:0;bottom:0;width:auto;height:auto;border-radius:0;z-index:19980}'
+        + '.ls-remote .ls-view-body{background:#1f2937}.ls-remote .ls-view-body iframe{box-shadow:0 0 0 1px #111,0 6px 30px rgba(0,0,0,.5)}'
+        + '.ls-cover{position:absolute;inset:0;z-index:2;cursor:default;outline:none}'
+        + '.ls-kbd{position:absolute;left:-9999px;top:0;width:10px;height:10px;opacity:0}'
+        + '.ls-pick{position:absolute;z-index:5;background:#fff;border:1px solid #ccd;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.3);max-height:320px;overflow:auto;min-width:180px;font-size:13.5px}'
+        + '.ls-pick div{padding:5px 10px;cursor:pointer;white-space:nowrap}.ls-pick div:hover,.ls-pick div.on{background:#0d6efd;color:#fff}'
         + '@media print{.ls-ui{display:none!important}}';
     var styled = false;
     function addStyle() {
@@ -198,7 +205,7 @@
             '<span class="ls-dot"></span><strong>Live Support</strong>'
             + (agent ? '<span>· helping ' + esc(S.other) + (S.company ? ' (' + esc(S.company) + ')' : '') + '</span>' : '<span>is connected</span>')
             + '<span class="ls-where"></span>'
-            + (agent ? '<button type="button" class="ls-btn ls-btn-view"><i class="fas fa-desktop mr-1"></i>User\'s screen</button>' : '')
+            + (agent ? '<button type="button" class="ls-btn ls-btn-view"><i class="fas fa-desktop mr-1"></i>User\'s window</button>' : '')
             + '<button type="button" class="ls-btn ls-btn-end">End</button>');
         ptr = el('div', 'ls-ui ls-ptr',
             '<svg width="20" height="22" viewBox="0 0 20 22"><path d="M2 1l15 11-6.5 1.2L14 20l-3 1.3-3.4-6.9L2 18z" fill="#e8590c" stroke="#fff" stroke-width="1.5"/></svg>'
@@ -223,13 +230,26 @@
             soon(); // the other side sees the click at once, not at the next round
         }, true);
         document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') soon(); });
-        // The agent sees the user's screen from the start (what they type or scan); it can be closed,
-        // and stays closed on the next pages until opened again.
+        // The agent works in the user's window from the start (remote control); closing it shows the
+        // agent's own page, and it stays closed until opened again.
         if (agent) { try { if (sessionStorage.getItem('ls-view-' + S.id) !== '0') viewOpen(); } catch (e) { viewOpen(); } }
+        window.addEventListener('resize', function () { if (LV.on) { LV.dirty = true; lvSoon(); } });
+        startKeepAlive();
         tick();
     }
 
     var listening = false;
+    // A tab in the background: Chrome slows its timers to about once a minute after a few minutes, and
+    // the other side would see "connection lost". A small worker (not slowed) keeps the rounds going.
+    var keepAlive = null;
+    function startKeepAlive() {
+        if (keepAlive || !window.Worker || !window.Blob) return;
+        try {
+            var url = URL.createObjectURL(new Blob(['setInterval(function(){postMessage(1)},4000);'], {type: 'text/javascript'}));
+            keepAlive = new Worker(url);
+            keepAlive.onmessage = function () { if (document.visibilityState !== 'visible' && bar && !busy && !ending) tick(); };
+        } catch (e) { keepAlive = null; }
+    }
     // Another window took the session over: this one goes quiet (the session keeps running there).
     function yieldTab() {
         clearTimeout(timer);
@@ -249,6 +269,7 @@
         tick();
     }
     window.addEventListener('scroll', function () {
+        if (LV.on) { LV.dirty = true; lvSoon(); }
         if (scrollTimer) return;
         scrollTimer = setTimeout(function () { scrollTimer = null; soon(); }, 120);
     }, {passive: true});
@@ -269,7 +290,14 @@
             url: here(), title: document.title.replace(/\s*[|\-–]\s*You2.*$/i, ''), ptr: pointer, sy: scrollRatio(), lv: VIEW.open ? 1 : 0, br: S.br === undefined ? -1 : S.br,
             clicks: clicks.map(function (c) { return {n: c.n, p: c.p, x: c.x, y: c.y}; })
         }};
-        if (S.side === 'client') lvTick();
+        if (S.side === 'agent') {
+            // Remote control: working in the user's window, the pointer on it, the commands not yet old.
+            RC.cmds = RC.cmds.filter(function (c) { return now - c.at < 10000; });
+            body.state.rm = VIEW.open ? 1 : 0;
+            body.state.rp = VIEW.open ? RC.rp : null;
+            body.state.cmds = RC.cmds.map(function (c) { return {n: c.n, k: c.k, id: c.id, pg: c.pg, v: c.v, fx: c.fx, fy: c.fy, i: c.i, dx: c.dx, dy: c.dy, sh: c.sh}; });
+        }
+        lvTick();
         busy = true;
         again = false;
         fetch(base + 'sync.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: JSON.stringify(body), headers: {'Content-Type': 'application/json'}})
@@ -301,9 +329,24 @@
     // User's side: while the agent watches, a picture of the page content (with what is typed, the
     // lines added by a scan …) is sent when something changed, at most once a second. Long option
     // lists are cut to the chosen option; scripts, hidden fields and passwords are never sent.
-    var LV = {on: false, dirty: true, last: 0, sending: false, observer: null, head: '', headSent: ''};
-    function lvRoot() { return document.querySelector('.content-wrapper') || document.body; }
-    function lvDirty(e) { if (!e || !e.target || !e.target.closest || !e.target.closest('.ls-ui')) LV.dirty = true; }
+    var LV = {on: false, dirty: true, last: 0, sending: false, observer: null, head: '', headSent: '', lastHtml: ''};
+    // The whole window (menu, header, pop-ups) is sent, so Support sees and works in all of it.
+    function lvRoot() { return document.body; }
+    // Every element sent gets a number (data-lsi); Support's clicks and typing name an element by it.
+    var LSI = {next: 1, ids: new WeakMap(), map: new Map(), pg: Date.now().toString(36) + Math.random().toString(36).slice(2, 6)};
+    function lsiOf(node) {
+        var id = LSI.ids.get(node);
+        if (!id) { id = LSI.next++; LSI.ids.set(node, id); }
+        LSI.map.set(id, node);
+        return id;
+    }
+    function lvDirty(e) { if (!e || !e.target || !e.target.closest || !e.target.closest('.ls-ui')) { LV.dirty = true; lvSoon(); } }
+    // A change is sent within a moment (not at the next round): typing, a scan, a line added …
+    var lvSoonTimer = null;
+    function lvSoon() {
+        if (lvSoonTimer) return;
+        lvSoonTimer = setTimeout(function () { lvSoonTimer = null; lvTick(); if (LV.dirty) lvSoon(); }, 150);
+    }
     function lvWanted(on) {
         if (on === LV.on) return;
         LV.on = on;
@@ -315,7 +358,7 @@
                     for (var i = 0; i < list.length; i++) {
                         var t = list[i].target;
                         var node = t.nodeType === 1 ? t : t.parentElement;
-                        if (!node || !node.closest || !node.closest('.ls-ui')) { LV.dirty = true; return; }
+                        if (!node || !node.closest || !node.closest('.ls-ui')) { LV.dirty = true; lvSoon(); return; }
                     }
                 });
                 LV.observer.observe(lvRoot(), {subtree: true, childList: true, attributes: true, characterData: true});
@@ -340,12 +383,12 @@
         if (SKIP[tag] || (node.classList && node.classList.contains('ls-ui'))) return;
         if (tag === 'INPUT' && String(node.type).toLowerCase() === 'hidden') return;
         if (tag === 'CANVAS') { out.push('<div style="width:' + node.offsetWidth + 'px;height:' + node.offsetHeight + 'px;background:#f1f3f5"></div>'); return; }
-        if (node.namespaceURI === 'http://www.w3.org/2000/svg') { out.push(node.outerHTML.replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '')); return; }
+        if (node.namespaceURI === 'http://www.w3.org/2000/svg') { out.push(node.outerHTML.replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, '').replace(/^<svg/i, '<svg data-lsi="' + lsiOf(node) + '"')); return; }
         var name = tag.toLowerCase();
-        out.push('<' + name);
+        out.push('<' + name + ' data-lsi="' + lsiOf(node) + '"');
         for (var i = 0; i < node.attributes.length; i++) {
             var a = node.attributes[i], an = a.name.toLowerCase();
-            if (an.indexOf('on') === 0 || an === 'value' || an === 'checked' || an === 'selected' || an === 'autofocus') continue;
+            if (an.indexOf('on') === 0 || an === 'value' || an === 'checked' || an === 'selected' || an === 'autofocus' || an === 'data-lsi') continue;
             out.push(' ' + an + '="' + attr(a.value) + '"');
         }
         if (tag === 'INPUT') {
@@ -357,7 +400,8 @@
         if (VOID[tag]) return;
         if (tag === 'TEXTAREA') out.push(text(node.value));
         else if (tag === 'SELECT') {
-            [].forEach.call(node.options, function (o) { if (o.selected) out.push('<option selected>' + text(o.text) + '</option>'); });
+            // The options too (Support picks one from them); a very long list: the chosen one and the first 300.
+            [].forEach.call(node.options, function (o, i) { if (o.selected || i < 300) out.push('<option data-i="' + i + '"' + (o.selected ? ' selected' : '') + '>' + text(o.text) + '</option>'); });
         } else {
             for (var c = node.firstChild; c; c = c.nextSibling) serialize(c, out);
         }
@@ -373,54 +417,87 @@
         return parts.join('');
     }
     function lvTick() {
-        if (!LV.on || !LV.dirty || LV.sending || Date.now() - LV.last < 1000 || document.visibilityState !== 'visible') return;
+        if (!LV.on || !LV.dirty || LV.sending || Date.now() - LV.last < 250 || document.visibilityState !== 'visible') return;
         LV.dirty = false;
         LV.last = Date.now();
         var root = lvRoot(), out = [], payload;
         try {
-            serialize(root, out);
-            payload = {s: S.id, t: S.t, html: out.join(''), w: root.offsetWidth || window.innerWidth, sy: scrollRatio(), url: here(), title: document.title};
-            if (payload.html.length > 1400000) payload.html = '<div style="padding:30px;font:16px Arial">This page is too large to show live.</div>';
+            LSI.map = new Map();
+            for (var ch = root.firstChild; ch; ch = ch.nextSibling) serialize(ch, out);
+            var fo = document.activeElement && document.activeElement !== document.body ? (LSI.ids.get(document.activeElement) || 0) : 0;
+            payload = {s: S.id, t: S.t, html: out.join(''), w: window.innerWidth, vw: window.innerWidth, vh: window.innerHeight, spx: Math.round(window.scrollY),
+                sy: scrollRatio(), bc: document.body.className, fo: fo, pg: LSI.pg, url: here(), title: document.title};
+            if (payload.html.length > 4500000) payload.html = '<div style="padding:30px;font:16px Arial">This page is too large to show live.</div>';
+            payload.side = S.side;
             var head = lvHead();
+            // Nothing changed on screen (only invisible changes): nothing to send.
+            var sig = payload.spx + '|' + payload.vw + 'x' + payload.vh + '|' + payload.fo + '|' + payload.bc;
+            if (payload.html === LV.lastHtml && head === LV.headSent && sig === LV.lastSig) return;
+            LV.lastHtml = payload.html;
+            LV.lastSig = sig;
             if (head !== LV.headSent) { payload.head = head; LV.headSent = head; }
         } catch (e) { return; }
         LV.sending = true;
-        fetch(base + 'view.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: JSON.stringify(payload), headers: {'Content-Type': 'application/json'}})
-            .catch(function () { LV.headSent = ''; })
-            .then(function () { LV.sending = false; });
+        lvPost(JSON.stringify(payload))
+            .catch(function () { LV.headSent = ''; LV.lastHtml = ''; LV.dirty = true; })
+            .then(function () { LV.sending = false; if (LV.dirty) lvSoon(); });
     }
 
-    // Agent's side: "User's screen" opens a panel with that picture, refreshed every second.
+    // The picture is gzip-compressed when the browser can (the whole page, a few times a second).
+    function lvPost(json) {
+        var send = function (body, gz) {
+            var headers = {'Content-Type': 'application/json'};
+            if (gz) headers['X-LS-Gzip'] = '1';
+            return fetch(base + 'view.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: body, headers: headers});
+        };
+        if (!window.CompressionStream || !window.Response) return send(json, false);
+        try {
+            var stream = new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'));
+            return new Response(stream).blob().then(function (blob) { return send(blob, true); }, function () { return send(json, false); });
+        } catch (e) { return send(json, false); }
+    }
+
+    // "User's screen" (agent) / "Support's screen" (user): a panel with the other side's picture,
+    // refreshed a few times a second.
     // It is shown in a sandboxed frame (no scripts run there) and scaled to fit the panel.
-    var VIEW = {open: false, panel: null, frame: null, version: '', head: null, hh: '', data: null, timer: null, got: 0};
+    var VIEW = {open: false, panel: null, frame: null, version: '', head: null, hh: '', data: null, timer: null, got: 0, scale: 1};
     function viewToggle() { VIEW.open ? viewClose(true) : viewOpen(true); }
+    // Agent: the user's window, full screen and live; a click, typing or the wheel on it is done on
+    // the user's own page (remote control). The user sees it happen in their window.
     function viewOpen(byUser) {
+        if (S.side !== 'agent') return;
         VIEW.open = true;
         if (byUser === true) { try { sessionStorage.removeItem('ls-view-' + S.id); } catch (e) {} }
         if (!VIEW.panel) {
-            VIEW.panel = el('div', 'ls-ui ls-view',
-                '<div class="ls-view-head"><i class="fas fa-desktop"></i><strong>' + esc(S.other) + '\'s screen</strong><span class="ls-view-state">connecting…</span>'
-                + '<button type="button" class="ls-view-btn ls-view-big" title="Bigger / smaller">&#x2922;</button><button type="button" class="ls-view-btn ls-view-x" title="Close">&times;</button></div>'
-                + '<div class="ls-view-body"><iframe sandbox="allow-same-origin" title="User\'s screen"></iframe></div>');
+            VIEW.panel = el('div', 'ls-ui ls-view ls-remote',
+                '<div class="ls-view-head"><i class="fas fa-desktop"></i><strong>' + esc(S.other) + '\'s window</strong><span class="ls-view-state">connecting…</span>'
+                + '<span style="margin-left:auto;opacity:.75;font-size:12px">Click and type here: it happens on ' + esc(S.other) + '\'s screen</span>'
+                + '<button type="button" class="ls-view-btn ls-view-print" title="Print this page on your own printer" style="margin-left:10px;font-size:13px"><i class="fas fa-print"></i> Print here</button>'
+                + '<button type="button" class="ls-view-btn ls-view-x" title="Hide (your own page)" style="margin-left:6px">&times;</button></div>'
+                + '<div class="ls-view-body"><iframe sandbox="allow-same-origin allow-modals" title="User\'s window"></iframe><div class="ls-cover" tabindex="0"></div><textarea class="ls-kbd" autocomplete="off" spellcheck="false"></textarea></div>');
             document.body.appendChild(VIEW.panel);
             VIEW.frame = VIEW.panel.querySelector('iframe');
             VIEW.panel.querySelector('.ls-view-x').onclick = function () { viewClose(true); };
-            VIEW.panel.querySelector('.ls-view-big').onclick = function () { VIEW.panel.classList.toggle('ls-view-max'); viewFit(); };
+            // The user's page as shown here, on Support's own printer (or saved as PDF).
+            VIEW.panel.querySelector('.ls-view-print').onclick = function () { try { VIEW.frame.contentWindow.focus(); VIEW.frame.contentWindow.print(); } catch (e) {} };
             window.addEventListener('resize', viewFit);
+            remoteWire();
         }
         VIEW.panel.style.display = 'flex';
         viewPoll();
+        soon();
     }
     function viewClose(byUser) {
         VIEW.open = false;
         if (byUser === true) { try { sessionStorage.setItem('ls-view-' + S.id, '0'); } catch (e) {} }
         clearTimeout(VIEW.timer);
         if (VIEW.panel) VIEW.panel.style.display = 'none';
+        if (S && bar) soon();
     }
     function viewPoll() {
         clearTimeout(VIEW.timer);
         if (!VIEW.open || ending) return;
-        fetch(base + 'view.php?s=' + S.id + '&t=' + encodeURIComponent(S.t) + '&v=' + encodeURIComponent(VIEW.version) + '&hh=' + encodeURIComponent(VIEW.hh), {credentials: 'same-origin', cache: 'no-store'})
+        fetch(base + 'view.php?s=' + S.id + '&side=' + S.side + '&t=' + encodeURIComponent(S.t) + '&v=' + encodeURIComponent(VIEW.version) + '&hh=' + encodeURIComponent(VIEW.hh), {credentials: 'same-origin', cache: 'no-store'})
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
                 if (!d || d.ended) return;
@@ -428,14 +505,14 @@
                 viewState();
             })
             .catch(function () {})
-            .then(function () { if (VIEW.open && !ending) VIEW.timer = setTimeout(viewPoll, 1000); });
+            .then(function () { if (VIEW.open && !ending) VIEW.timer = setTimeout(viewPoll, document.visibilityState === 'visible' ? 250 : 3000); });
     }
     function viewState() {
         var box = VIEW.panel && VIEW.panel.querySelector('.ls-view-state');
         if (!box) return;
         if (!VIEW.got) { box.textContent = 'waiting for the screen…'; return; }
         var s = Math.round((Date.now() - VIEW.got) / 1000);
-        box.textContent = s <= 2 ? '● live' : 'last change ' + s + ' s ago';
+        box.textContent = s <= 3 ? '● live' : 'last change ' + s + ' s ago';
     }
     function viewRender(d) {
         VIEW.data = d;
@@ -443,31 +520,395 @@
         try { doc = frame.contentDocument; } catch (e) {}
         var fresh = !doc || !doc.body || !doc.body.classList.contains('ls-mirror') || (d.head && d.head !== VIEW.head);
         if (d.head !== undefined) { VIEW.head = d.head; VIEW.hh = d.hh || ''; }
+        var focusCss = d.fo ? '[data-lsi="' + d.fo + '"]{outline:2px solid #e8590c!important;outline-offset:1px}' : '';
         if (fresh) {
             frame.onload = function () { viewScroll(); };
             frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><base href="' + attr(location.origin + (d.url || '/')) + '">' + (VIEW.head || '')
-                + '<style>html,body{margin:0!important;padding:0!important;background:#f4f6f9!important;overflow:auto!important}'
-                + '.content-wrapper{margin-left:0!important;min-height:0!important}*{pointer-events:none!important;caret-color:transparent}</style></head>'
-                + '<body class="ls-mirror">' + d.html + '</body></html>';
+                + '<style>*{caret-color:transparent}html{scroll-behavior:auto!important}</style><style id="ls-focus">' + focusCss + '</style></head>'
+                + '<body class="' + attr((d.bc || '') + ' ls-mirror') + '">' + d.html + '</body></html>';
         } else {
+            doc.body.className = (d.bc || '') + ' ls-mirror';
             doc.body.innerHTML = d.html;
+            var fs = doc.getElementById('ls-focus');
+            if (fs) fs.textContent = focusCss;
             viewScroll();
         }
         viewFit();
     }
+    // The user's window at its own size (vw × vh), scaled to fit the agent's screen.
     function viewFit() {
         if (!VIEW.frame || !VIEW.data) return;
         var box = VIEW.panel.querySelector('.ls-view-body');
-        var width = VIEW.data.w || 1200, scale = Math.min(1, box.clientWidth / width);
-        VIEW.frame.style.width = width + 'px';
-        VIEW.frame.style.height = Math.ceil(box.clientHeight / scale) + 'px';
+        var w = VIEW.data.vw || VIEW.data.w || 1200, h = VIEW.data.vh || 800;
+        var scale = Math.min(box.clientWidth / w, box.clientHeight / h, 1.5);
+        VIEW.scale = scale;
+        VIEW.frame.style.width = w + 'px';
+        VIEW.frame.style.height = h + 'px';
+        var left = Math.max(0, (box.clientWidth - w * scale) / 2), top = Math.max(0, (box.clientHeight - h * scale) / 2);
+        VIEW.frame.style.left = left + 'px';
+        VIEW.frame.style.top = top + 'px';
         VIEW.frame.style.transform = 'scale(' + scale + ')';
     }
     function viewScroll() {
         try {
             var doc = VIEW.frame.contentDocument, root = doc.scrollingElement || doc.documentElement;
-            root.scrollTop = Math.round((VIEW.data.sy || 0) * Math.max(0, root.scrollHeight - root.clientHeight));
+            root.scrollTop = VIEW.data.spx !== undefined ? VIEW.data.spx : Math.round((VIEW.data.sy || 0) * Math.max(0, root.scrollHeight - root.clientHeight));
         } catch (e) {}
+    }
+
+    /* ---------- Remote control ---------- */
+    // Agent: what the mouse and keys do on the user's window becomes commands (cmds), sent with the next
+    // round at once; the agent's pointer (rp) shows on the user's screen.
+    var RC = {cmds: [], rp: null, seq: 0, wheel: null, wheelTimer: null, pick: null};
+    function rcSend(cmd) {
+        if (!VIEW.data) return;
+        cmd.n = Date.now() * 100 + (RC.seq++ % 100);
+        cmd.pg = VIEW.data.pg || '';
+        cmd.at = Date.now();
+        RC.cmds.push(cmd);
+        soon();
+    }
+    // The element of the user's page under a point of the cover, and where on it (0–1).
+    function rcHit(clientX, clientY) {
+        var doc = null;
+        try { doc = VIEW.frame.contentDocument; } catch (e) {}
+        if (!doc) return null;
+        var rect = VIEW.frame.getBoundingClientRect();
+        var x = (clientX - rect.left) / VIEW.scale, y = (clientY - rect.top) / VIEW.scale;
+        var node = doc.elementFromPoint(x, y);
+        while (node && node.nodeType === 1 && !node.hasAttribute('data-lsi')) node = node.parentElement;
+        if (!node || node.nodeType !== 1) return null;
+        var r = node.getBoundingClientRect();
+        return {node: node, id: parseInt(node.getAttribute('data-lsi'), 10), fx: r.width ? (x - r.left) / r.width : 0.5, fy: r.height ? (y - r.top) / r.height : 0.5, x: x, y: y};
+    }
+    function rcPickClose() { if (RC.pick) { RC.pick.remove(); RC.pick = null; } }
+    function rcPickFile(mirrorInput) {
+        var id = parseInt(mirrorInput.getAttribute('data-lsi'), 10);
+        var picker = document.createElement('input');
+        picker.type = 'file';
+        if (mirrorInput.hasAttribute('multiple')) picker.multiple = true;
+        if (mirrorInput.getAttribute('accept')) picker.accept = mirrorInput.getAttribute('accept');
+        picker.onchange = function () {
+            var files = [].slice.call(picker.files || []);
+            if (!files.length) return;
+            var state = VIEW.panel.querySelector('.ls-view-state');
+            if (state) state.textContent = 'sending file…';
+            Promise.all(files.map(function (file) {
+                return fetch(base + 'file.php?s=' + S.id + '&t=' + encodeURIComponent(S.t), {method: 'POST', credentials: 'same-origin', body: file,
+                    headers: {'X-LS-Name': encodeURIComponent(file.name), 'X-LS-Type': file.type || 'application/octet-stream'}}).then(function (r) { return r.json(); });
+            })).then(function (list) {
+                var bad = list.filter(function (x) { return !x || !x.f; });
+                if (bad.length) { toast((bad[0] && bad[0].error) || 'The file could not be sent.'); return; }
+                rcSend({k: 'file', id: id, v: JSON.stringify(list.map(function (x) { return {f: x.f, n: x.name, t: x.type}; }))});
+            }).catch(function () { toast('The file could not be sent.'); });
+        };
+        picker.click();
+    }
+    function remoteWire() {
+        var cover = VIEW.panel.querySelector('.ls-cover'), kbd = VIEW.panel.querySelector('.ls-kbd');
+        var focusKbd = function () { try { kbd.focus({preventScroll: true}); } catch (e) { kbd.focus(); } };
+        cover.addEventListener('mousemove', function (e) {
+            var hit = rcHit(e.clientX, e.clientY);
+            RC.rp = hit ? {id: hit.id, fx: Math.round(hit.fx * 1000) / 1000, fy: Math.round(hit.fy * 1000) / 1000, pg: (VIEW.data && VIEW.data.pg) || ''} : null;
+        });
+        cover.addEventListener('mouseleave', function () { RC.rp = null; });
+        cover.addEventListener('mousedown', function (e) { e.preventDefault(); focusKbd(); });
+        cover.addEventListener('click', function (e) {
+            e.preventDefault();
+            rcPickClose();
+            focusKbd();
+            var hit = rcHit(e.clientX, e.clientY);
+            if (!hit) return;
+            // An upload field: the file is picked here, on Support's computer, and put in the field there.
+            var fileInput = hit.node.closest('input[type=file]');
+            if (!fileInput && hit.node.closest('label[for]')) {
+                var forId = hit.node.closest('label[for]').getAttribute('for');
+                var labelled = forId ? hit.node.ownerDocument.getElementById(forId) : null;
+                if (labelled && labelled.matches('input[type=file]')) fileInput = labelled;
+            }
+            if (fileInput) { rcPickFile(fileInput); return; }
+            // A list (select): its options open here; the one picked is chosen on the user's page.
+            var sel = hit.node.closest('select');
+            if (sel) {
+                var pick = el('div', 'ls-pick');
+                [].forEach.call(sel.querySelectorAll('option'), function (o) {
+                    var item = el('div', o.selected ? 'on' : '', esc(o.textContent));
+                    item.onclick = function (ev) { ev.stopPropagation(); rcSend({k: 'select', id: parseInt(sel.getAttribute('data-lsi'), 10), i: parseInt(o.getAttribute('data-i'), 10) || 0}); rcPickClose(); focusKbd(); };
+                    pick.appendChild(item);
+                });
+                var body = VIEW.panel.querySelector('.ls-view-body'), br = body.getBoundingClientRect();
+                pick.style.left = Math.min(e.clientX - br.left, br.width - 200) + 'px';
+                pick.style.top = Math.min(e.clientY - br.top, br.height - 330) + 'px';
+                body.appendChild(pick);
+                RC.pick = pick;
+                return;
+            }
+            rcSend({k: 'click', id: hit.id, fx: Math.round(hit.fx * 1000) / 1000, fy: Math.round(hit.fy * 1000) / 1000});
+        });
+        cover.addEventListener('wheel', function (e) {
+            e.preventDefault();
+            var hit = rcHit(e.clientX, e.clientY);
+            if (!RC.wheel) RC.wheel = {id: hit ? hit.id : 0, dx: 0, dy: 0};
+            RC.wheel.dx += e.deltaX;
+            RC.wheel.dy += e.deltaY * (e.deltaMode === 1 ? 40 : 1);
+            if (!RC.wheelTimer) RC.wheelTimer = setTimeout(function () {
+                RC.wheelTimer = null;
+                var w = RC.wheel;
+                RC.wheel = null;
+                if (w) rcSend({k: 'wheel', id: w.id, dx: Math.round(w.dx), dy: Math.round(w.dy)});
+            }, 90);
+        }, {passive: false});
+        // Keys: letters (Bangla too) through the hidden box's text; the other keys by name.
+        var KEYS = {Backspace: 1, Delete: 1, Enter: 1, Tab: 1, Escape: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1, Home: 1, End: 1};
+        kbd.addEventListener('keydown', function (e) {
+            if (KEYS[e.key]) { e.preventDefault(); rcSend({k: 'key', v: e.key, sh: e.shiftKey ? 1 : 0}); return; }
+            if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); rcSend({k: 'key', v: 'SelectAll'}); }
+        });
+        kbd.addEventListener('input', function () {
+            if (kbd.value !== '') { rcSend({k: 'text', v: kbd.value}); kbd.value = ''; }
+        });
+    }
+
+    // User: Support's commands done on this page (each once), and Support's pointer shown on it.
+    var RX = {last: 0};
+    try { RX.last = parseFloat(sessionStorage.getItem('ls-cmd-' + (C.session ? C.session.id : 0))) || 0; } catch (e) {}
+    function rxNode(cmd) {
+        if (cmd.pg && cmd.pg !== LSI.pg) return null; // made on a page that is no longer open
+        var node = LSI.map.get(cmd.id);
+        return node && node.isConnected ? node : null;
+    }
+    function rxKeyEvent(target, type, key) {
+        var codes = {Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35};
+        var ev = new KeyboardEvent(type, {key: key, code: key, bubbles: true, cancelable: true});
+        var code = codes[key] || (key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0);
+        try { Object.defineProperty(ev, 'keyCode', {get: function () { return code; }}); Object.defineProperty(ev, 'which', {get: function () { return code; }}); } catch (e) {}
+        return target.dispatchEvent(ev);
+    }
+    function rxEditable(node) {
+        if (!node) return false;
+        if (node.isContentEditable) return true;
+        if (node.tagName === 'TEXTAREA') return true;
+        return node.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|image|hidden|range|color)$/i.test(node.type || '');
+    }
+    function rxInsert(node, value) {
+        if (!rxEditable(node)) return;
+        var ok = false;
+        try { ok = document.execCommand('insertText', false, value); } catch (e) {}
+        if (!ok) {
+            try {
+                var start = node.selectionStart, end = node.selectionEnd;
+                if (typeof start === 'number') node.setRangeText(value, start, end, 'end');
+                else node.value = (node.value || '') + value;
+            } catch (e) { node.value = (node.value || '') + value; }
+            node.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+    }
+    function rxFocusables() {
+        return [].filter.call(document.querySelectorAll('input,select,textarea,button,a[href],[tabindex]:not([tabindex="-1"])'), function (n) {
+            return !n.disabled && n.offsetParent !== null && !(n.closest && n.closest('.ls-ui')) && n.type !== 'hidden';
+        });
+    }
+    function rxRun(cmd) {
+        var active = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+        if (cmd.k === 'click') {
+            var node = rxNode(cmd);
+            if (!node) return;
+            var r = node.getBoundingClientRect();
+            if (r.bottom < 0 || r.top > window.innerHeight) node.scrollIntoView({block: 'center'});
+            r = node.getBoundingClientRect();
+            var opts = {bubbles: true, cancelable: true, view: window, clientX: r.left + cmd.fx * r.width, clientY: r.top + cmd.fy * r.height, button: 0};
+            try { node.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (e) {}
+            node.dispatchEvent(new MouseEvent('mousedown', opts));
+            if (typeof node.focus === 'function' && /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(node.tagName)) node.focus();
+            try { node.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (e) {}
+            node.dispatchEvent(new MouseEvent('mouseup', opts));
+            if (node.isConnected) node.click();
+            ring(opts.clientX, opts.clientY);
+        } else if (cmd.k === 'select') {
+            var sel = rxNode(cmd);
+            if (!sel || sel.tagName !== 'SELECT' || !sel.options[cmd.i]) return;
+            sel.selectedIndex = cmd.i;
+            sel.dispatchEvent(new Event('input', {bubbles: true}));
+            sel.dispatchEvent(new Event('change', {bubbles: true}));
+        } else if (cmd.k === 'file') {
+            // Files Support picked: fetched and put in the upload field, as if chosen here.
+            var input = rxNode(cmd), list = [];
+            try { list = JSON.parse(cmd.v || '[]'); } catch (e) {}
+            if (!input || input.type !== 'file' || !list.length || !window.DataTransfer) return;
+            Promise.all(list.map(function (x) {
+                return fetch(base + 'file.php?s=' + S.id + '&t=' + encodeURIComponent(S.t) + '&f=' + encodeURIComponent(x.f), {credentials: 'same-origin'})
+                    .then(function (r) { return r.blob(); }).then(function (blob) { return new File([blob], x.n || 'file', {type: x.t || blob.type}); });
+            })).then(function (files) {
+                var dt = new DataTransfer();
+                files.forEach(function (f) { dt.items.add(f); });
+                input.files = dt.files;
+                input.dispatchEvent(new Event('input', {bubbles: true}));
+                input.dispatchEvent(new Event('change', {bubbles: true}));
+            }).catch(function () {});
+        } else if (cmd.k === 'wheel') {
+            var target = rxNode(cmd), box = target;
+            while (box && box !== document.body && box !== document.documentElement) {
+                var st = getComputedStyle(box);
+                if (/(auto|scroll)/.test(st.overflowY + st.overflowX) && (box.scrollHeight > box.clientHeight + 2 || box.scrollWidth > box.clientWidth + 2)) break;
+                box = box.parentElement;
+            }
+            if (box && box !== document.body && box !== document.documentElement) box.scrollBy(cmd.dx, cmd.dy);
+            else window.scrollBy(cmd.dx, cmd.dy);
+        } else if (cmd.k === 'text') {
+            if (!active) return;
+            for (var i = 0; i < cmd.v.length; i++) rxKeyEvent(active, 'keydown', cmd.v.charAt(i));
+            rxInsert(active, cmd.v);
+            rxKeyEvent(active, 'keyup', cmd.v.charAt(cmd.v.length - 1));
+        } else if (cmd.k === 'key') {
+            var key = cmd.v, t = active || document.body;
+            if (key === 'SelectAll') { if (rxEditable(active) && active.select) active.select(); return; }
+            if (key === 'Tab') {
+                var list = rxFocusables(), at = list.indexOf(active);
+                var next = list[(at + (cmd.sh ? -1 : 1) + list.length) % list.length];
+                if (next) next.focus();
+                return;
+            }
+            var go = rxKeyEvent(t, 'keydown', key);
+            if (go && rxEditable(active)) {
+                if (key === 'Backspace') { try { document.execCommand('delete'); } catch (e) {} }
+                else if (key === 'Delete') { try { document.execCommand('forwardDelete'); } catch (e) {} }
+                else if (key === 'ArrowLeft' || key === 'ArrowRight' || key === 'Home' || key === 'End') {
+                    try {
+                        var len = (active.value || '').length, pos = active.selectionStart || 0;
+                        pos = key === 'Home' ? 0 : key === 'End' ? len : Math.max(0, Math.min(len, pos + (key === 'ArrowLeft' ? -1 : 1)));
+                        active.setSelectionRange(pos, pos);
+                    } catch (e) {}
+                } else if (key === 'Enter') {
+                    if (active.tagName === 'TEXTAREA') rxInsert(active, '\n');
+                    else if (active.form && typeof active.form.requestSubmit === 'function') active.form.requestSubmit();
+                }
+            }
+            rxKeyEvent(t, 'keyup', key);
+        }
+    }
+    /* While Support works in this window: the browser's own boxes (alert / confirm / prompt, print) are
+       shown inside the page instead, so Support sees them and can press OK; a page that would open in a
+       new tab opens here. Both sides can answer. Outside remote control nothing changes. */
+    var DLG = {installed: false, orig: {}, bypass: null, trigger: null};
+    function remoteOn() { return RX.on && Date.now() - (RX.onAt || 0) < 10000; }
+    function dlgReplay(trigger) {
+        if (!trigger) return;
+        if (trigger.type === 'submit' && trigger.form && trigger.form.isConnected) {
+            if (typeof trigger.form.requestSubmit === 'function') trigger.form.requestSubmit(trigger.submitter && trigger.submitter.isConnected ? trigger.submitter : undefined);
+            else trigger.form.submit();
+        } else if (trigger.el && trigger.el.isConnected) {
+            trigger.el.click();
+        }
+    }
+    function dlgShow(message, kind, done, value) {
+        var wrap = document.createElement('div');
+        wrap.className = 'ls-dlg';
+        wrap.setAttribute('style', 'position:fixed;inset:0;z-index:19970;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center');
+        var box = '<div style="background:#fff;border-radius:10px;box-shadow:0 18px 45px rgba(0,0,0,.35);padding:20px 22px;width:min(420px,92vw);font:15px Arial,sans-serif;color:#1f2d3d">'
+            + '<div style="white-space:pre-wrap;margin-bottom:14px">' + esc(message == null ? '' : message) + '</div>'
+            + (kind === 'prompt' ? '<input type="text" class="ls-dlg-input" style="width:100%;box-sizing:border-box;padding:6px 8px;margin-bottom:14px;border:1px solid #ccd;border-radius:5px">' : '')
+            + '<div style="text-align:right">'
+            + (kind === 'alert' ? '' : '<button type="button" class="ls-dlg-no" style="border:0;background:#eef0f3;border-radius:6px;padding:7px 16px;margin-right:6px;cursor:pointer">Cancel</button>')
+            + '<button type="button" class="ls-dlg-ok" style="border:0;background:#0d6efd;color:#fff;border-radius:6px;padding:7px 18px;cursor:pointer">' + (kind === 'print' ? 'Print' : 'OK') + '</button></div></div>';
+        wrap.innerHTML = box;
+        document.body.appendChild(wrap);
+        var input = wrap.querySelector('.ls-dlg-input');
+        if (input) { input.value = value == null ? '' : String(value); input.focus(); }
+        var close = function (ok) { wrap.remove(); if (done) done(ok, input ? input.value : null); };
+        wrap.querySelector('.ls-dlg-ok').onclick = function () { close(true); };
+        var no = wrap.querySelector('.ls-dlg-no');
+        if (no) no.onclick = function () { close(false); };
+        if (input) input.addEventListener('keydown', function (e) { if (e.key === 'Enter') close(true); });
+    }
+    function dlgInstall() {
+        if (DLG.installed) return;
+        DLG.installed = true;
+        DLG.orig = {alert: window.alert, confirm: window.confirm, prompt: window.prompt, open: window.open, print: window.print};
+        // What started a box: the click or the form sent, done again after OK (the box then says yes).
+        document.addEventListener('click', function (e) { if (!(e.target.closest && e.target.closest('.ls-dlg, .ls-ui'))) DLG.trigger = {type: 'click', el: e.target}; }, true);
+        document.addEventListener('submit', function (e) { DLG.trigger = {type: 'submit', form: e.target, submitter: e.submitter}; }, true);
+        window.confirm = function (message) {
+            if (!remoteOn()) return DLG.orig.confirm.call(window, message);
+            if (DLG.bypass && DLG.bypass.kind === 'confirm') { DLG.bypass = null; return true; }
+            var trigger = DLG.trigger;
+            dlgShow(message, 'confirm', function (ok) {
+                if (!ok) return;
+                DLG.bypass = {kind: 'confirm'};
+                dlgReplay(trigger);
+                setTimeout(function () { DLG.bypass = null; }, 1500);
+            });
+            return false;
+        };
+        window.alert = function (message) {
+            if (!remoteOn()) return DLG.orig.alert.call(window, message);
+            dlgShow(message, 'alert');
+        };
+        window.prompt = function (message, value) {
+            if (!remoteOn()) return DLG.orig.prompt.call(window, message, value);
+            if (DLG.bypass && DLG.bypass.kind === 'prompt') { var answer = DLG.bypass.value; DLG.bypass = null; return answer; }
+            var trigger = DLG.trigger;
+            dlgShow(message, 'prompt', function (ok, text) {
+                if (!ok) return;
+                DLG.bypass = {kind: 'prompt', value: text};
+                dlgReplay(trigger);
+                setTimeout(function () { DLG.bypass = null; }, 1500);
+            }, value);
+            return null;
+        };
+        window.print = function () {
+            if (!remoteOn()) return DLG.orig.print.call(window);
+            dlgShow('Print this page on this computer?', 'print', function (ok) { if (ok) setTimeout(function () { DLG.orig.print.call(window); }, 50); });
+        };
+        // A new tab (link target, form target, window.open): opened in this window instead.
+        window.open = function (url) {
+            if (!remoteOn() || !url || url === 'about:blank') return DLG.orig.open.apply(window, arguments);
+            location.assign(url);
+            return null;
+        };
+        document.addEventListener('click', function (e) {
+            if (!remoteOn()) return;
+            var a = e.target.closest ? e.target.closest('a[href]') : null;
+            if (!a || !a.target || a.target === '_self' || /^(javascript:|#)/i.test(a.getAttribute('href') || '')) return;
+            a.dataset.lsTarget = a.target;
+            a.target = '_self';
+        }, true);
+        document.addEventListener('submit', function (e) {
+            if (remoteOn() && e.target.target && e.target.target !== '_self') e.target.target = '_self';
+        }, true);
+    }
+    function ring(x, y) {
+        var r = el('div', 'ls-ui ls-ring');
+        r.style.left = x + 'px';
+        r.style.top = y + 'px';
+        document.body.appendChild(r);
+        setTimeout(function () { r.remove(); }, 900);
+    }
+    function rxApply(other) {
+        RX.on = true;
+        RX.onAt = Date.now();
+        dlgInstall();
+        var list = (other.cmds || []).filter(function (c) { return c.n > RX.last; }).sort(function (a, b) { return a.n - b.n; });
+        list.forEach(function (cmd) {
+            RX.last = cmd.n;
+            try { rxRun(cmd); } catch (e) {}
+        });
+        if (list.length) {
+            try { sessionStorage.setItem('ls-cmd-' + S.id, String(RX.last)); } catch (e) {}
+            LV.dirty = true;
+            lvSoon();
+        }
+        // Support's pointer on this page.
+        ptr.style.display = 'none';
+        if (other.rp && (!other.rp.pg || other.rp.pg === LSI.pg)) {
+            var node = LSI.map.get(other.rp.id);
+            if (node && node.isConnected) {
+                var r = node.getBoundingClientRect();
+                if (r.width || r.height) {
+                    ptr.style.display = 'block';
+                    ptr.style.transform = 'translate(' + Math.round(r.left + other.rp.fx * r.width) + 'px,' + Math.round(r.top + other.rp.fy * r.height) + 'px)';
+                }
+            }
+        }
     }
 
     function show(d) {
@@ -475,7 +916,21 @@
         var where = bar.querySelector('.ls-where');
         var other = d.other, name = S.side === 'agent' ? S.other : 'Live Support', me = d.me || {nav: 0, scr: 0};
         // The agent watches this page (Live View): send its picture while they do.
-        if (S.side === 'client') lvWanted(!!(other && other.lv && d.age !== null && d.age <= 8));
+        lvWanted(!!(other && other.lv && d.age !== null && d.age <= 8));
+        // Remote control: the agent works in the user's window, so neither side follows the other's page.
+        if (S.side === 'agent' && VIEW.open) {
+            ptr.style.display = 'none';
+            where.textContent = d.alive !== null && d.alive > 20 ? '· connection lost, waiting…'
+                : (!other || d.age === null ? '· waiting for ' + name + '…' : (d.age > 8 ? '· ' + name + '\'s screen is not open' : ''));
+            return;
+        }
+        if (S.side === 'client' && other && other.rm && d.age !== null && d.age <= 8) {
+            where.textContent = '· Support is working on your screen';
+            edge.style.display = 'none';
+            rxApply(other);
+            firstReply = false;
+            return;
+        }
         // The agent works in the user's branch: when the user changes it, the agent's page follows.
         if (S.side === 'agent' && other && d.age !== null && d.age <= 8 && other.br >= 0 && S.br !== other.br && !navigating) {
             navigating = true;
@@ -555,6 +1010,7 @@
         clearTimeout(timer);
         lvWanted(false);
         viewClose();
+        if (keepAlive) { try { keepAlive.terminate(); } catch (e) {} keepAlive = null; }
         [bar, ptr, edge, VIEW.panel].forEach(function (n) { if (n) n.remove(); });
         bar = null;
         release();

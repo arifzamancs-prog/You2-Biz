@@ -99,7 +99,9 @@ function ls_mark_end($session_id, $by)
 
 function ls_remove_session_files($session_id)
 {
-    foreach (['agent.json', 'client.json', 'agent.alive', 'client.alive', 'view.json'] as $name) @unlink(ls_session_file($session_id, $name));
+    foreach (['agent.json', 'client.json', 'agent.alive', 'client.alive', 'view.json', 'agent.view', 'client.view'] as $name) @unlink(ls_session_file($session_id, $name));
+    // Files Support sent for upload fields (live_support/file.php).
+    foreach (glob(ls_dir('s') . '/' . (int)$session_id . '-file.*') ?: [] as $file) @unlink($file);
 }
 
 // The session this browser is in (client or agent), while it is still running.
