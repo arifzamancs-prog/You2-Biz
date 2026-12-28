@@ -173,6 +173,21 @@ function invoice_pad_clean_stamps($list)
     if (!empty($list['bill_style'])) {
         $clean['bill_style'] = 1;
     }
+    // cols: a print table's columns (items: the A4 products table, bill: the Traditional Style grid):
+    // {table: {column: {off: 1 (removed with ×), w: width in % of the table}}}.
+    if (!empty($list['cols']) && is_array($list['cols'])) {
+        foreach (['items', 'bill'] as $table) {
+            $cols = $list['cols'][$table] ?? null;
+            if (!is_array($cols)) continue;
+            foreach (array_slice($cols, 0, 20, true) as $col => $set) {
+                if (!is_array($set) || !preg_match('/^[a-z_]{1,20}$/', (string)$col)) continue;
+                $one = [];
+                if (!empty($set['off'])) $one['off'] = 1;
+                if (isset($set['w']) && is_numeric($set['w'])) $one['w'] = round(max(2, min(95, (float)$set['w'])), 2);
+                if ($one) $clean['cols'][$table][$col] = $one;
+            }
+        }
+    }
     // net_only: the Sales Invoice prints only the Total Amount (the total with its charges): no
     // Previous Due, Paid, Due rows or Paid / Due badge. Print only; the ledger is not changed.
     if (!empty($list['net_only'])) {

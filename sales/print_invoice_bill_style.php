@@ -117,15 +117,15 @@ if (!empty($net_only)) {
     </table>
 </section>
 
-<table class="bill-grid">
+<table class="bill-grid"<?= invoice_pad_ui_cols_attr($invoice_pad_ui, 'bill'); ?>>
     <thead>
     <tr>
-        <th style="width:13%">Quantity</th>
-        <th>Description</th>
-        <th style="width:<?= $pos_show_discount ? 14 : 18; ?>%">Unit Rate(BDT)</th>
+        <th<?= invoice_pad_ui_col('qty'); ?> style="width:13%">Quantity</th>
+        <th<?= invoice_pad_ui_col('desc', true); ?>>Description</th>
+        <th<?= invoice_pad_ui_col('rate'); ?> style="width:<?= $pos_show_discount ? 14 : 18; ?>%">Unit Rate(BDT)</th>
         <?php // A product discount: the rate before it, then after it. ?>
-        <?php if ($pos_show_discount) { ?><th style="width:14%">After Dis.(BDT)</th><?php } ?>
-        <th style="width:18%">Total (BDT)</th>
+        <?php if ($pos_show_discount) { ?><th<?= invoice_pad_ui_col('after'); ?> style="width:14%">After Dis.(BDT)</th><?php } ?>
+        <th<?= invoice_pad_ui_col('total'); ?> style="width:18%">Total (BDT)</th>
     </tr>
     </thead>
     <tbody>

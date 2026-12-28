@@ -76,6 +76,18 @@ function invoice_pad_ui_remove_attr(array $ui, $key)
     return ' data-remove="' . htmlspecialchars($key) . '"' . ($off ? ' data-off="1"' : '');
 }
 
+// A print table whose columns Move Objects can remove (×) and widen / narrow (drag a heading's
+// right edge): $table is 'items' (A4 products table) or 'bill' (Traditional Style grid). Each <th>
+// carries invoice_pad_ui_col('key'); $keep: no × (the product column).
+function invoice_pad_ui_cols_attr(array $ui, $table)
+{
+    return ' data-cols="' . htmlspecialchars($table) . '"';
+}
+function invoice_pad_ui_col($key, $keep = false)
+{
+    return ' data-col="' . htmlspecialchars($key) . '"' . ($keep ? ' data-col-keep="1"' : '');
+}
+
 // The header banner's image once moved: its own width (mm), no longer held to its slot.
 function invoice_pad_ui_part_img_style(array $ui, $key)
 {
@@ -141,6 +153,46 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
 }
 </style>
 <?= printing_fit_one_page_html('.page-body', ['width' => $ui['sheet']['w'] - 2 * $ui['box']['side'], 'height' => $ui['sheet']['h'] - $ui['box']['top'] - $ui['box']['bottom']]); ?>
+<style>
+/* A long print over more than one page: a product row, the price block and the signatures are
+   never cut in two; the table's heading row is printed again at the top of each page. */
+@media print{
+    .page-body thead{display:table-header-group}
+    .page-body tr{break-inside:avoid;page-break-inside:avoid}
+    .page-body [data-move="summary"],.page-body .bill-sum,.page-body [data-move="billto"],.page-body .bill-head{break-inside:avoid;page-break-inside:avoid}
+}
+</style>
+<style id="inv-multi-page" media="print"></style>
+<script>
+// More than one page: the sheet's edge-to-edge layout (@page margin 0, room kept by the sheet's
+// padding) would leave page 1 without its bottom margin and the next pages without their top
+// margin. Then the padding is repeated on every page (box-decoration-break: clone), so each page
+// keeps the same writing space, and the pad / objects stay where they are on every page.
+// Runs after the one-page fit above, so a print shrunk onto one page stays as it is.
+(function () {
+    var box = <?= json_encode($ui['box']); ?>, sheet = <?= json_encode($ui['sheet']); ?>;
+    var css = document.getElementById('inv-multi-page');
+    window.addEventListener('beforeprint', function () {
+        var page = document.querySelector('.page'), body = document.querySelector('.page-body');
+        if (!page || !body || !css) return;
+        var probe = document.createElement('div');
+        probe.style.cssText = 'position:absolute;visibility:hidden;width:100mm;height:1px';
+        document.body.appendChild(probe);
+        var mm = probe.getBoundingClientRect().width / 100;
+        probe.parentNode.removeChild(probe);
+        var saveP = page.style.minHeight, saveB = body.style.flex;
+        page.style.minHeight = '0'; body.style.flex = 'none';
+        var h = body.scrollHeight;
+        page.style.minHeight = saveP; body.style.flex = saveB;
+        var scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--print-fit-scale')) || 1;
+        var area = (sheet.h - box.top - box.bottom) * mm;
+        css.textContent = h * scale > area + 2
+            ? '.page{-webkit-box-decoration-break:clone;box-decoration-break:clone;min-height:0 !important}'
+            : '';
+    });
+    window.addEventListener('afterprint', function () { if (css) css.textContent = ''; });
+})();
+</script>
 <?php }
     if ($ui['editable']) { ?>
 <style>
@@ -286,6 +338,58 @@ function invoice_pad_ui_layer(array $ui)
 function invoice_pad_ui_script(array $ui)
 {
     ob_start(); ?>
+<style>
+table[data-cols] .inv-col-off{display:none !important}
+table[data-cols].inv-cols-fixed{table-layout:fixed}
+table[data-cols].inv-cols-fixed th{white-space:normal !important;overflow-wrap:break-word}
+table[data-cols].inv-cols-fixed td{overflow-wrap:break-word}
+table[data-cols] th[data-col]{position:relative}
+.inv-col-x,.inv-col-grip{display:none}
+/* A removed column, while arranging: a narrow grey strip with only its ↺. */
+.page.arranging table[data-cols] .inv-col-off{display:table-cell !important;font-size:0 !important;padding:0 !important;background:repeating-linear-gradient(45deg,#e5e7eb 0 4px,#f9fafb 4px 8px) !important}
+.page.arranging table[data-cols] .inv-col-off > :not(.inv-col-x){display:none !important}
+.page.arranging .inv-col-x{display:flex;position:absolute;top:-9px;right:2px;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#dc2626;color:#fff;font:bold 12px/1 Arial,sans-serif;cursor:pointer;z-index:6;opacity:1}
+.page.arranging .inv-col-off .inv-col-x{background:#16a34a}
+.page.arranging .inv-col-grip{display:block;position:absolute;top:0;bottom:0;right:-5px;width:10px;cursor:col-resize;z-index:5;touch-action:none}
+.page.arranging .inv-col-grip:hover,.inv-col-grip.on{background:rgba(37,99,235,.35)}
+@media print{.inv-col-x,.inv-col-grip{display:none !important}}
+</style>
+<script>
+// Print table columns (Move Objects): removed ones hidden, saved widths applied. Spanning cells
+// (Total row, "No items") lose the removed columns from their span.
+(function () {
+    var cfg = <?= json_encode((object)($ui['on'] ? ($ui['pad']['stamps']['cols'] ?? []) : [])); ?>;
+    window.invPadColsCfg = cfg;
+    window.invPadApplyCols = function () {
+        var arranging = !!document.querySelector('.page.arranging');
+        document.querySelectorAll('table[data-cols]').forEach(function (table) {
+            var c = cfg[table.getAttribute('data-cols')] || {}, head = table.tHead ? table.tHead.rows[0] : table.rows[0];
+            if (!head) return;
+            var ths = Array.prototype.slice.call(head.cells), off = [], col = 0, anyW = false;
+            ths.forEach(function (th) {
+                var k = th.getAttribute('data-col'), s = (k && c[k]) || {}, span = th.colSpan || 1;
+                for (var j = 0; j < span; j++) off.push(!!s.off);
+                if (th.getAttribute('data-w0') === null) th.setAttribute('data-w0', th.style.width);
+                th.style.width = (s.off && arranging) ? '22px' : (s.w ? s.w + '%' : th.getAttribute('data-w0'));
+                if (s.w) anyW = true;
+            });
+            table.classList.toggle('inv-cols-fixed', anyW);
+            Array.prototype.forEach.call(table.rows, function (tr) {
+                col = 0;
+                Array.prototype.forEach.call(tr.cells, function (td) {
+                    if (!td.hasAttribute('data-span')) td.setAttribute('data-span', td.colSpan || 1);
+                    var span = +td.getAttribute('data-span'), vis = 0;
+                    for (var j = col; j < col + span; j++) if (!off[j]) vis++;
+                    col += span;
+                    td.classList.toggle('inv-col-off', vis === 0);
+                    td.colSpan = arranging ? span : Math.max(1, vis);
+                });
+            });
+        });
+    };
+    window.invPadApplyCols();
+})();
+</script>
 <?php if($ui['editable']){ ?>
 <script>
 (function () {
@@ -366,6 +470,7 @@ function invoice_pad_ui_script(array $ui)
         arrangeBtn.innerHTML = on ? '&#128274; Fix Objects' : '&#10021; Move Objects';
         arrangeBtn.classList.toggle('on', on);
         if (on) say('Drag an object; its corner resizes it, × removes it.');
+        window.invPadApplyCols && window.invPadApplyCols();
     };
     arrangeBtn.addEventListener('click', function () {
         // Seal / PAID still in their row: their present place (mm on the sheet) is kept, then the
@@ -715,6 +820,74 @@ function invoice_pad_ui_script(array $ui)
             if (part.hasAttribute('data-off')) { part.removeAttribute('data-off'); delete stamps[key]; } else { part.setAttribute('data-off', '1'); stamps[key] = 1; }
             paint();
             saveObjects();
+        });
+    });
+    // Print table columns: × removes a column (↺ brings it back); a heading's right edge is dragged
+    // to widen / narrow it (its right-hand neighbour gives / takes the room). Saved at once.
+    var colsCfg = window.invPadColsCfg || {};
+    var colsSave = function () {
+        Object.keys(colsCfg).forEach(function (t) { if (!Object.keys(colsCfg[t]).length) delete colsCfg[t]; });
+        if (Object.keys(colsCfg).length) stamps.cols = colsCfg; else delete stamps.cols;
+        saveObjects();
+    };
+    document.querySelectorAll('table[data-cols]').forEach(function (table) {
+        var tkey = table.getAttribute('data-cols'), head = table.tHead ? table.tHead.rows[0] : table.rows[0];
+        if (!head) return;
+        var set = function (k) { colsCfg[tkey] = colsCfg[tkey] || {}; colsCfg[tkey][k] = colsCfg[tkey][k] || {}; return colsCfg[tkey][k]; };
+        var ths = Array.prototype.slice.call(head.querySelectorAll('th[data-col]'));
+        ths.forEach(function (th) {
+            var k = th.getAttribute('data-col');
+            if (!th.hasAttribute('data-col-keep')) {
+                var x = document.createElement('span');
+                x.className = 'inv-col-x';
+                var paint = function () { var off = !!(colsCfg[tkey] && colsCfg[tkey][k] && colsCfg[tkey][k].off); x.innerHTML = off ? '&#8634;' : '&times;'; x.title = off ? 'Bring the column back' : 'Remove the column'; };
+                paint();
+                th.appendChild(x);
+                x.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+                x.addEventListener('click', function (e) {
+                    e.preventDefault(); e.stopPropagation();
+                    var s = set(k);
+                    if (s.off) delete s.off; else s.off = 1;
+                    if (!Object.keys(s).length) delete colsCfg[tkey][k];
+                    paint();
+                    window.invPadApplyCols();
+                    colsSave();
+                });
+            }
+            var grip = document.createElement('span');
+            grip.className = 'inv-col-grip';
+            grip.title = 'Drag to widen / narrow';
+            th.appendChild(grip);
+            grip.addEventListener('pointerdown', function (e) {
+                e.preventDefault(); e.stopPropagation();
+                var shown = ths.filter(function (h) { return h.offsetWidth > 0 && !h.classList.contains('inv-col-off'); });
+                var i = shown.indexOf(th), next = shown[i + 1];
+                if (i < 0 || !next) return;
+                // Widths in % of the shown columns together (a removed one, a grey strip now, is not printed).
+                var px = shown.map(function (h) { return h.getBoundingClientRect().width; }), tw = px.reduce(function (a, b) { return a + b; }, 0);
+                // Freeze every shown column at its width now, so only these two change.
+                shown.forEach(function (h, j) { set(h.getAttribute('data-col')).w = Math.round(px[j] / tw * 10000) / 100; });
+                window.invPadApplyCols();
+                var d = { sx: e.clientX, a: px[i], b: px[i + 1], tw: tw };
+                grip.classList.add('on');
+                grip.setPointerCapture(e.pointerId);
+                var move = function (ev) {
+                    var dx = Math.max(24 - d.a, Math.min(d.b - 24, ev.clientX - d.sx));
+                    set(k).w = Math.round((d.a + dx) / d.tw * 10000) / 100;
+                    set(next.getAttribute('data-col')).w = Math.round((d.b - dx) / d.tw * 10000) / 100;
+                    window.invPadApplyCols();
+                };
+                var up = function () {
+                    grip.classList.remove('on');
+                    grip.removeEventListener('pointermove', move);
+                    grip.removeEventListener('pointerup', up);
+                    grip.removeEventListener('pointercancel', up);
+                    colsSave();
+                };
+                grip.addEventListener('pointermove', move);
+                grip.addEventListener('pointerup', up);
+                grip.addEventListener('pointercancel', up);
+            });
         });
     });
     window.addEventListener('beforeprint', function () { setArranging(false); });

@@ -1569,17 +1569,17 @@ window.addEventListener('load', function () {
     </section>
 
     <?php // The products table (SL, Product, Qty…): its own part, so Move Objects can move / resize it. ?>
-    <table class="items"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'items'); ?>>
+    <table class="items"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'items'); ?><?= invoice_pad_ui_cols_attr($invoice_pad_ui, 'items'); ?>>
         <thead>
         <tr>
-            <th style="width:7%;">SL</th>
-            <th>Product</th>
-            <?php if($print_brand_code){ ?><th style="width:14%;text-align:center">Brand</th><th style="width:12%;text-align:center"><?= $print_model_column ? 'Model' : 'Code'; ?></th><?php } ?>
-            <th class="text-right" style="width:15%;">Qty</th>
+            <th<?= invoice_pad_ui_col('sl'); ?> style="width:7%;">SL</th>
+            <th<?= invoice_pad_ui_col('product', true); ?>>Product</th>
+            <?php if($print_brand_code){ ?><th<?= invoice_pad_ui_col('brand'); ?> style="width:14%;text-align:center">Brand</th><th<?= invoice_pad_ui_col('code'); ?> style="width:12%;text-align:center"><?= $print_model_column ? 'Model' : 'Code'; ?></th><?php } ?>
+            <th<?= invoice_pad_ui_col('qty'); ?> class="text-right" style="width:15%;">Qty</th>
             <?php // A product discount (Dis on Create Invoice): the price before it, then the price after it. ?>
-            <th class="text-right" style="width:<?= $pos_show_discount ? '14' : '18'; ?>%;">Unit Price</th>
-            <?php if($pos_show_discount){ ?><th class="text-right" style="width:14%;">After Dis.</th><?php } ?>
-            <th class="text-right" style="width:18%;">Total</th>
+            <th<?= invoice_pad_ui_col('price'); ?> class="text-right" style="width:<?= $pos_show_discount ? '14' : '18'; ?>%;">Unit Price</th>
+            <?php if($pos_show_discount){ ?><th<?= invoice_pad_ui_col('after'); ?> class="text-right" style="width:14%;">After Dis.</th><?php } ?>
+            <th<?= invoice_pad_ui_col('total'); ?> class="text-right" style="width:18%;">Total</th>
         </tr>
         </thead>
         <tbody>
