@@ -90,7 +90,7 @@ $y2_ad = '<div class="y2-ad">'
 body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;margin:0;font-size:13px}
 /* Toolbar: a white card above the paper that stays at the top while the list scrolls.
    Row 1: search (with its icon), how many products are shown, Print. Row 2: the categories. */
-.toolbar{width:210mm;box-sizing:border-box;margin:12px auto 0;background:#fff;border:1px solid #e3e7ec;border-radius:12px;padding:12px 14px;box-shadow:0 4px 18px rgba(15,23,42,.06);position:sticky;top:8px;z-index:20}
+.toolbar{width:210mm;box-sizing:border-box;margin:12px auto 0;background:#fff;border:1px solid #e3e7ec;border-radius:12px;padding:12px 14px;box-shadow:0 4px 18px rgba(15,23,42,.06);position:relative;z-index:20}
 .tb-row{display:flex;align-items:center;gap:12px}
 .tb-search{position:relative;flex:1 1 auto;min-width:0}
 .tb-search svg{position:absolute;left:12px;top:50%;width:17px;height:17px;transform:translateY(-50%);fill:none;stroke:#9aa3af;stroke-width:2;stroke-linecap:round;pointer-events:none}
@@ -102,20 +102,15 @@ body{font-family:Arial,Helvetica,sans-serif;color:#1f2933;background:#eef1f5;mar
 .toolbar .print-button:hover{background:#2563eb}
 .toolbar .print-button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .tb-cats{margin-top:12px;padding-top:12px;border-top:1px solid #eef1f4}
-/* Category tabs: one at a time, or All; the number is how many products it has. Two rows at
-   first, the rest with "More categories". */
-.cat-tabs{display:flex;flex-wrap:wrap;gap:7px;max-height:66px;overflow:hidden;transition:max-height .25s ease}
-/* Opened: at most half the screen, scrolling inside (the toolbar stays on top while scrolling, so it
-   must never be taller than the screen). */
-.cat-tabs.expanded{max-height:50vh;overflow-y:auto}
+/* Category tabs: one at a time, or All; the number is how many products it has. All of them are
+   shown (wrapping onto more lines), on a phone too. */
+.cat-tabs{display:flex;flex-wrap:wrap;gap:7px}
 /* Each tab has its own colour (--c): a light tint, filled when chosen. */
 .cat-tabs button{--c:#111827;display:inline-flex;align-items:center;gap:6px;height:29px;padding:0 11px;background:#f3f5f8;background:color-mix(in srgb,var(--c) 9%,#fff);color:var(--c);border:1px solid color-mix(in srgb,var(--c) 35%,#fff);border-radius:999px;font-size:12.5px;font-weight:600;line-height:1;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,color .15s}
 .cat-tabs button span{min-width:18px;padding:2px 6px;border-radius:999px;background:#fff;color:var(--c);font-size:11px;font-weight:600;text-align:center;box-sizing:border-box}
 .cat-tabs button:hover{background:color-mix(in srgb,var(--c) 18%,#fff);border-color:var(--c)}
 .cat-tabs button.active{background:var(--c);border-color:var(--c);color:#fff}
 .cat-tabs button.active span{background:rgba(255,255,255,.18);color:#fff}
-.cat-more{margin-top:8px;padding:0;border:0;background:none;color:#2563eb;font-size:12.5px;font-weight:600;cursor:pointer}
-.cat-more:hover{text-decoration:underline}
 .no-match td{text-align:center;color:#6b7280;padding:22px 6px}
 .page{width:210mm;min-height:297mm;margin:10px auto 20px;background:#fff;box-sizing:border-box;padding:16mm 14mm;box-shadow:0 2px 12px rgba(0,0,0,.08)}
 .head{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #111827;padding-bottom:18px;gap:24px}
@@ -166,8 +161,8 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
 .y2-bottom{display:none;width:210mm;max-width:calc(100% - 20px);margin:0 auto 20px}
 .y2-bottom .y2-ad{max-width:420px;margin:0 auto}
 @media (max-width:1340px){.y2-side{display:none}.y2-bottom{display:block}}
-/* Phone / small screen: the categories in one line, swiped sideways (no "More categories"). */
-@media (max-width:820px){.cat-tabs,.cat-tabs.expanded{flex-wrap:nowrap;max-height:none;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding-bottom:2px}.cat-tabs::-webkit-scrollbar{display:none}.cat-tabs button{flex:0 0 auto}.cat-more{display:none!important}}
+/* Phone / small screen: all categories too, wrapping (a little smaller). */
+@media (max-width:820px){.cat-tabs{gap:6px}.cat-tabs button{height:27px;padding:0 9px;font-size:12px}}
 @media (max-width:820px){.tb-row{flex-wrap:wrap}.tb-search{flex-basis:100%}.tb-count{flex:1 1 auto}.toolbar,.page{width:auto;margin-left:10px;margin-right:10px}.page{padding:14px;min-height:0}}
 @media (max-width:600px){.head{flex-direction:column;gap:10px}.header-image{height:auto !important;width:100%}.header-image img{width:100%;height:auto;max-height:90px}.title{text-align:left;margin-left:0}.title h2{font-size:18px}.company h1{font-size:18px}td,th{padding:6px 4px}td.photo img{width:42px;height:42px}}
 @media print{body{background:#fff}.toolbar,.y2-side,.y2-bottom{display:none!important}.page{box-shadow:none;margin:0;width:auto;min-height:auto;padding:0}@page{size:A4;margin:12mm}}
@@ -190,7 +185,6 @@ tr.row-offer td{background:#ffedd5}tr.row-new td{background:#dbeafe}tr.row-hot t
             <?php $tab_colors = ['#2563eb', '#16a34a', '#db2777', '#ea580c', '#7c3aed', '#0891b2', '#ca8a04', '#dc2626', '#0d9488', '#9333ea']; ?>
             <?php foreach (array_values($categories) as $tab_index => $category) { ?><button type="button" data-category="<?= htmlspecialchars($category); ?>" style="--c:<?= $tab_colors[$tab_index % count($tab_colors)]; ?>"><?= htmlspecialchars($category); ?> <span><?= (int)($category_counts[$category] ?? 0); ?></span></button><?php } ?>
         </div>
-        <button type="button" class="cat-more" id="cat-more" hidden>More categories &#9662;</button>
     </div>
     <?php } ?>
 </div>
@@ -289,23 +283,11 @@ function filterProducts() {
     }
     A4Pages.refresh();
 }
-// Categories: two rows at first; "More categories" shows them all.
-(function () {
-    var tabs = document.getElementById('category-tabs'), more = document.getElementById('cat-more');
-    if (!tabs || !more) return;
-    if (tabs.scrollHeight > tabs.clientHeight + 4) more.hidden = false;
-    more.addEventListener('click', function () {
-        var open = tabs.classList.toggle('expanded');
-        more.innerHTML = open ? 'Fewer categories &#9652;' : 'More categories &#9662;';
-    });
-})();
 document.getElementById('product-search').addEventListener('input', filterProducts);
 document.querySelectorAll('#category-tabs button').forEach(function (tab) {
     tab.addEventListener('click', function () {
         document.querySelectorAll('#category-tabs button').forEach(function (other) { other.classList.toggle('active', other === tab); });
         productCategory = tab.getAttribute('data-category');
-        // Phone: the chosen category slides into view in its line.
-        if (tab.scrollIntoView) tab.scrollIntoView({block: 'nearest', inline: 'nearest'});
         // A category is chosen: the search starts again (the box is cleared).
         document.getElementById('product-search').value = '';
         filterProducts();
