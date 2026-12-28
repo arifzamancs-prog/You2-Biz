@@ -188,6 +188,16 @@ function el_today_problem_count()
     return (int)($count['fatal'] ?? 0) + (int)($count['error'] ?? 0);
 }
 
+// Called by the live super_admin/error_log.php (a newer copy made outside this repo: "seen" marks
+// for the red badge). Kept here so the page never stops; they do nothing until the live version of
+// that feature is brought into this repo.
+if (!function_exists('el_mark_seen')) {
+    function el_mark_seen(...$args) { return null; }
+}
+if (!function_exists('el_forget_seen')) {
+    function el_forget_seen(...$args) { return null; }
+}
+
 // PHP warnings and errors (not notices / deprecations; not ones silenced with @).
 set_error_handler(function ($no, $str, $file, $line) {
     if (!(error_reporting() & $no)) return false;
@@ -195,6 +205,44 @@ set_error_handler(function ($no, $str, $file, $line) {
         el_write('error', $str, $file, $line);
     }
     return false; // PHP goes on as before (its own message / log)
+});
+
+// The database could not be reached (the MySQL server full: "Too many connections", or down):
+// instead of a broken page, a short "server busy" page that tries again by itself after a few
+// seconds (a plain page view only; a form is never sent again by itself), or a JSON answer for
+// AJAX. Logged once. Every other uncaught exception goes on exactly as before.
+set_exception_handler(function ($e) {
+    $busy = $e instanceof mysqli_sql_exception && in_array((int)$e->getCode(), [1040, 1203, 2002, 2006, 2013], true);
+    if (!$busy) throw $e;
+    el_write('fatal', 'Database busy / not reachable (' . $e->getCode() . '): ' . $e->getMessage(), $e->getFile(), $e->getLine());
+    if (PHP_SAPI === 'cli') {
+        fwrite(STDERR, 'Database not reachable: ' . $e->getMessage() . "\n");
+        exit(1);
+    }
+    if (!headers_sent()) {
+        http_response_code(503);
+        header('Retry-After: 5');
+        header('Cache-Control: no-store');
+    }
+    $ajax = strtolower((string)($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) === 'xmlhttprequest'
+        || stripos((string)($_SERVER['HTTP_ACCEPT'] ?? ''), 'application/json') !== false;
+    if ($ajax) {
+        if (!headers_sent()) header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => false, 'error' => 'The server is busy. Please try again in a few seconds.']);
+        exit;
+    }
+    $get = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET';
+    if (!headers_sent()) header('Content-Type: text/html; charset=utf-8');
+    echo '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        . ($get ? '<meta http-equiv="refresh" content="5">' : '') . '<title>Server busy</title></head>'
+        . '<body style="margin:0;font-family:Arial,sans-serif;background:#f4f6f9;color:#343a40;display:flex;align-items:center;justify-content:center;min-height:100vh">'
+        . '<div style="background:#fff;border-radius:10px;box-shadow:0 2px 14px rgba(0,0,0,.08);padding:28px 32px;max-width:420px;text-align:center">'
+        . '<div style="font-size:40px;line-height:1">&#9203;</div><h2 style="margin:12px 0 8px;font-size:20px">The server is busy</h2>'
+        . ($get ? '<p style="margin:0;color:#6c757d">Too many people at this moment. The page will try again by itself in <b>5 seconds</b>.</p>'
+                : '<p style="margin:0 0 14px;color:#6c757d">Too many people at this moment, so this was <b>not saved</b>. Please wait a few seconds and send it again.</p>'
+                  . '<button onclick="history.back()" style="padding:8px 18px;border:0;border-radius:6px;background:#007bff;color:#fff;cursor:pointer">Go back</button>')
+        . '</div></body></html>';
+    exit;
 });
 
 // End of the page: a fatal error (also an uncaught exception), or a slow page.
