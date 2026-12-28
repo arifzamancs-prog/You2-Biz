@@ -9,7 +9,8 @@
  * Folder: see db_backup_dir() in includes/db_backup_helper.php (now /home/youwalle/biz-sql-backup).
  *
  * cPanel → Cron Jobs, every 5 minutes (minute 0-59/5, every hour, every day):
- *   /usr/local/bin/php /home/youwalle/you2biz.com/tools/db_backup_cron.php >/dev/null 2>&1
+ *   /usr/local/bin/php /home/youwalle/you2biz.com/tools/db_backup_cron.php >/dev/null
+ * (no "2>&1": with the Cron Email set, a failed backup is then mailed, see below)
  * The server clock may be in any timezone: the script itself waits for 23:55 Asia/Dhaka and makes
  * only one backup a day. Before that it stops at once, without touching the database.
  *
@@ -20,6 +21,17 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
+
+// Failure email: cPanel mails what a cron job prints, and the command ends with ">/dev/null" (not
+// "2>&1"), so only the error output (STDERR) is mailed. A good run prints nothing; every failure,
+// also a crash (out of memory / time), prints its reason to STDERR, so it comes by email.
+ini_set('display_errors', '0');
+register_shutdown_function(function () {
+    $error = error_get_last();
+    if ($error && in_array($error['type'], [E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true)) {
+        fwrite(STDERR, "You2 Biz daily database backup FAILED (" . date('Y-m-d H:i:s') . ")\nReason: PHP stopped: {$error['message']} ({$error['file']}:{$error['line']})\n");
+    }
+});
 
 require_once dirname(__DIR__) . '/includes/db_backup_helper.php';
 
@@ -36,7 +48,7 @@ if (!$force && ($now->format('H:i') < '23:55' || is_file($daily_file))) {
 }
 
 if (!is_dir($dir) && !@mkdir($dir, 0750, true)) {
-    fwrite(STDERR, "Backup folder could not be made: {$dir}\n");
+    fwrite(STDERR, "You2 Biz daily database backup FAILED (" . $now->format('Y-m-d H:i:s') . ")\nReason: the backup folder could not be made: {$dir}\n");
     exit(1);
 }
 // One run at a time (a slow backup and the next cron run never overlap).
@@ -54,7 +66,7 @@ if (!$ok) {
     db_backup_log($dir, 'FAILED: ' . $info);
     // Also in Super Admin → Error Log.
     if (function_exists('el_write')) el_write('fatal', 'Daily database backup failed: ' . $info, __FILE__, 0);
-    fwrite(STDERR, 'Backup failed: ' . $info . "\n");
+    fwrite(STDERR, "You2 Biz daily database backup FAILED (" . $now->format('Y-m-d H:i:s') . ")\nReason: {$info}\nFolder: {$dir}\n");
     exit(1);
 }
 $removed = db_backup_cleanup($dir, $keep_days);
