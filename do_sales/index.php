@@ -125,7 +125,7 @@ require_once '../includes/sidebar.php';
                         </table>
                     </div>
                     <div class="row">
-                        <div class="col-md-4 form-group"><label>Paid Amount</label><input type="number" step="0.01" min="0" name="paid_amount" id="do-paid" class="form-control" value="0"></div>
+                        <div class="col-md-4 form-group"><label>Receive Amount</label><input type="number" step="0.01" min="0" name="paid_amount" id="do-paid" class="form-control" value="0"></div>
                         <div class="col-md-4 form-group"><label>Receive To Wallet</label>
                             <select name="receive_wallet_id" class="form-control"><?php foreach ($sale_wallets as $w) { ?><option value="<?= (int)$w['id']; ?>"><?= $h($w['wallet_name'] . ' (' . number_format((float)$w['balance'], 2) . ')'); ?></option><?php } ?></select></div>
                         <div class="col-md-4 form-group"><label>Due</label><input type="text" class="form-control" id="do-due-show" value="0.00" readonly></div>
@@ -167,7 +167,7 @@ require_once '../includes/sidebar.php';
                             <tfoot><tr><td colspan="4" class="text-right font-weight-bold">Grand Total</td><td class="text-right do-sum" id="do-buy-total">0.00</td><td></td></tr></tfoot>
                         </table>
                     </div>
-                    <button type="button" class="btn btn-outline-success btn-sm mb-2" id="do-buy-add"><i class="fas fa-plus mr-1"></i>Add Product</button>
+                    <button type="button" class="btn btn-outline-success btn-sm mb-2" id="do-buy-add"><i class="fas fa-plus mr-1"></i>Add DO</button>
                     <div class="row">
                         <div class="col-md-4 form-group"><label>Paid Amount</label><input type="number" step="0.01" min="0" name="paid_amount" id="do-buy-paid" class="form-control" value="0"></div>
                         <div class="col-md-4 form-group"><label>Pay From Wallet</label>
