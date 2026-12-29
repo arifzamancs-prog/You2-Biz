@@ -166,7 +166,9 @@
     function productHtml(p) {
         const metric = el('metric').value;
         const branches = selectedBranches();
-        const columns = branches.map(b => `<th class="${b.code === 'WH' ? 'wh' : ''}" title="${esc(b.branch_name)}">${esc(b.code)}</th>`).join('');
+        // "Show branch name" ticked: the branch's name in place of its code (the other one in the tooltip).
+        const showNames = !!(document.getElementById('live-branch-names') || {}).checked;
+        const columns = branches.map(b => `<th class="${b.code === 'WH' ? 'wh' : ''}" title="${esc(showNames ? b.code : b.branch_name)}">${esc(showNames ? b.branch_name : b.code)}</th>`).join('');
         let html = `<section class="live-product-block" data-product-id="${esc(p.id)}"><div class="live-product-head"><button type="button" class="live-photo-preview" data-photo-src="${esc(p.photo)}" data-photo-alt="${esc(p.product_name)}" title="Click to view larger photo"><img src="${esc(p.photo)}" alt="${esc(p.product_name)}" loading="lazy"></button><div><strong>${esc(p.product_name)}</strong><div class="text-muted small">Code: ${esc(p.sku || '—')}</div><div class="small live-product-totals">${productTotalsHtml(p)}</div></div></div><div class="live-scroll"><table class="live-matrix"><thead><tr><th>Variant</th>${columns}<th>Total Qty</th></tr></thead><tbody>`;
         p.variants.forEach(row => {
             const cells = branches.map(b => value(row.cells[b.id], metric));
@@ -394,6 +396,15 @@
     // ---------- events ----------
     // Remember the last Category / Sub Category per company and user.
     const filterKey = document.getElementById('live-report').dataset.filterKey || 'you2biz.liveReport';
+    // Show branch name: remembered in this browser; ticking it redraws the tables.
+    const namesBox = document.getElementById('live-branch-names');
+    if (namesBox) {
+        try { namesBox.checked = window.localStorage.getItem(filterKey + '.names') === '1'; } catch (e) { /* storage unavailable */ }
+        namesBox.addEventListener('change', () => {
+            try { window.localStorage.setItem(filterKey + '.names', namesBox.checked ? '1' : '0'); } catch (e) { /* storage unavailable */ }
+            renderAllProducts();
+        });
+    }
     function readSavedFilters() {
         try { return JSON.parse(window.localStorage.getItem(filterKey) || 'null'); } catch (e) { return null; }
     }

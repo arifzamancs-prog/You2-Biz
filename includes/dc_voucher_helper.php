@@ -13,7 +13,10 @@
  *             Receive lower it (due down / advance up). The balance may go below zero (advance).
  *   Vendor  : Credit and Receive raise what we owe the vendor; Debit and Pay lower it (a vendor
  *             advance when it goes below zero).
- * Unpost (or delete) takes the entry out again, but not after a payment has been set against it.
+ * Post can also move the money through a wallet (the form's wallet box): Credit and Receive put it
+ * into the wallet, Debit and Pay take it out (transactions dc_voucher_in / dc_voucher_out).
+ * Unpost (or delete) takes the entry out again — the wallet too — but not after a payment has
+ * been set against it.
  * Tables: dc_vouchers (one row per voucher; posted_due_id = the customer_opening_dues or
  * supplier_opening_dues row while posted).
  */
@@ -24,6 +27,8 @@ if (!function_exists('project_package_company_type')) require_once __DIR__ . '/p
 require_once __DIR__ . '/customer_opening_due_helper.php';
 require_once __DIR__ . '/supplier_opening_due_helper.php';
 if (!function_exists('stock_customer_branch')) require_once __DIR__ . '/stock_module_helper.php';
+if (!function_exists('credit_wallet')) require_once __DIR__ . '/wallet_helper.php';
+if (!function_exists('record_wallet_transaction')) require_once __DIR__ . '/transaction_helper.php';
 
 function dc_voucher_allowed($conn)
 {
@@ -65,6 +70,9 @@ function dc_voucher_tables($conn)
         KEY idx_user_date (user_id, entry_date),
         KEY idx_party (user_id, party_type, party_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // The wallet a post moved the money through (0 / NULL = ledger only).
+    $wallet_column = mysqli_query($conn, "SHOW COLUMNS FROM dc_vouchers LIKE 'wallet_id'");
+    if ($wallet_column && mysqli_num_rows($wallet_column) === 0) mysqli_query($conn, 'ALTER TABLE dc_vouchers ADD COLUMN wallet_id INT NULL DEFAULT NULL AFTER posted_by');
     ensure_customer_opening_due_tables($conn);
     ensure_supplier_opening_due_tables($conn);
     // Customer ID / Vendor ID columns (shown beside the names).
@@ -214,8 +222,10 @@ function dc_voucher_rows($conn, $user_id, array $filters)
             COALESCE(c.customer_code, s.supplier_code) AS code,
             COALESCE(c.phone, s.phone) AS phone,
             COALESCE(c.address, s.address) AS address,
-            (v.posted=1 AND COALESCE(cod.id, sod.id) IS NOT NULL) AS posted_live
+            (v.posted=1 AND COALESCE(cod.id, sod.id) IS NOT NULL) AS posted_live,
+            w.wallet_name
         FROM dc_vouchers v
+        LEFT JOIN wallets w ON w.id=v.wallet_id AND w.user_id=v.user_id
         LEFT JOIN customers c ON v.party_type='customer' AND c.id=v.party_id AND c.user_id=v.user_id
         LEFT JOIN suppliers s ON v.party_type='vendor' AND s.id=v.party_id AND s.user_id=v.user_id
         LEFT JOIN customer_opening_dues cod ON v.party_type='customer' AND cod.id=v.posted_due_id AND cod.user_id=v.user_id
@@ -239,8 +249,10 @@ function dc_voucher_rows_by_id($conn, $user_id, $id)
             COALESCE(c.customer_code, s.supplier_code) AS code,
             COALESCE(c.phone, s.phone) AS phone,
             COALESCE(c.address, s.address) AS address,
-            (v.posted=1 AND COALESCE(cod.id, sod.id) IS NOT NULL) AS posted_live
+            (v.posted=1 AND COALESCE(cod.id, sod.id) IS NOT NULL) AS posted_live,
+            w.wallet_name
         FROM dc_vouchers v
+        LEFT JOIN wallets w ON w.id=v.wallet_id AND w.user_id=v.user_id
         LEFT JOIN customers c ON v.party_type='customer' AND c.id=v.party_id AND c.user_id=v.user_id
         LEFT JOIN suppliers s ON v.party_type='vendor' AND s.id=v.party_id AND s.user_id=v.user_id
         LEFT JOIN customer_opening_dues cod ON v.party_type='customer' AND cod.id=v.posted_due_id AND cod.user_id=v.user_id
@@ -255,7 +267,21 @@ function dc_voucher_rows_by_id($conn, $user_id, $id)
  * Post: writes the voucher into the party's main ledger (Previous Due / Advance entry).
  * Returns '' when done, else the reason it was not.
  */
-function dc_voucher_post($conn, $user_id, $id, $posted_by)
+// The company's active wallets for the wallet box (cheque wallets left out).
+function dc_voucher_wallets($conn, $user_id)
+{
+    $user_id = (int)$user_id;
+    return mysqli_fetch_all(mysqli_query($conn, "SELECT w.id, w.wallet_name, w.balance, w.branch_id, b.branch_name FROM wallets w LEFT JOIN branches b ON b.id=w.branch_id AND b.user_id=w.user_id
+        WHERE w.user_id={$user_id} AND w.status='active' AND w.is_system<>2 ORDER BY b.is_head_office DESC, b.branch_name, w.is_system DESC, w.wallet_name"), MYSQLI_ASSOC);
+}
+
+// Credit and Receive bring money in; Debit and Pay send it out.
+function dc_voucher_money_in($type)
+{
+    return dc_voucher_sign($type) < 0;
+}
+
+function dc_voucher_post($conn, $user_id, $id, $posted_by, $wallet_id = 0)
 {
     $user_id = (int)$user_id;
     $id = (int)$id;
@@ -297,15 +323,33 @@ function dc_voucher_post($conn, $user_id, $id, $posted_by)
         }
         if (!mysqli_stmt_execute($ins)) throw new RuntimeException('Could not post. Try again.');
         $due_id = (int)mysqli_insert_id($conn);
+
+        // The money through the chosen wallet: Credit / Receive in, Debit / Pay out.
+        $wallet_id = (int)$wallet_id;
+        if ($wallet_id > 0) {
+            $wallet = mysqli_fetch_assoc(mysqli_query($conn, "SELECT id, balance, branch_id, wallet_name FROM wallets WHERE id={$wallet_id} AND user_id={$user_id} AND status='active' AND is_system<>2 LIMIT 1 FOR UPDATE"));
+            if (!$wallet) throw new RuntimeException('Select an active wallet.');
+            $money = round((float)$v['amount'], 2);
+            $in = dc_voucher_money_in($v['entry_type']);
+            if (!$in && (float)$wallet['balance'] + 0.004 < $money) throw new RuntimeException('Not enough balance in ' . $wallet['wallet_name'] . ' (BDT ' . number_format((float)$wallet['balance'], 2) . ').');
+            if ($in) credit_wallet($conn, $wallet_id, $user_id, $money);
+            else debit_wallet($conn, $wallet_id, $user_id, $money);
+            $party = mysqli_fetch_row(mysqli_query($conn, ($v['party_type'] === 'vendor' ? 'SELECT supplier_name FROM suppliers' : 'SELECT customer_name FROM customers') . ' WHERE id=' . (int)$v['party_id'] . ' LIMIT 1'));
+            record_wallet_transaction($conn, $v['voucher_no'], $user_id, $wallet_id, $in ? 'dc_voucher_in' : 'dc_voucher_out', $id, $money,
+                dc_voucher_type_label($v['entry_type']) . ' Voucher ' . $v['voucher_no'] . ' - ' . (string)($party[0] ?? '') . (trim((string)$v['note']) !== '' ? ' - ' . trim((string)$v['note']) : ''),
+                $v['entry_date'], (int)$wallet['branch_id']);
+        }
+
         $posted_by = (int)$posted_by;
-        $up = mysqli_prepare($conn, 'UPDATE dc_vouchers SET posted=1, posted_due_id=?, posted_at=NOW(), posted_by=? WHERE id=? AND user_id=?');
-        mysqli_stmt_bind_param($up, 'iiii', $due_id, $posted_by, $id, $user_id);
+        $wallet_save = $wallet_id > 0 ? $wallet_id : null;
+        $up = mysqli_prepare($conn, 'UPDATE dc_vouchers SET posted=1, posted_due_id=?, posted_at=NOW(), posted_by=?, wallet_id=? WHERE id=? AND user_id=?');
+        mysqli_stmt_bind_param($up, 'iiiii', $due_id, $posted_by, $wallet_save, $id, $user_id);
         mysqli_stmt_execute($up);
         mysqli_commit($conn);
         return '';
     } catch (Throwable $e) {
         mysqli_rollback($conn);
-        return $e instanceof RuntimeException ? $e->getMessage() : 'Could not post. Try again.';
+        return ($e instanceof RuntimeException || $e->getMessage() === 'Insufficient Wallet Balance') ? $e->getMessage() : 'Could not post. Try again.';
     }
 }
 
@@ -343,12 +387,25 @@ function dc_voucher_unpost($conn, $user_id, $id, $in_transaction = false)
                 mysqli_query($conn, "DELETE FROM {$table} WHERE id={$due_id} AND user_id={$user_id} LIMIT 1");
             }
         }
-        mysqli_query($conn, "UPDATE dc_vouchers SET posted=0, posted_due_id=NULL, posted_at=NULL, posted_by=0 WHERE id={$id} AND user_id={$user_id}");
+        // The wallet gets back what the post moved (money in comes out again, money out goes back).
+        $wallet_id = (int)($v['wallet_id'] ?? 0);
+        if ((int)$v['posted'] === 1 && $wallet_id > 0) {
+            $money = round((float)$v['amount'], 2);
+            if (dc_voucher_money_in($v['entry_type'])) {
+                $wallet = mysqli_fetch_assoc(mysqli_query($conn, "SELECT balance, wallet_name FROM wallets WHERE id={$wallet_id} AND user_id={$user_id} LIMIT 1 FOR UPDATE"));
+                if ($wallet && (float)$wallet['balance'] + 0.004 < $money) throw new RuntimeException('Not enough balance in ' . $wallet['wallet_name'] . ' to take back BDT ' . number_format($money, 2) . '.');
+                if ($wallet) debit_wallet($conn, $wallet_id, $user_id, $money);
+            } else {
+                credit_wallet($conn, $wallet_id, $user_id, $money);
+            }
+            mysqli_query($conn, "DELETE FROM transactions WHERE user_id={$user_id} AND transaction_type IN ('dc_voucher_in','dc_voucher_out') AND reference_id={$id}");
+        }
+        mysqli_query($conn, "UPDATE dc_vouchers SET posted=0, posted_due_id=NULL, posted_at=NULL, posted_by=0, wallet_id=NULL WHERE id={$id} AND user_id={$user_id}");
         if (!$in_transaction) mysqli_commit($conn);
         return '';
     } catch (Throwable $e) {
         if (!$in_transaction) mysqli_rollback($conn);
-        return $e instanceof RuntimeException ? $e->getMessage() : 'Could not unpost. Try again.';
+        return ($e instanceof RuntimeException || $e->getMessage() === 'Insufficient Wallet Balance') ? $e->getMessage() : 'Could not unpost. Try again.';
     }
 }
 

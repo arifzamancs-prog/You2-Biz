@@ -847,9 +847,8 @@ class="table table-bordered table-striped">
 <th>Date</th>
 <th>Invoice</th>
 <?php if($show_purchase_branch){ ?><th>Branch</th><?php } ?>
-<th>Product</th>
+<th>Products <small class="text-muted font-weight-normal">(Qty × Price = Total)</small></th>
 <th class="text-right">Qty</th>
-<th class="text-right">Price</th>
 <th class="text-right">Total</th>
 
 </tr>
@@ -859,33 +858,49 @@ class="table table-bordered table-striped">
 <tbody>
 
 <?php
+// One row per invoice: all its products in the row (not one row per product with the same invoice no).
 $purchase_total_qty = 0;
 $purchase_total_amount = 0;
+$purchase_invoices = [];
 foreach($purchase_history as $line){
-    $line_qty = (float)$line['quantity'];
-    $purchase_total_qty += $line_qty;
+    $invoice_key = (int)$line['invoice_id'];
+    if(!isset($purchase_invoices[$invoice_key])) $purchase_invoices[$invoice_key] = ['head' => $line, 'lines' => [], 'qty' => 0.0, 'total' => 0.0];
+    $purchase_invoices[$invoice_key]['lines'][] = $line;
+    $purchase_invoices[$invoice_key]['qty'] += (float)$line['quantity'];
+    $purchase_invoices[$invoice_key]['total'] += (float)$line['total_price'];
+    $purchase_total_qty += (float)$line['quantity'];
     $purchase_total_amount += (float)$line['total_price'];
-    $line_product = (string)($line['product_name'] ?? 'Product');
-    if(trim((string)$line['variant_name']) !== ''){
-        $line_product .= ' (' . trim((string)$line['variant_name']) . ')';
-    }
+}
+foreach($purchase_invoices as $purchase_invoice){
+    $head = $purchase_invoice['head'];
 ?>
 
 <tr>
 
-<td data-order="<?= htmlspecialchars((string)$line['invoice_date']); ?>"><?= htmlspecialchars(app_date($line['invoice_date'])); ?></td>
+<td data-order="<?= htmlspecialchars((string)$head['invoice_date']); ?>"><?= htmlspecialchars(app_date($head['invoice_date'])); ?></td>
 <td>
-    <a href="<?= htmlspecialchars(app_path('sales/view_invoice.php?id=' . (int)$line['invoice_id'])); ?>"><?= htmlspecialchars($line['invoice_no']); ?></a>
+    <a href="<?= htmlspecialchars(app_path('sales/view_invoice.php?id=' . (int)$head['invoice_id'])); ?>"><?= htmlspecialchars($head['invoice_no']); ?></a>
+    <?php if(count($purchase_invoice['lines']) > 1){ ?><br><small class="text-muted"><?= count($purchase_invoice['lines']); ?> products</small><?php } ?>
 </td>
-<?php if($show_purchase_branch){ ?><td><?= htmlspecialchars($line['branch_name']); ?></td><?php } ?>
-<td>
-    <?= htmlspecialchars($line_product); ?>
-    <?php if(trim((string)$line['sku']) !== ''){ ?><br><small class="text-muted">Code: <?= htmlspecialchars($line['sku']); ?></small><?php } ?>
-    <?php if($line_qty < 0){ ?><span class="badge badge-warning ml-1">Return</span><?php } ?>
+<?php if($show_purchase_branch){ ?><td><?= htmlspecialchars($head['branch_name']); ?></td><?php } ?>
+<td class="p-0">
+    <table class="table table-sm table-borderless mb-0 purchase-lines">
+    <?php foreach($purchase_invoice['lines'] as $line){
+        $line_qty = (float)$line['quantity'];
+        $line_product = (string)($line['product_name'] ?? 'Product');
+        if(trim((string)$line['variant_name']) !== ''){
+            $line_product .= ' (' . trim((string)$line['variant_name']) . ')';
+        } ?>
+        <tr>
+            <td><?= htmlspecialchars($line_product); ?><?php if(trim((string)$line['sku']) !== ''){ ?> <small class="text-muted">[<?= htmlspecialchars($line['sku']); ?>]</small><?php } ?><?php if($line_qty < 0){ ?> <span class="badge badge-warning">Return</span><?php } ?></td>
+            <td class="text-right text-nowrap text-muted"><?= number_format($line_qty, 0); ?> × <?= number_format((float)$line['unit_price'], 2); ?></td>
+            <td class="text-right text-nowrap" style="width:110px"><?= number_format((float)$line['total_price'], 2); ?></td>
+        </tr>
+    <?php } ?>
+    </table>
 </td>
-<td class="text-right"><?= number_format($line_qty, 0); ?></td>
-<td class="text-right"><?= number_format((float)$line['unit_price'], 2); ?></td>
-<td class="text-right"><?= number_format((float)$line['total_price'], 2); ?></td>
+<td class="text-right"><?= number_format($purchase_invoice['qty'], 0); ?></td>
+<td class="text-right font-weight-bold"><?= number_format($purchase_invoice['total'], 2); ?></td>
 
 </tr>
 
@@ -899,7 +914,6 @@ foreach($purchase_history as $line){
 
 <th colspan="<?= $show_purchase_branch ? 4 : 3; ?>" class="text-right">Total</th>
 <th class="text-right"><?= number_format($purchase_total_qty, 0); ?></th>
-<th></th>
 <th class="text-right"><?= number_format($purchase_total_amount, 2); ?></th>
 
 </tr>
@@ -976,6 +990,7 @@ $remaining_qty = $given_qty - $returned_qty;
 
 <?php
 $page_script = '
+<style>#purchaseHistoryTable .purchase-lines td{border-top:1px dashed #dee2e6;padding:.3rem .6rem}#purchaseHistoryTable .purchase-lines tr:first-child td{border-top:0}#purchaseHistoryTable .purchase-lines{background:transparent}</style>
 <script>
 $(function(){
     if($("#purchaseHistoryTable").length){

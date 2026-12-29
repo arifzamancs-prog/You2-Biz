@@ -237,6 +237,8 @@ require_once '../includes/sidebar.php';
                         'purchase' => 'Purchase',
                         'supplier_payment' => 'Supplier Due Payment',
                         'loan_received' => 'Loan Received',
+                        'dc_voucher_in' => 'DC Voucher In',
+                        'dc_voucher_out' => 'DC Voucher Out',
                         'loan_payment' => 'Loan Repayment',
                         'fixed_asset' => 'Fixed Asset Purchase',
                         'cheque_bounce' => 'Cheque Bounced'
@@ -275,7 +277,8 @@ require_once '../includes/sidebar.php';
                         'purchase_return',
                         'travel_payment',
                         'service_advance',
-                        'loan_received'
+                        'loan_received',
+                        'dc_voucher_in'
                     ];
 
                     $is_income = in_array(

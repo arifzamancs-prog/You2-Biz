@@ -437,7 +437,7 @@ $purchase_total_amount = 0;
 if($show_purchase_history){
     $purchase_stmt = mysqli_prepare(
         $conn,
-        "SELECT i.invoice_no, i.invoice_date,
+        "SELECT i.id AS invoice_id, i.invoice_no, i.invoice_date,
                 COALESCE(NULLIF(b.branch_name, ''), 'Head Office') AS branch_name,
                 p.product_name, p.sku, ii.variant_name, ii.quantity, ii.unit_price, ii.total_price
          FROM invoice_items ii
@@ -685,11 +685,22 @@ th{
                 <td colspan="3" class="text-center muted">No products purchased yet.</td>
             </tr>
         <?php } ?>
-        <?php foreach($purchase_history as $line){ ?>
+        <?php
+        // One row per invoice: its date, no and branch, then each product with Qty × Price = Total.
+        $print_invoices = [];
+        foreach($purchase_history as $line){
+            $print_key = (int)$line['invoice_id'];
+            if(!isset($print_invoices[$print_key])) $print_invoices[$print_key] = ['head' => $line, 'lines' => [], 'qty' => 0.0, 'total' => 0.0];
+            $print_invoices[$print_key]['lines'][] = $line;
+            $print_invoices[$print_key]['qty'] += (float)$line['quantity'];
+            $print_invoices[$print_key]['total'] += (float)$line['total_price'];
+        }
+        foreach($print_invoices as $print_invoice){ $head = $print_invoice['head']; ?>
             <tr>
-                <td><?= htmlspecialchars($line['product_label']); ?><br><span class="muted"><?= htmlspecialchars(app_date($line['invoice_date'])); ?> · <?= htmlspecialchars($line['invoice_no']); ?><?= $show_purchase_branch ? ' · ' . htmlspecialchars($line['branch_name']) : ''; ?></span></td>
-                <td class="text-right"><?= number_format((float)$line['quantity'],0); ?></td>
-                <td class="text-right"><?= number_format((float)$line['total_price'],2); ?></td>
+                <td><strong><?= htmlspecialchars($head['invoice_no']); ?></strong><span class="muted"> · <?= htmlspecialchars(app_date($head['invoice_date'])); ?><?= $show_purchase_branch ? ' · ' . htmlspecialchars($head['branch_name']) : ''; ?></span>
+                    <?php foreach($print_invoice['lines'] as $line){ ?><br>&nbsp;&nbsp;<?= htmlspecialchars($line['product_label']); ?> <span class="muted"><?= number_format((float)$line['quantity'],0); ?> × <?= number_format((float)$line['unit_price'],2); ?> = <?= number_format((float)$line['total_price'],2); ?></span><?php } ?></td>
+                <td class="text-right"><?= number_format($print_invoice['qty'],0); ?></td>
+                <td class="text-right"><?= number_format($print_invoice['total'],2); ?></td>
             </tr>
         <?php } ?>
         <?php if(!empty($purchase_history)){ ?>
@@ -1090,9 +1101,8 @@ foreach($ledger as $row){
 <th>Date</th>
 <th>Invoice</th>
 <?php if($show_purchase_branch){ ?><th>Branch</th><?php } ?>
-<th>Product</th>
+<th>Products <span class="muted" style="font-weight:normal">(Qty × Price = Total)</span></th>
 <th class="text-right">Qty</th>
-<th class="text-right">Price</th>
 <th class="text-right">Total</th>
 
 </tr>
@@ -1105,7 +1115,7 @@ foreach($ledger as $row){
 
 <tr>
 
-<td colspan="<?= $show_purchase_branch ? 7 : 6; ?>" class="text-center muted">
+<td colspan="<?= $show_purchase_branch ? 6 : 5; ?>" class="text-center muted">
 No products purchased yet.
 </td>
 
@@ -1113,20 +1123,33 @@ No products purchased yet.
 
 <?php } ?>
 
-<?php foreach($purchase_history as $line){ ?>
+<?php
+// One row per invoice: each of its products on its own line inside the row.
+$a4_invoices = [];
+foreach($purchase_history as $line){
+    $a4_key = (int)$line['invoice_id'];
+    if(!isset($a4_invoices[$a4_key])) $a4_invoices[$a4_key] = ['head' => $line, 'lines' => [], 'qty' => 0.0, 'total' => 0.0];
+    $a4_invoices[$a4_key]['lines'][] = $line;
+    $a4_invoices[$a4_key]['qty'] += (float)$line['quantity'];
+    $a4_invoices[$a4_key]['total'] += (float)$line['total_price'];
+}
+foreach($a4_invoices as $a4_invoice){ $head = $a4_invoice['head']; ?>
 
 <tr>
 
-<td><?= htmlspecialchars(app_date($line['invoice_date'])); ?></td>
-<td><?= htmlspecialchars($line['invoice_no']); ?></td>
-<?php if($show_purchase_branch){ ?><td><?= htmlspecialchars($line['branch_name']); ?></td><?php } ?>
+<td><?= htmlspecialchars(app_date($head['invoice_date'])); ?></td>
+<td><?= htmlspecialchars($head['invoice_no']); ?></td>
+<?php if($show_purchase_branch){ ?><td><?= htmlspecialchars($head['branch_name']); ?></td><?php } ?>
 <td>
-<?= htmlspecialchars($line['product_label']); ?>
-<?php if(trim((string)$line['sku']) !== ''){ ?><br><span class="muted">Code: <?= htmlspecialchars($line['sku']); ?></span><?php } ?>
+<?php foreach($a4_invoice['lines'] as $line_index => $line){ ?>
+<div style="display:flex;justify-content:space-between;gap:10px;<?= $line_index > 0 ? 'border-top:1px dashed #cbd5e1;margin-top:3px;padding-top:3px;' : ''; ?>">
+<span><?= htmlspecialchars($line['product_label']); ?><?php if(trim((string)$line['sku']) !== ''){ ?> <span class="muted">[<?= htmlspecialchars($line['sku']); ?>]</span><?php } ?></span>
+<span style="white-space:nowrap"><span class="muted"><?= number_format((float)$line['quantity'],0); ?> × <?= number_format((float)$line['unit_price'],2); ?> =</span> <?= number_format((float)$line['total_price'],2); ?></span>
+</div>
+<?php } ?>
 </td>
-<td class="text-right"><?= number_format((float)$line['quantity'],0); ?></td>
-<td class="text-right"><?= number_format((float)$line['unit_price'],2); ?></td>
-<td class="text-right"><?= number_format((float)$line['total_price'],2); ?></td>
+<td class="text-right"><?= number_format($a4_invoice['qty'],0); ?></td>
+<td class="text-right"><strong><?= number_format($a4_invoice['total'],2); ?></strong></td>
 
 </tr>
 
@@ -1138,7 +1161,6 @@ No products purchased yet.
 
 <th colspan="<?= $show_purchase_branch ? 4 : 3; ?>" class="text-right">Total</th>
 <th class="text-right"><?= number_format($purchase_total_qty,0); ?></th>
-<th></th>
 <th class="text-right"><?= number_format($purchase_total_amount,2); ?></th>
 
 </tr>

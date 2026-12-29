@@ -148,3 +148,101 @@ function stock_history_line(array $now, array $moves, $product_id, $variant, $fr
     }
     return ['opening' => $closing - $in + $sold, 'in' => $in, 'sold' => $sold, 'closing' => $closing, 'days' => $days];
 }
+
+/*
+ * One product's stock movements, line by line, in a date range (Product Sales Report → one product:
+ * "Stock movement"): the same sources as stock_history_moves(), so the lines add up to the
+ * day-by-day table. Each row: date, type, ref, details, in, out, sort (oldest first).
+ * $variant null = all variants together. $branch_id 0 = all branches (transfers only move stock).
+ */
+function stock_history_entries($conn, $user_id, $branch_id, $product_id, $variant, $from_date, $to_date)
+{
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $product_id = (int)$product_id;
+    $from = mysqli_real_escape_string($conn, (string)$from_date);
+    $to = mysqli_real_escape_string($conn, (string)$to_date);
+    $variant_sql = static fn($column) => $variant === null ? '' : " AND COALESCE({$column},'')='" . mysqli_real_escape_string($conn, (string)$variant) . "'";
+    $rows = [];
+    $add = static function ($date, $time, $type, $ref, $details, $in, $out, $variant_name) use (&$rows) {
+        $rows[] = ['date' => substr((string)$date, 0, 10), 'time' => (string)$time, 'type' => $type, 'ref' => (string)$ref, 'details' => trim((string)$details), 'in' => (float)$in, 'out' => (float)$out, 'variant' => (string)$variant_name];
+    };
+    $branch_names = [];
+    $res = mysqli_query($conn, "SELECT id, branch_name FROM branches WHERE user_id={$user_id}");
+    while ($res && ($r = mysqli_fetch_row($res))) $branch_names[(int)$r[0]] = (string)$r[1];
+
+    // In: stock batches (purchase, opening stock, transfer in, re-brand in, adjustment …)
+    $batch_branch = $branch_id > 0 ? " AND sb.branch_id={$branch_id}" : " AND sb.source_type<>'distribution'";
+    $res = mysqli_query($conn, "SELECT sb.batch_date, sb.created_at, sb.source_type, sb.source_id, sb.source_no, sb.quantity, sb.variant_name,
+            p.purchase_no, s.supplier_name, d.from_branch_id
+        FROM stock_batches sb
+        LEFT JOIN purchases p ON sb.source_type='purchase' AND p.id=sb.source_id AND p.user_id=sb.user_id
+        LEFT JOIN suppliers s ON s.id=p.supplier_id AND s.user_id=p.user_id
+        LEFT JOIN stock_distributions d ON sb.source_type='distribution' AND d.id=sb.source_id AND d.user_id=sb.user_id
+        WHERE sb.user_id={$user_id} AND sb.product_id={$product_id} AND sb.batch_date BETWEEN '{$from}' AND '{$to}'
+          AND sb.source_type NOT IN ('stock_shortage','sales_refund'){$batch_branch}" . $variant_sql('sb.variant_name'));
+    $labels = ['purchase' => 'Purchase', 'product_opening' => 'Opening Stock', 'opening' => 'Opening Stock', 'migration_opening' => 'Opening Stock', 'distribution' => 'Transfer In', 'rebrand' => 'Re-brand In', 'branch_adjustment' => 'Stock Adjustment'];
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $type = $labels[$r['source_type']] ?? ucwords(str_replace('_', ' ', (string)$r['source_type']));
+        $details = $r['source_type'] === 'purchase' ? (string)($r['supplier_name'] ?? '') : ($r['source_type'] === 'distribution' ? 'From ' . ($branch_names[(int)$r['from_branch_id']] ?? 'another branch') : '');
+        $add($r['batch_date'], $r['created_at'], $type, $r['purchase_no'] ?: $r['source_no'], $details, $r['quantity'], 0, $r['variant_name']);
+    }
+
+    // Out: posted sales invoices (a sales return is its credit note's minus line: back in)
+    $invoice_branch = $branch_id > 0 ? " AND COALESCE(NULLIF(ii.source_branch_id,0), i.branch_id)={$branch_id}" : '';
+    $res = mysqli_query($conn, "SELECT i.invoice_date, i.created_at, i.invoice_no, i.customer_name, i.created_by_type, ii.quantity, ii.variant_name
+        FROM invoice_items ii JOIN invoices i ON i.id=ii.invoice_id
+        WHERE i.user_id={$user_id} AND ii.product_id={$product_id} AND COALESCE(i.accounting_status,'posted')='posted'
+          AND i.invoice_date BETWEEN '{$from}' AND '{$to}'{$invoice_branch}" . $variant_sql('ii.variant_name'));
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $qty = (float)$r['quantity'];
+        if ($qty >= 0) $add($r['invoice_date'], $r['created_at'], 'Sale', $r['invoice_no'], $r['customer_name'], 0, $qty, $r['variant_name']);
+        else $add($r['invoice_date'], $r['created_at'], 'Sales Return', $r['invoice_no'], $r['customer_name'], -$qty, 0, $r['variant_name']);
+    }
+
+    // Out: purchase returns
+    try {
+        $return_branch = $branch_id > 0 ? " AND r.branch_id={$branch_id}" : '';
+        $res = mysqli_query($conn, "SELECT r.return_date, r.return_no, ri.quantity, ri.variant_name, s.supplier_name
+            FROM purchase_return_items ri JOIN purchase_returns r ON r.id=ri.return_id LEFT JOIN suppliers s ON s.id=r.supplier_id AND s.user_id=r.user_id
+            WHERE r.user_id={$user_id} AND ri.product_id={$product_id} AND r.return_date BETWEEN '{$from}' AND '{$to}'{$return_branch}" . $variant_sql('ri.variant_name'));
+        while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['return_date'], '', 'Purchase Return', $r['return_no'], $r['supplier_name'], 0, $r['quantity'], $r['variant_name']);
+    } catch (Throwable $e) {
+    }
+
+    // Out (or in, when negative): My Stock → stock adjustment
+    try {
+        $adjust_branch = $branch_id > 0 ? " AND a.branch_id={$branch_id}" : '';
+        $res = mysqli_query($conn, "SELECT a.created_at, a.id, a.reference_no, ai.quantity, ai.variant_name, a.note
+            FROM branch_stock_adjustment_items ai JOIN branch_stock_adjustments a ON a.id=ai.adjustment_id
+            WHERE a.user_id={$user_id} AND ai.product_id={$product_id} AND a.created_at BETWEEN '{$from} 00:00:00' AND '{$to} 23:59:59'{$adjust_branch}" . $variant_sql('ai.variant_name'));
+        while ($res && ($r = mysqli_fetch_assoc($res))) {
+            $qty = (float)$r['quantity'];
+            $add($r['created_at'], $r['created_at'], 'Stock Adjustment', $r['reference_no'] ?: 'ADJ-' . $r['id'], $r['note'] ?? '', $qty < 0 ? -$qty : 0, $qty > 0 ? $qty : 0, $r['variant_name']);
+        }
+    } catch (Throwable $e) {
+    }
+
+    // Out: Re-brand (turned into another product)
+    try {
+        $rebrand_branch = $branch_id > 0 ? " AND branch_id={$branch_id}" : '';
+        $res = mysqli_query($conn, "SELECT rebrand_date, quantity, from_variant FROM product_rebrands
+            WHERE user_id={$user_id} AND from_product_id={$product_id} AND rebrand_date BETWEEN '{$from}' AND '{$to}'{$rebrand_branch}" . $variant_sql('from_variant'));
+        while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['rebrand_date'], '', 'Re-brand Out', '', '', 0, $r['quantity'], $r['from_variant']);
+    } catch (Throwable $e) {
+    }
+
+    // Out: transfers out of the branch (one branch only)
+    if ($branch_id > 0) {
+        try {
+            $res = mysqli_query($conn, "SELECT created_at, reference_no, quantity, variant_name, to_branch_id, note FROM stock_distributions
+                WHERE user_id={$user_id} AND from_branch_id={$branch_id} AND product_id={$product_id} AND created_at BETWEEN '{$from} 00:00:00' AND '{$to} 23:59:59'" . $variant_sql('variant_name'));
+            while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['created_at'], $r['created_at'], 'Transfer Out', $r['reference_no'], 'To ' . ($branch_names[(int)$r['to_branch_id']] ?? 'another branch'), 0, $r['quantity'], $r['variant_name']);
+        } catch (Throwable $e) {
+        }
+    }
+
+    // Oldest first; on one day stock coming in comes before stock going out.
+    usort($rows, static fn($a, $b) => [$a['date'], $a['in'] > 0 ? 0 : 1, $a['time']] <=> [$b['date'], $b['in'] > 0 ? 0 : 1, $b['time']]);
+    return $rows;
+}

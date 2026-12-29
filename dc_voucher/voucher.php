@@ -60,7 +60,7 @@ $color = $is_in ? '#15803d' : '#c2410c';
 <main class="voucher">
 <header class="head"><div><div class="company"><?= $h($company['name'] ?? 'Company'); ?></div><div class="muted"><?= nl2br($h($company['address'] ?? '')); ?><br><?= $h($company['phone'] ?? ''); ?><?= !empty($company['phone']) && !empty($company['email']) ? ' · ' : ''; ?><?= $h($company['email'] ?? ''); ?></div></div>
 <div><div class="title"><?= $h($title); ?></div><div class="muted" style="text-align:right;margin-top:8px">Voucher No: <?= $h($v['voucher_no']); ?><br>Date: <?= $h(app_date($v['entry_date'])); ?></div>
-<?php if (!empty($v['posted_live'])) { ?><div style="text-align:right"><span class="posted">Posted to ledger</span></div><?php } ?></div></header>
+<?php if (!empty($v['posted_live'])) { ?><div style="text-align:right"><span class="posted">Posted to ledger</span><?php if (trim((string)($v['wallet_name'] ?? '')) !== '') { ?><div class="muted" style="margin-top:4px"><?= dc_voucher_money_in($type) ? 'Received to' : 'Paid from'; ?>: <?= $h($v['wallet_name']); ?></div><?php } ?></div><?php } ?></div></header>
 <section class="grid">
     <div class="box"><div class="label"><?= $h($text[1]); ?></div><div class="value"><?= $h($v['name'] ?? '-'); ?><span class="side"><?= $h($side); ?></span></div>
         <div class="muted"><?php if (trim((string)$v['code']) !== '') { ?>ID: <?= $h($v['code']); ?><br><?php } ?><?php if (trim((string)$v['phone']) !== '') { ?>Phone: <?= $h($v['phone']); ?><br><?php } ?><?= nl2br($h($v['address'] ?? '')); ?></div></div>

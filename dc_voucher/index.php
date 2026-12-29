@@ -76,7 +76,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $new_id = (int)mysqli_insert_id($conn);
         $extra = ['saved' => $new_id];
         if (!empty($_POST['post_now'])) {
-            $post_error = dc_voucher_post($conn, $user_id, $new_id, $login_id);
+            $post_error = dc_voucher_post($conn, $user_id, $new_id, $login_id, (int)($_POST['wallet_id'] ?? 0));
             if ($post_error !== '') $extra['error'] = 'Saved, but not posted: ' . $post_error;
         }
         header('Location: index.php?' . http_build_query($extra));
@@ -85,7 +85,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $id = (int)($_POST['id'] ?? 0);
     if ($action === 'post_voucher') {
-        $error = dc_voucher_post($conn, $user_id, $id, $login_id);
+        $error = dc_voucher_post($conn, $user_id, $id, $login_id, (int)($_POST['wallet_id'] ?? 0));
         header('Location: ' . $back($error === '' ? ['posted' => $id] : ['error' => $error]));
         exit;
     }
@@ -138,6 +138,15 @@ $keep_fields = static function () use ($filters, $h) {
     $html = '';
     foreach ($filters as $k => $v) if ((string)$v !== '') $html .= '<input type="hidden" name="f_' . $k . '" value="' . $h($v) . '">';
     return $html;
+};
+
+// The wallet box (shown when posting): the company's wallets with their balance; "Ledger only" moves no money.
+$wallet_list = dc_voucher_wallets($conn, $user_id);
+$wallet_options = static function () use ($wallet_list, $h) {
+    $html = '';
+    $multi = count(array_unique(array_map(fn($w) => (int)$w['branch_id'], $wallet_list))) > 1;
+    foreach ($wallet_list as $w) $html .= '<option value="' . (int)$w['id'] . '">' . $h($w['wallet_name'] . ($multi && trim((string)$w['branch_name']) !== '' ? ' — ' . $w['branch_name'] : '') . ' (' . number_format((float)$w['balance'], 2) . ')') . '</option>';
+    return $html . '<option value="0">Ledger only (no wallet)</option>';
 };
 
 require_once '../includes/header.php';
@@ -214,9 +223,14 @@ require_once '../includes/sidebar.php';
                         </div>
                         <div class="col-md-8 form-group mb-md-0 d-flex align-items-end">
                             <div class="custom-control custom-checkbox dc-post-check">
-                                <input type="checkbox" class="custom-control-input" id="dc-post-now" name="post_now" value="1">
+                                <input type="checkbox" class="custom-control-input dc-post-now" id="dc-post-now" name="post_now" value="1">
                                 <label class="custom-control-label" for="dc-post-now">Post to the customer / <?= $h(strtolower($vendor_word)); ?> ledger now</label>
                             </div>
+                        </div>
+                        <?php // Posting now: the wallet the money goes through (Credit / Receive in, Debit / Pay out). ?>
+                        <div class="col-md-8 form-group dc-wallet-box" style="display:none">
+                            <label>Wallet <small class="text-muted dc-wallet-hint"></small></label>
+                            <select name="wallet_id" class="form-control" disabled><?= $wallet_options(); ?></select>
                         </div>
                         <div class="col-md-4 form-group mb-0 d-flex align-items-end">
                             <button type="submit" class="btn btn-danger btn-block"><i class="fas fa-save mr-1"></i>Save Voucher</button>
@@ -259,9 +273,14 @@ require_once '../includes/sidebar.php';
                         </div>
                         <div class="col-md-8 form-group mb-md-0 d-flex align-items-end">
                             <div class="custom-control custom-checkbox dc-post-check">
-                                <input type="checkbox" class="custom-control-input" id="dr-post-now" name="post_now" value="1">
+                                <input type="checkbox" class="custom-control-input dc-post-now" id="dr-post-now" name="post_now" value="1">
                                 <label class="custom-control-label" for="dr-post-now">Post to the customer / <?= $h(strtolower($vendor_word)); ?> ledger now</label>
                             </div>
+                        </div>
+                        <?php // Posting now: the wallet the money goes through (Credit / Receive in, Debit / Pay out). ?>
+                        <div class="col-md-8 form-group dc-wallet-box" style="display:none">
+                            <label>Wallet <small class="text-muted dc-wallet-hint"></small></label>
+                            <select name="wallet_id" class="form-control" disabled><?= $wallet_options(); ?></select>
                         </div>
                         <div class="col-md-4 form-group mb-0 d-flex align-items-end">
                             <button type="submit" class="btn btn-success btn-block"><i class="fas fa-save mr-1"></i>Save Return</button>
@@ -311,14 +330,14 @@ require_once '../includes/sidebar.php';
                         <td><a href="ledger.php?party=<?= $h($row['party_type'] . '-' . (int)$row['party_id']); ?>" title="Voucher ledger"><strong><?= $h($row['name'] ?? '-'); ?></strong></a><span class="dc-side<?= $is_vendor ? ' dc-side-vendor' : ''; ?>"><?= $is_vendor ? $h($vendor_word) : 'Customer'; ?></span><?php if (trim((string)$row['phone']) !== '') { ?><br><small class="text-muted">Phone: <?= $h($row['phone']); ?></small><?php } ?></td>
                         <td><span class="dc-b <?= $type_badge[$type] ?? 'dc-b-debit'; ?>"><?= $h(dc_voucher_type_label($type)); ?></span></td>
                         <td class="text-right text-nowrap font-weight-bold <?= dc_voucher_sign($type) > 0 ? 'text-danger' : 'text-success'; ?>"><?= $h(dc_voucher_money($row['amount'])); ?></td>
-                        <td class="text-nowrap"><?= $live ? '<a href="' . $h(dc_voucher_ledger_url($row['party_type'], (int)$row['party_id'])) . '" class="dc-posted" title="Open the main ledger"><i class="fas fa-check mr-1"></i>Posted</a>' : '<span class="dc-draft">Not posted</span>'; ?></td>
+                        <td class="text-nowrap"><?= $live ? '<a href="' . $h(dc_voucher_ledger_url($row['party_type'], (int)$row['party_id'])) . '" class="dc-posted" title="Open the main ledger"><i class="fas fa-check mr-1"></i>Posted</a>' . (trim((string)($row['wallet_name'] ?? '')) !== '' ? '<br><small class="text-muted"><i class="fas fa-wallet mr-1"></i>' . $h($row['wallet_name']) . '</small>' : '') : '<span class="dc-draft">Not posted</span>'; ?></td>
                         <td><?= $h($row['note']); ?></td>
                         <td class="text-nowrap">
                             <a href="voucher.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-info btn-sm" title="Print voucher"><i class="fas fa-print"></i></a>
                             <?php if ($live) { ?>
                             <form method="post" class="d-inline" onsubmit="return confirm('Take <?= $h($row['voucher_no']); ?> out of the main ledger?');"><input type="hidden" name="csrf" value="<?= $h($csrf); ?>"><input type="hidden" name="action" value="unpost_voucher"><input type="hidden" name="id" value="<?= (int)$row['id']; ?>"><?= $keep_fields(); ?><button class="btn btn-outline-warning btn-sm" title="Unpost: take it out of the main ledger">Unpost</button></form>
                             <?php } else { ?>
-                            <form method="post" class="d-inline" onsubmit="return confirm('Post <?= $h($row['voucher_no']); ?> to the main ledger of <?= $h(addslashes((string)$row['name'])); ?>?');"><input type="hidden" name="csrf" value="<?= $h($csrf); ?>"><input type="hidden" name="action" value="post_voucher"><input type="hidden" name="id" value="<?= (int)$row['id']; ?>"><?= $keep_fields(); ?><button class="btn btn-primary btn-sm" title="Post to the main ledger">Post</button></form>
+                            <button type="button" class="btn btn-primary btn-sm dc-post-open" data-id="<?= (int)$row['id']; ?>" data-no="<?= $h($row['voucher_no']); ?>" data-name="<?= $h($row['name']); ?>" data-amount="<?= $h(dc_voucher_money($row['amount'])); ?>" data-in="<?= dc_voucher_money_in($type) ? 1 : 0; ?>" title="Post to the main ledger">Post</button>
                             <?php } ?>
                             <form method="post" class="d-inline" onsubmit="return confirm('Delete this voucher (<?= $h($row['voucher_no']); ?>)?<?= $live ? ' It is also taken out of the main ledger.' : ''; ?>');"><input type="hidden" name="csrf" value="<?= $h($csrf); ?>"><input type="hidden" name="action" value="delete_voucher"><input type="hidden" name="id" value="<?= (int)$row['id']; ?>"><?= $keep_fields(); ?><button class="btn btn-danger btn-sm" title="Delete"><i class="fas fa-trash"></i></button></form>
                         </td>
@@ -337,6 +356,22 @@ require_once '../includes/sidebar.php';
 </div>
 
 </div></section>
+
+<?php // Post (from the history): the voucher goes into the main ledger, and the money through the wallet picked here. ?>
+<div class="modal fade" id="dc-post-modal" tabindex="-1"><div class="modal-dialog"><div class="modal-content">
+    <form method="post" autocomplete="off">
+        <input type="hidden" name="csrf" value="<?= $h($csrf); ?>">
+        <input type="hidden" name="action" value="post_voucher">
+        <input type="hidden" name="id" id="dc-post-id">
+        <?= $keep_fields(); ?>
+        <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-check-circle mr-1"></i>Post <span id="dc-post-no"></span></h5><button type="button" class="close" data-dismiss="modal">&times;</button></div>
+        <div class="modal-body">
+            <p class="mb-2">Post to the main ledger of <strong id="dc-post-name"></strong>: BDT <strong id="dc-post-amount"></strong>.</p>
+            <div class="form-group mb-0"><label class="mb-1">Wallet <small class="text-muted" id="dc-post-hint"></small></label><select name="wallet_id" class="form-control"><?= $wallet_options(); ?></select></div>
+        </div>
+        <div class="modal-footer py-2"><button type="button" class="btn btn-light" data-dismiss="modal">Cancel</button><button type="submit" class="btn btn-primary"><i class="fas fa-check mr-1"></i>Post</button></div>
+    </form>
+</div></div></div>
 
 <?php
 $page_script = ($page_script ?? '') . '<script>
@@ -408,6 +443,24 @@ $page_script = ($page_script ?? '') . '<script>
         if (this.value && rPart.val() !== this.value) rPart.val(this.value).trigger("change");
     });
     rPart.on("change", returnSummary);
+
+    // "Post … now" ticked: the wallet box shows (the money goes in for Credit / Receive, out for Debit / Pay).
+    function walletHint(form) {
+        var type = $(form).find("[name=entry_type]").val(), into = type === "credit" || type === "receive";
+        $(form).find(".dc-wallet-hint").text(into ? "(money comes in)" : "(money goes out)");
+    }
+    $(".dc-post-now").on("change", function () {
+        var form = this.form, box = $(form).find(".dc-wallet-box");
+        box.toggle(this.checked).find("select").prop("disabled", !this.checked);
+        walletHint(form);
+    });
+    $("#dc-form, #dr-form").on("change", "[name=entry_type]", function () { walletHint(this.form); });
+    $(".dc-post-open").on("click", function () {
+        var b = $(this);
+        $("#dc-post-id").val(b.data("id")); $("#dc-post-no").text(b.data("no")); $("#dc-post-name").text(b.data("name")); $("#dc-post-amount").text(b.data("amount"));
+        $("#dc-post-hint").text(String(b.data("in")) === "1" ? "(money comes in)" : "(money goes out)");
+        $("#dc-post-modal").modal("show");
+    });
 
     // History filter: Type, Party, Posted and the dates filter at once.
     $(".dc-filter").on("change", "select, input[type=date]", function () { this.form.submit(); });

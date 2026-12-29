@@ -35,7 +35,22 @@ $h = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 // One product's own sale report (Action → Details): its invoices in the same date range.
 $detail_product_id = (int)($_GET['product_id'] ?? 0);
 $detail_variant = isset($_GET['variant']) ? trim((string)$_GET['variant']) : null;
-$detail_params = $detail_product_id > 0 ? ['product_id' => $detail_product_id] + ($detail_variant !== null ? ['variant' => $detail_variant] : []) : [];
+// Branch: the one picked on the Products list (?branch_id, Admin; anyone for the branch they work in),
+// else the branch the user works in. Its stock, sales and stock movements are shown.
+$report_branch = (int)selected_branch_id($conn, false);
+$branch_params = [];
+$asked_branch = (int)($_GET['branch_id'] ?? 0);
+if($asked_branch > 0 && (is_admin_user() || $asked_branch === $report_branch)){
+    $asked_row = mysqli_fetch_row(mysqli_query($conn, 'SELECT id FROM branches WHERE id=' . $asked_branch . ' AND user_id=' . (int)($_SESSION['user_id'] ?? 0) . ' LIMIT 1'));
+    if($asked_row){ $report_branch = $asked_branch; $branch_params = ['branch_id' => $asked_branch]; }
+}
+$report_branch_name = '';
+if($report_branch > 0){
+    $branch_name_row = mysqli_fetch_row(mysqli_query($conn, 'SELECT branch_name FROM branches WHERE id=' . $report_branch . ' LIMIT 1'));
+    $report_branch_name = (string)($branch_name_row[0] ?? '');
+}
+$report_branch_sql = static fn($alias) => $report_branch > 0 ? ' AND ' . $alias . '.branch_id=' . $report_branch : '';
+$detail_params = $branch_params + ($detail_product_id > 0 ? ['product_id' => $detail_product_id] + ($detail_variant !== null ? ['variant' => $detail_variant] : []) : []);
 $link = static fn($f, $t) => '?' . http_build_query(['from_date' => $f, 'to_date' => $t] + $detail_params);
 
 $sql = "SELECT
@@ -52,7 +67,7 @@ $sql = "SELECT
             ON p.id = ii.product_id
             AND p.user_id = i.user_id
         WHERE i.user_id=?
-        AND COALESCE(i.accounting_status,'posted')='posted'" . branch_scope_sql($conn, 'i');
+        AND COALESCE(i.accounting_status,'posted')='posted'" . $report_branch_sql('i');
 
 if($from_date !== '' && $to_date !== ''){
     $sql .= " AND i.invoice_date BETWEEN ? AND ?";
@@ -95,7 +110,7 @@ while($row = mysqli_fetch_assoc($result)){
 
 // Stock of each product line: Opening (start of the range), Stock In (net: purchases, returns,
 // transfers), Sold and Closing (end of the range), in the branch the report shows (stock_history_helper.php).
-$history_branch = (int)selected_branch_id($conn, false);
+$history_branch = $report_branch;
 $history_ids = array_map(fn($r) => (int)$r['product_id'], $items);
 if((int)($_GET['product_id'] ?? 0) > 0) $history_ids[] = (int)$_GET['product_id'];
 $history_now = stock_history_now($conn, $user_id, $history_branch, $history_ids);
@@ -125,7 +140,7 @@ if($detail_product){
     $detail_sql = "SELECT i.id AS invoice_id, i.invoice_no, i.invoice_date, i.customer_name, ii.variant_name, ii.quantity, ii.unit_price, ii.total_price
         FROM invoice_items ii
         INNER JOIN invoices i ON i.id = ii.invoice_id
-        WHERE i.user_id=? AND ii.product_id=? AND COALESCE(i.accounting_status,'posted')='posted'" . branch_scope_sql($conn, 'i') . "
+        WHERE i.user_id=? AND ii.product_id=? AND COALESCE(i.accounting_status,'posted')='posted'" . $report_branch_sql('i') . "
         AND i.invoice_date BETWEEN ? AND ?" . ($detail_variant !== null ? " AND COALESCE(ii.variant_name,'')=?" : '') . "
         ORDER BY i.invoice_date DESC, i.id DESC";
     $detail_stmt = mysqli_prepare($conn, $detail_sql);
@@ -171,7 +186,7 @@ if($detail_product){
 }
 $stock_qty_text = fn($qty) => rtrim(rtrim(number_format((float)$qty, 2, '.', ','), '0'), '.');
 $detail_title = $detail_product ? product_display_name($detail_product['product_name'], (string)$detail_variant) : '';
-$report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Product Sales Report';
+$report_title = ($detail_product ? 'Product Sales Report: ' . $detail_title : 'Product Sales Report') . ($report_branch_name !== '' ? ' — ' . $report_branch_name : '');
 
 ?>
 
@@ -201,7 +216,7 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
             if ($quick_active) $quick_found = true; ?>
             <a class="btn btn-sm <?= $quick_active ? 'btn-secondary active' : 'btn-outline-secondary' ?>" href="<?= $h($link($quick_from, $quick_to) . (strpos($link($quick_from, $quick_to), '?') === false ? '?' : '&') . 'range=' . rawurlencode($quick_label)) ?>"><?= $h($quick_label) ?></a>
         <?php } ?>
-            <button type="button" onclick="posReportPrint({tables: '.psr-days, #example1'})" class="btn btn-sm btn-info ml-auto"><i class="fas fa-print mr-1"></i>Print</button>
+            <button type="button" onclick="posReportPrint({tables: '.psr-days, .psr-moves, #example1'})" class="btn btn-sm btn-info ml-auto"><i class="fas fa-print mr-1"></i>Print</button>
         </div>
         </div></div>
 
@@ -234,7 +249,7 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
 
                 </h3>
                 <?php if($detail_product){ ?>
-                <a href="<?= $h('?' . http_build_query(['from_date' => $from_date, 'to_date' => $to_date])); ?>" class="btn btn-secondary btn-sm ml-auto"><i class="fas fa-arrow-left mr-1"></i>All Products</a>
+                <a href="<?= $h('?' . http_build_query(['from_date' => $from_date, 'to_date' => $to_date] + $branch_params)); ?>" class="btn btn-secondary btn-sm ml-auto"><i class="fas fa-arrow-left mr-1"></i>All Products</a>
                 <?php } ?>
 
             </div>
@@ -252,7 +267,7 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
                 </div>
                 <?php // Day by day: what was sold each day and what was left after it. ?>
                 <?php $detail_has_variants = array_filter(array_keys($history_now[$detail_product_id] ?? []), fn($v) => (string)$v !== ''); $detail_history = stock_history_line($history_now, $history_moves, $detail_product_id, $detail_variant === '' && $detail_has_variants ? null : $detail_variant, $from_date, $to_date); ?>
-                <h6 class="font-weight-bold mb-2"><i class="fas fa-calendar-day mr-1 text-primary"></i>Day by day stock<?= $history_branch > 0 ? ' — ' . $h(current_branch_label($conn)) : ''; ?></h6>
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-calendar-day mr-1 text-primary"></i>Day by day stock<?= $report_branch_name !== '' ? ' — ' . $h($report_branch_name) : ''; ?></h6>
                 <table class="table table-bordered table-sm mb-4 psr-days">
                     <thead class="thead-light"><tr><th>Date</th><th class="text-right">Stock Before</th><th class="text-right" title="Purchases, sales returns and transfers in, less purchase returns and transfers out">Stock In</th><th class="text-right">Sold</th><th class="text-right">Stock After</th></tr></thead>
                     <tbody>
@@ -270,6 +285,28 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
                     <?php if($detail_history['days']){ ?>
                     <tfoot><tr><th>Total</th><th class="text-right"><?= $h($qty_text($detail_history['opening'])); ?></th><th class="text-right"><?= $h($qty_text($detail_history['in'])); ?></th><th class="text-right"><?= $h($qty_text($detail_history['sold'])); ?></th><th class="text-right"><?= $h($qty_text($detail_history['closing'])); ?></th></tr></tfoot>
                     <?php } ?>
+                </table>
+                <?php // Stock movement: every line that took stock in or out (sale, return, purchase, transfer, adjustment …), oldest first, with the stock after it. ?>
+                <?php $detail_moves = stock_history_entries($conn, $user_id, $history_branch, $detail_product_id, $detail_variant === '' && $detail_has_variants ? null : $detail_variant, $from_date, $to_date); $move_show_variant = $detail_variant === null || ($detail_variant === '' && $detail_has_variants); $move_balance = $detail_history['opening']; $move_in = $move_out = 0.0; ?>
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-exchange-alt mr-1 text-primary"></i>Stock movement<?= $report_branch_name !== '' ? ' — ' . $h($report_branch_name) : ''; ?> <small class="text-muted font-weight-normal">(how the stock came in and went out)</small></h6>
+                <table class="table table-bordered table-sm mb-4 psr-moves" data-table-tools="">
+                    <thead class="thead-light"><tr><th>Date</th><th>Type</th><th>Ref No</th><th>Details</th><?php if($move_show_variant){ ?><th>Variant</th><?php } ?><th class="text-right">In</th><th class="text-right">Out</th><th class="text-right">Stock</th></tr></thead>
+                    <tbody>
+                    <tr class="table-light"><td><?= $h(app_date($from_date)); ?></td><td colspan="<?= $move_show_variant ? 6 : 5; ?>"><strong>Opening stock</strong></td><td class="text-right font-weight-bold"><?= $h($qty_text($move_balance)); ?></td></tr>
+                    <?php foreach($detail_moves as $move){ $move_balance += $move['in'] - $move['out']; $move_in += $move['in']; $move_out += $move['out']; ?>
+                    <tr>
+                        <td class="text-nowrap"><?= $h(app_date($move['date'])); ?></td>
+                        <td class="text-nowrap"><span class="badge <?= $move['in'] > 0 ? 'badge-success' : 'badge-danger'; ?>"><?= $h($move['type']); ?></span></td>
+                        <td class="text-nowrap"><?= $h($move['ref']); ?></td>
+                        <td><?= $h($move['details']); ?></td>
+                        <?php if($move_show_variant){ ?><td><?= $h($move['variant'] !== '' ? $move['variant'] : '-'); ?></td><?php } ?>
+                        <td class="text-right text-success"><?= $move['in'] > 0 ? $h($qty_text($move['in'])) : '<span class="text-muted">-</span>'; ?></td>
+                        <td class="text-right text-danger"><?= $move['out'] > 0 ? $h($qty_text($move['out'])) : '<span class="text-muted">-</span>'; ?></td>
+                        <td class="text-right font-weight-bold<?= $move_balance < 0 ? ' text-danger' : ''; ?>"><?= $h($qty_text($move_balance)); ?></td>
+                    </tr>
+                    <?php } if(!$detail_moves){ ?><tr><td colspan="<?= $move_show_variant ? 8 : 7; ?>" class="text-center text-muted">No stock came in or went out in the selected date range.</td></tr><?php } ?>
+                    </tbody>
+                    <tfoot><tr><th colspan="<?= $move_show_variant ? 5 : 4; ?>" class="text-right">Total / Closing stock</th><th class="text-right text-success"><?= $h($qty_text($move_in)); ?></th><th class="text-right text-danger"><?= $h($qty_text($move_out)); ?></th><th class="text-right"><?= $h($qty_text($move_balance)); ?></th></tr></tfoot>
                 </table>
                 <h6 class="font-weight-bold mb-2"><i class="fas fa-file-invoice mr-1 text-primary"></i>Invoices</h6>
                 <table id="example1" class="table table-bordered table-striped">
@@ -370,7 +407,7 @@ $report_title = $detail_product ? 'Product Sales Report: ' . $detail_title : 'Pr
                         </td>
 
                         <td class="report-action-column">
-                            <a class="btn btn-info btn-xs" href="<?= $h('?' . http_build_query(['from_date' => $from_date, 'to_date' => $to_date, 'product_id' => (int)$row['product_id'], 'variant' => (string)($row['variant_name'] ?? '')])); ?>"><i class="fas fa-chart-line mr-1"></i>Sales Report</a>
+                            <a class="btn btn-info btn-xs" href="<?= $h('?' . http_build_query($branch_params + ['from_date' => $from_date, 'to_date' => $to_date, 'product_id' => (int)$row['product_id'], 'variant' => (string)($row['variant_name'] ?? '')])); ?>"><i class="fas fa-chart-line mr-1"></i>Sales Report</a>
                         </td>
 
                     </tr>

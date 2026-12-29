@@ -120,6 +120,8 @@ function dashboard_resolve_transaction_type_label($conn, $transaction, $user_id)
         'profit_cash_in' => 'Wallet Cash In',
         'loan_received' => 'Loan Received',
         'loan_payment' => 'Loan Repayment',
+        'dc_voucher_in' => 'DC Voucher In',
+        'dc_voucher_out' => 'DC Voucher Out',
         'fixed_asset' => 'Fixed Asset Purchase',
         'staff_payment' => 'Staff Payment',
     ];
@@ -1827,7 +1829,8 @@ function dashboard_card_html($card)
                         'invoice_income',
                         'travel_payment',
                         'service_advance',
-                        'loan_received'
+                        'loan_received',
+                        'dc_voucher_in'
                     ];
 
                     $type_label =
