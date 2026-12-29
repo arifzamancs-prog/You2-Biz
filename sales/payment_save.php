@@ -85,11 +85,8 @@ try{
     if($payment_mode === 'customer'){
         $customer_id = (int)($_POST['customer_id'] ?? 0);
 
-        // A Partner Shop is received from on its Partner Ledger (Receive from Partner) only.
+        // A Partner Shop may be received from here too: the receipt counts on its Partner Ledger.
         $receiving_partner = partner_shop_for_contact($conn, $user_id, 'customer', $customer_id);
-        if($receiving_partner && $receiving_partner['id'] !== $return_partner_id){
-            throw new Exception(partner_shop_payment_message($receiving_partner, 'customer'));
-        }
 
         $sql = "SELECT id, customer_name
                 FROM customers
@@ -374,11 +371,6 @@ try{
 
         if(!$invoice){
             throw new Exception("Invoice Not Found");
-        }
-
-        // A Partner Shop's invoice is received on its Partner Ledger.
-        if(($invoice_partner = partner_shop_for_contact($conn, $user_id, 'customer', (int)$invoice['customer_id'])) && $invoice_partner['id'] !== $return_partner_id){
-            throw new Exception(partner_shop_payment_message($invoice_partner, 'customer'));
         }
 
         if($amount > (float)$invoice['due_amount']){

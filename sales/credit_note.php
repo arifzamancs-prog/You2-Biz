@@ -80,6 +80,28 @@ function credit_note_products(array $lines)
     return $products;
 }
 
+// History → Del: the return is undone and removed (stock, wallet and dues back as they were).
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete_return') {
+    $back = 'credit_note.php' . ((int)($_POST['customer_id'] ?? 0) > 0 ? '?customer_id=' . (int)$_POST['customer_id'] : '');
+    if (!hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) {
+        $_SESSION['credit_note_error'] = 'The page expired. Please try again.';
+        header('Location: ' . $back);
+        exit;
+    }
+    $conn->begin_transaction();
+    try {
+        $deleted_no = sales_return_delete($conn, $cid, (int)($_POST['refund_id'] ?? 0));
+        $conn->commit();
+        $_SESSION['credit_note_flash'] = 'Credit note ' . $deleted_no . ' deleted: its stock, money and dues are back as before.';
+    } catch (Throwable $e) {
+        $conn->rollback();
+        if (!($e instanceof RuntimeException)) error_log($e->getMessage());
+        $_SESSION['credit_note_error'] = $e instanceof RuntimeException ? $e->getMessage() : 'The credit note could not be deleted. Nothing was changed.';
+    }
+    header('Location: ' . $back);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $customer_id = (int)($_POST['customer_id'] ?? 0);
     $back = 'credit_note.php?customer_id=' . $customer_id;
@@ -195,7 +217,15 @@ $history = sales_refund_query(
     [$cid]
 )->get_result()->fetch_all(MYSQLI_ASSOC);
 $error = (string)($_SESSION['credit_note_error'] ?? '');
-unset($_SESSION['credit_note_error']);
+$flash = (string)($_SESSION['credit_note_flash'] ?? '');
+unset($_SESSION['credit_note_error'], $_SESSION['credit_note_flash']);
+// Edit / Del of each history row: allowed, or the reason why not (shown on the greyed button).
+foreach ($history as &$history_row) {
+    $full = sales_return_get($conn, $cid, (int)$history_row['id']);
+    $history_row['edit_block'] = sales_return_edit_block_reason($conn, $cid, $full);
+    $history_row['delete_block'] = sales_return_delete_block_reason($conn, $cid, $full);
+}
+unset($history_row);
 
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
@@ -209,10 +239,12 @@ require_once '../includes/sidebar.php';
 #cn-history-card > .card-header{display:flex;align-items:center}
 #cn-history-card > .card-header > .tt-filter{margin-left:auto}
 #cn-history td,#cn-history th{vertical-align:middle}
+#cn-history .cn-actions .btn{min-width:26px}
 </style>
 <section class="content"><div class="container-fluid">
 
 <?php if ($error !== '') { ?><div class="alert alert-danger"><?= $h($error); ?></div><?php } ?>
+<?php if ($flash !== '') { ?><div class="alert alert-success"><i class="fas fa-check-circle mr-1"></i><?= $h($flash); ?></div><?php } ?>
 
 <div class="card card-outline card-danger">
     <div class="card-header"><h3 class="card-title"><i class="fas fa-file-invoice mr-2"></i>Credit Note <small class="text-muted">(customer returns products they bought)</small></h3>
@@ -285,7 +317,15 @@ require_once '../includes/sidebar.php';
                     <td class="text-right"><?= number_format((float)$row['amount'], 2); ?><?= (float)$row['amount'] > 0 && !empty($row['wallet_name']) ? '<br><span class="cn-meta">' . $h($row['wallet_name']) . '</span>' : ''; ?></td>
                     <td class="text-right"><?= number_format((float)$row['advance_amount'], 2); ?></td>
                     <td><?= $h($row['reason'] ?? ''); ?></td>
-                    <td class="text-nowrap"><a href="sales_return_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-xs"><i class="fas fa-print mr-1"></i>Print</a></td>
+                    <td class="text-nowrap cn-actions">
+                        <a href="sales_return_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-xs" title="Print"><i class="fas fa-print"></i></a>
+                        <?php // PDF: the credit note exactly as it prints, saved as a file (assets/js/invoice_pdf.js). ?>
+                        <a href="sales_return_print.php?id=<?= (int)$row['id']; ?>" class="btn btn-primary btn-xs invoice-pdf" data-name="<?= $h($row['credit_no'] ?: ('Credit-Note-' . $row['id'])); ?>" title="Download PDF"><i class="fas fa-download"></i></a>
+                        <?php if ($row['edit_block'] === '') { ?><a href="sales_return_create.php?edit=<?= (int)$row['id']; ?>" class="btn btn-warning btn-xs" title="Edit"><i class="fas fa-edit"></i></a>
+                        <?php } else { ?><span class="d-inline-block" tabindex="0" title="<?= $h($row['edit_block']); ?>"><button type="button" class="btn btn-warning btn-xs" disabled style="pointer-events:none"><i class="fas fa-edit"></i></button></span><?php } ?>
+                        <?php if ($row['delete_block'] === '') { ?><form method="post" class="d-inline" onsubmit="return confirm('Delete credit note <?= $h(addslashes((string)($row['credit_no'] ?: ('#' . $row['id'])))); ?>? Its stock goes out again and the money / advance is taken back.');"><input type="hidden" name="csrf" value="<?= $h($csrf); ?>"><input type="hidden" name="action" value="delete_return"><input type="hidden" name="refund_id" value="<?= (int)$row['id']; ?>"><input type="hidden" name="customer_id" value="<?= (int)$customer_id; ?>"><button class="btn btn-danger btn-xs" title="Delete"><i class="fas fa-trash"></i></button></form>
+                        <?php } else { ?><span class="d-inline-block" tabindex="0" title="<?= $h($row['delete_block']); ?>"><button type="button" class="btn btn-danger btn-xs" disabled style="pointer-events:none"><i class="fas fa-trash"></i></button></span><?php } ?>
+                    </td>
                 </tr>
             <?php } ?>
             </tbody>
@@ -366,4 +406,7 @@ $page_script = ($page_script ?? '') . '<script>
     });
 })(jQuery);
 </script>';
+$invoice_pdf_v = static fn($file) => app_path($file) . '?v=' . (int)@filemtime(dirname(__DIR__) . '/' . $file);
+$page_script .= '<script>window.INVOICE_PDF=' . json_encode(['libs' => [$invoice_pdf_v('assets/vendor/html2canvas.min.js'), $invoice_pdf_v('assets/vendor/jspdf.umd.min.js')]], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
+    . '<script src="' . htmlspecialchars($invoice_pdf_v('assets/js/invoice_pdf.js')) . '"></script>';
 require_once '../includes/footer.php';

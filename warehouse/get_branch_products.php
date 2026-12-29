@@ -26,7 +26,7 @@ $sql = "SELECT p.id, p.product_name, p.sku, sb.variant_name,
        FROM invoice_items ii
        INNER JOIN invoices i ON i.id=ii.invoice_id
       WHERE i.user_id=p.user_id AND i.branch_id={$branch_id}
-        AND i.accounting_status='pending' AND ii.product_id=p.id AND COALESCE(ii.variant_name,'')=COALESCE(sb.variant_name,'') AND ii.quantity>0) AS reserved
+        AND i.accounting_status='pending' AND ii.product_id=p.id AND BINARY COALESCE(ii.variant_name,'')=BINARY COALESCE(sb.variant_name,'') AND ii.quantity>0) AS reserved
     FROM products p
     INNER JOIN product_categories c ON c.id=p.category_id
     INNER JOIN stock_batches sb ON sb.user_id=p.user_id AND sb.product_id=p.id AND sb.branch_id={$branch_id} AND sb.remaining_quantity>0

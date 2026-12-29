@@ -80,6 +80,20 @@ $opening_round_trip_location = (!$product_fifo_editable && is_admin_user() && !i
 $opening_stock_editable = $product_fifo_editable || $opening_round_trip_location > 0;
 $product_has_transactions = product_has_transactions($conn, $id, $user_id);
 $product_variant_names = product_variant_names($conn, $id, $user_id);
+// Multi Branch: while the opening stock can still be changed, its branch can be changed too (as on
+// Add Product; none = Main Warehouse). Shown picked: the branch the opening stock is in now.
+$opening_branches = [];
+$opening_current_branch = 0;
+if($product_fifo_editable && ($_SESSION['company_type'] ?? '') !== 'Restaurant & Cafe'){
+    require_once '../includes/multi_branch_helper.php';
+    if(company_multi_branch_enabled($conn, (int)$user_id)){
+        $opening_branch_res = mysqli_query($conn, 'SELECT id, branch_name FROM branches WHERE user_id=' . (int)$user_id . " AND status='active' ORDER BY branch_name='Main Warehouse' DESC, is_head_office DESC, branch_name");
+        while($opening_branch_res && ($opening_branch_row = mysqli_fetch_assoc($opening_branch_res))) $opening_branches[(int)$opening_branch_row['id']] = (string)$opening_branch_row['branch_name'];
+        $opening_now = mysqli_fetch_row(mysqli_query($conn, "SELECT branch_id FROM stock_batches WHERE user_id=" . (int)$user_id . " AND product_id=" . (int)$id . " AND source_type='product_opening' AND source_id=" . (int)$id . " ORDER BY id LIMIT 1"));
+        $opening_current_branch = (int)($opening_now[0] ?? 0);
+        if(isset($opening_branches[$opening_current_branch]) && strcasecmp(trim($opening_branches[$opening_current_branch]), 'Main Warehouse') === 0) $opening_current_branch = 0;
+    }
+}
 $product_variant_opening = [];
 $variant_opening_stmt = mysqli_prepare($conn, "SELECT variant_name, COALESCE(SUM(" . ($opening_round_trip_location ? 'quantity' : 'remaining_quantity') . "),0) AS quantity FROM stock_batches WHERE user_id=? AND product_id=? AND source_type='product_opening' AND source_id=? GROUP BY variant_name");
 if($variant_opening_stmt){
@@ -155,6 +169,14 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     $variant_opening = [];
     if($opening_stock_editable){
         foreach($category_variants as $variant){ $variant_opening[$variant] = max(0, (int)($variant_quantities[$variant] ?? 0)); }
+    }
+    // Where the opening stock goes: Restaurant & Cafe its branch; Multi Branch the branch chosen
+    // (none = Main Warehouse); otherwise the usual place.
+    if(($_SESSION['company_type'] ?? '') === 'Restaurant & Cafe'){
+        $opening_batch_branch = selected_branch_id($conn, true);
+    }else{
+        $opening_branch_id = (int)($_POST['opening_branch_id'] ?? 0);
+        $opening_batch_branch = isset($opening_branches[$opening_branch_id]) ? $opening_branch_id : null;
     }
     $opening_stock  = $opening_stock_editable
         ? (empty($category_variants) ? (int)($_POST['current_stock'] ?? 0) : array_sum($variant_opening))
@@ -264,7 +286,7 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
             if($serial_reentry){
                 product_serial_remove_source($conn, $user_id, 'opening', $id, $id);
                 foreach($opening_serials as $serial_variant => $serial_list){
-                    product_serial_add($conn, $user_id, $id, $serial_variant, $serial_list, stock_purchase_location_id($conn, (int)$user_id), 'opening', $id);
+                    product_serial_add($conn, $user_id, $id, $serial_variant, $serial_list, $opening_batch_branch !== null ? $opening_batch_branch : stock_purchase_location_id($conn, (int)$user_id), 'opening', $id);
                 }
             }elseif($serial_on && isset($_POST['serial_fix']) && is_array($_POST['serial_fix'])){
                 // Stock already moved: in-stock serials can be corrected, sold ones stay fixed.
@@ -288,11 +310,11 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
             foreach($variant_opening as $variant => $variant_qty){
                 mysqli_stmt_bind_param($variant_stmt, 'iis', $user_id, $id, $variant);
                 $stock_saved = mysqli_stmt_execute($variant_stmt) && $stock_saved;
-                $stock_saved = fifo_inventory_create_batch($conn, $user_id, $id, $variant_qty, $purchase_price, 'product_opening', $id, 'OPEN-' . $id, date('Y-m-d'), ($_SESSION['company_type'] ?? '') === 'Restaurant & Cafe' ? selected_branch_id($conn, true) : null, $variant) && $stock_saved;
+                $stock_saved = fifo_inventory_create_batch($conn, $user_id, $id, $variant_qty, $purchase_price, 'product_opening', $id, 'OPEN-' . $id, date('Y-m-d'), $opening_batch_branch, $variant) && $stock_saved;
             }
             mysqli_stmt_close($variant_stmt);
         }elseif($stock_saved){
-            $stock_saved = fifo_inventory_create_batch($conn, $user_id, $id, $opening_stock, $purchase_price, 'product_opening', $id, 'OPEN-' . $id, date('Y-m-d'), ($_SESSION['company_type'] ?? '') === 'Restaurant & Cafe' ? selected_branch_id($conn, true) : null);
+            $stock_saved = fifo_inventory_create_batch($conn, $user_id, $id, $opening_stock, $purchase_price, 'product_opening', $id, 'OPEN-' . $id, date('Y-m-d'), $opening_batch_branch);
         }
     }elseif($stock_saved && $opening_round_trip_location && $is_stock_product){
         $stock_saved = fifo_inventory_reset_round_trip_opening($conn, $user_id, $id, $opening_round_trip_location, empty($category_variants) ? ['' => $opening_stock] : $variant_opening, $purchase_price);
@@ -508,8 +530,18 @@ require_once '../includes/sidebar.php';
 
                 <div class="col-md-4">
                     <div class="form-group">
-                        <label>Opening Stock</label>
-                        <input type="number" step="1" min="0" name="current_stock" class="form-control" value="<?= (int)($product['opening_stock_quantity'] ?? $product['current_stock']); ?>" <?= !$opening_stock_editable ? 'readonly' : '' ?>>
+                        <label>Opening Stock<?php if($opening_branches){ ?> <small class="text-muted font-weight-normal">· Branch (optional)</small><?php } ?></label>
+                        <?php if($opening_branches){ ?><div class="d-flex" style="gap:6px"><?php } ?>
+                        <input type="number" step="1" min="0" name="current_stock" class="form-control" <?= $opening_branches ? 'style="flex:0 0 38%;max-width:38%"' : '' ?> value="<?= (int)($product['opening_stock_quantity'] ?? $product['current_stock']); ?>" <?= !$opening_stock_editable ? 'readonly' : '' ?>>
+                        <?php if($opening_branches){ // Multi Branch: where the opening stock is (none = Main Warehouse). ?>
+                        <select name="opening_branch_id" class="form-control" title="Branch for the opening stock. Not chosen: Main Warehouse.">
+                            <option value="">Main Warehouse (default)</option>
+                            <?php foreach($opening_branches as $opening_branch_option_id => $opening_branch_option_name){ if(strcasecmp(trim($opening_branch_option_name), 'Main Warehouse') === 0) continue; ?>
+                            <option value="<?= $opening_branch_option_id ?>"<?= $opening_current_branch === $opening_branch_option_id ? ' selected' : '' ?>><?= htmlspecialchars($opening_branch_option_name, ENT_QUOTES, 'UTF-8') ?></option>
+                            <?php } ?>
+                        </select>
+                        </div>
+                        <?php } ?>
                     </div>
                 </div>
 

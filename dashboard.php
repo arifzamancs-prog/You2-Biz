@@ -296,8 +296,7 @@ $total_expense = dashboard_value(
 
 $customer_due = customer_due_report_total($conn, $user_id);
 
-// Partner Shop purchases are settled on the Partner Ledger, not on Vendor Payment (whose list
-// leaves them out), so the Vendor Due card leaves them out too.
+// Partner Shop purchases are ordinary vendor dues (paid from Vendor Payment or the Partner Ledger).
 require_once __DIR__ . '/includes/partner_shop_flag_helper.php';
 $partner_supplier_scope = partner_shop_exclude_sql($conn, (int)$user_id, 'supplier_id', 'supplier');
 $supplier_due = dashboard_value(

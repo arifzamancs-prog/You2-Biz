@@ -32,11 +32,11 @@ function partner_shop_enabled($conn, $user_id)
 
 
 /*
- * Partner Shop trade lives on its Partner Ledger: the Given invoices, Brought purchases and the
- * payments that settle them are made and seen there. The ordinary lists (Invoice List, Purchase
- * List, Customer / Vendor Due Payment) leave the partner out, and their due payment pages send
- * it to its ledger, so a partner is never paid or received twice from two places. Reports,
- * stock and the Balance Sheet still count everything. With Partner Shop off nothing changes.
+ * Partner Shop trade is ordinary trade: its Given invoices are sales invoices of its customer
+ * record and its Brought purchases are purchases of its vendor record, so they show in the
+ * Invoice List, Purchase List and the Customer / Vendor Due Payment pages like any other.
+ * A payment made there counts on the Partner Ledger (which reads the same payments), and a
+ * payment made on the Partner Ledger clears the invoices / purchases oldest first.
  */
 
 // Ids of the active partners' customer ($side 'customer') or vendor ('supplier') records.
@@ -58,11 +58,10 @@ function partner_shop_contact_ids($conn, $user_id, $side)
     return $cache[$key] = $ids;
 }
 
-// SQL condition that leaves the partners out of a list: ' AND column NOT IN (...)', or ''.
+// Lists no longer leave the partners out (see above): kept so the callers need no change.
 function partner_shop_exclude_sql($conn, $user_id, $column, $side)
 {
-    $ids = partner_shop_contact_ids($conn, $user_id, $side);
-    return $ids ? ' AND ' . $column . ' NOT IN (' . implode(',', $ids) . ')' : '';
+    return '';
 }
 
 // The partner a customer / vendor record belongs to: ['id' => ..., 'name' => ...], or null.
@@ -82,13 +81,9 @@ function partner_shop_payment_message(array $partner, $side)
     return $partner['name'] . ' is a Partner Shop: ' . ($side === 'supplier' ? 'pay it' : 'receive from it') . ' from its Partner Ledger.';
 }
 
-// A due payment page opened for a partner goes to the partner's ledger instead.
+// Due payment pages take a partner like any customer / vendor now: nothing to redirect.
 function partner_shop_redirect_to_ledger($conn, $user_id, $side, $contact_id)
 {
-    $partner = partner_shop_for_contact($conn, $user_id, $side, $contact_id);
-    if (!$partner) return;
-    header('Location: ' . app_path('sales/partner_ledger.php') . '?id=' . $partner['id'] . '&error=' . rawurlencode(partner_shop_payment_message($partner, $side)));
-    exit;
 }
 
 
@@ -164,7 +159,7 @@ function partner_shop_choice_note_script($select_selector, $note_id, $what)
         if (!name) { note.style.display = "none"; note.innerHTML = ""; return; }
         note.innerHTML = "";
         var icon = document.createElement("i"); icon.className = "fas fa-handshake mr-1"; note.appendChild(icon);
-        note.appendChild(document.createTextNode(name + " is a Partner Shop: this ' . $what . ' goes to its Partner Ledger. "));
+        note.appendChild(document.createTextNode(name + " is a Partner Shop: this ' . $what . ' also shows on its Partner Ledger. "));
         var link = document.createElement("a"); link.href = option.getAttribute("data-partner-url"); link.target = "_blank"; link.className = "font-weight-bold"; link.textContent = "Open Ledger"; note.appendChild(link);
         note.style.display = "";
     }

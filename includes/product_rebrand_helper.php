@@ -86,7 +86,7 @@ function product_rebrand_products($conn, $company_id)
 {
     $company_id = (int)$company_id;
     $rows = [];
-    $res = mysqli_query($conn, "SELECT p.id, p.product_name, p.sku FROM products p INNER JOIN product_categories c ON c.id=p.category_id
+    $res = mysqli_query($conn, "SELECT p.id, p.product_name, p.sku, COALESCE(p.sub_category,'') AS brand FROM products p INNER JOIN product_categories c ON c.id=p.category_id
         WHERE p.user_id={$company_id} AND p.status='active' AND c.category_type='stock_product' ORDER BY p.product_name ASC, p.id ASC");
     while ($res && ($row = mysqli_fetch_assoc($res))) $rows[] = $row;
     return $rows;

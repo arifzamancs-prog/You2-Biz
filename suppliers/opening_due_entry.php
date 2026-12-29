@@ -46,108 +46,108 @@ while ($all_vendors && ($vendor_row = mysqli_fetch_assoc($all_vendors))) {
     ];
 }
 usort($vendor_dues, fn($a, $b) => [$b['balance'] > 0.009, $b['last_id'], $a['supplier_name']] <=> [$a['balance'] > 0.009, $a['last_id'], $b['supplier_name']]);
-// A Partner Shop's vendor is paid from its Partner Ledger (both sides together), not the popup.
-$partner_of_vendor = [];
-$partner_table = mysqli_query($conn, "SHOW TABLES LIKE 'partner_shops'");
-if ($partner_table && mysqli_num_rows($partner_table) > 0) {
-    $partner_rows = mysqli_query($conn, "SELECT id, supplier_id FROM partner_shops WHERE user_id={$user_id} AND status='active' AND supplier_id > 0");
-    while ($partner_rows && ($partner_row = mysqli_fetch_assoc($partner_rows))) $partner_of_vendor[(int)$partner_row['supplier_id']] = (int)$partner_row['id'];
-}
-
 $h = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
 $money = static function ($value) { $value = round((float)$value, 2); return number_format($value, abs($value - round($value)) < 0.005 ? 0 : 2); };
 $vendor_word = supplier_display_text('Supplier');
 ?>
 
-<?php // No page title: the sidebar shows which page this is, and the space goes to the form. ?>
+<?php
+// Laid out like Debit/Credit Voucher: Previous Due (red) and Previous Advance (green) side by side,
+// the list below with its totals in the header.
+$vendor_options = '';
+while ($vendor = mysqli_fetch_assoc($vendors)) {
+    $vs = $vendor_summary[(int)$vendor['id']] ?? ['total' => 0, 'paid' => 0, 'balance' => 0];
+    $vendor_options .= '<option value="' . (int)$vendor['id'] . '" data-total="' . ($vs['total'] + 0) . '" data-paid="' . ($vs['paid'] + 0) . '" data-balance="' . ($vs['balance'] + 0) . '">'
+        . $h($vendor['supplier_name'] . (trim((string)$vendor['phone']) !== '' ? ' (Ph. ' . $vendor['phone'] . ')' : '')) . '</option>';
+}
+$sum_due = 0.0; $sum_advance = 0.0;
+foreach ($vendor_dues as $r) { if ($r['balance'] > 0) $sum_due += $r['balance']; else $sum_advance += -$r['balance']; }
+$vendor_lower = strtolower($vendor_word);
+?>
+<style>
+.od-form .form-group{margin-bottom:.6rem}.od-form label{margin-bottom:.15rem;font-size:.88rem}
+.od-form-card{border-top:3px solid #dc3545}.od-form-card.od-adv{border-top-color:#28a745}
+.od-form-card .card-header{padding:.55rem 1rem}.od-form-card .card-title{font-size:1.05rem;font-weight:600}
+.od-party-sum{font-size:.84rem}
+.od-sep{color:#adb5bd;margin:0 .45rem}
+#vendor-due-list td,#vendor-due-list th{vertical-align:middle}
+#vendor-due-list .vendor-due-pay,#vendor-due-list .vendor-advance-receive{min-width:66px}
+</style>
 <section class="content">
     <div class="container-fluid">
 
-        <?php if (isset($_GET['success'])) { ?><div class="alert alert-success">Previous due / advance entry saved successfully.</div><?php // Shows once: a reload does not bring it back. ?><script>if (window.history.replaceState) history.replaceState(null, '', 'opening_due_entry.php' + location.hash);</script><?php } ?>
-        <?php if (isset($_GET['received'])) { ?><div class="alert alert-success">Advance received.<?php if ((int)$_GET['received'] > 0) { ?> <a href="print_advance_receipt.php?id=<?= (int)$_GET['received']; ?>" target="_blank" class="btn btn-sm btn-light ml-2" style="color:#155724;text-decoration:none"><i class="fas fa-print"></i> Print Receipt</a><?php } ?></div><script>if (window.history.replaceState) history.replaceState(null, '', 'opening_due_entry.php' + location.hash);</script><?php } ?>
-        <?php if (isset($_GET['paid'])) { ?><div class="alert alert-success">Payment saved.<?php if ((int)$_GET['paid'] > 0) { ?> <a href="print_payment_voucher.php?id=<?= (int)$_GET['paid']; ?>" target="_blank" class="btn btn-sm btn-light ml-2" style="color:#155724;text-decoration:none"><i class="fas fa-print"></i> Print Voucher</a><?php } ?></div><?php // Shows once: a reload does not bring it back. ?><script>if (window.history.replaceState) history.replaceState(null, '', 'opening_due_entry.php' + location.hash);</script><?php } ?>
+        <?php if (isset($_GET['success'])) { ?><div class="alert alert-success"><i class="fas fa-check-circle mr-1"></i>Previous due / advance entry saved successfully.</div><?php // Shows once: a reload does not bring it back. ?><script>if (window.history.replaceState) history.replaceState(null, '', 'opening_due_entry.php' + location.hash);</script><?php } ?>
+        <?php if (isset($_GET['received'])) { ?><div class="alert alert-success"><i class="fas fa-check-circle mr-1"></i>Advance received.<?php if ((int)$_GET['received'] > 0) { ?> <a href="print_advance_receipt.php?id=<?= (int)$_GET['received']; ?>" target="_blank" class="btn btn-sm btn-light ml-2" style="color:#155724;text-decoration:none"><i class="fas fa-print"></i> Print Receipt</a><?php } ?></div><script>if (window.history.replaceState) history.replaceState(null, '', 'opening_due_entry.php' + location.hash);</script><?php } ?>
+        <?php if (isset($_GET['paid'])) { ?><div class="alert alert-success"><i class="fas fa-check-circle mr-1"></i>Payment saved.<?php if ((int)$_GET['paid'] > 0) { ?> <a href="print_payment_voucher.php?id=<?= (int)$_GET['paid']; ?>" target="_blank" class="btn btn-sm btn-light ml-2" style="color:#155724;text-decoration:none"><i class="fas fa-print"></i> Print Voucher</a><?php } ?></div><script>if (window.history.replaceState) history.replaceState(null, '', 'opening_due_entry.php' + location.hash);</script><?php } ?>
         <?php if (!empty($_SESSION['vendor_due_error'])) { ?><div class="alert alert-danger"><?= $h($_SESSION['vendor_due_error']); ?></div><?php unset($_SESSION['vendor_due_error']); } ?>
 
+        <div class="d-flex align-items-center flex-wrap mb-2">
+            <h4 class="mb-0"><i class="fas fa-user-clock mr-2"></i><?= $h($vendor_word); ?> Previous Due / Advance</h4>
+            <small class="text-muted ml-3">What you owed a <?= $h($vendor_lower); ?> (Due) or had paid them in advance before. It goes into the <?= $h($vendor_lower); ?>'s ledger.</small>
+        </div>
+
         <div class="row">
-            <div class="col-md-5 col-lg-4 col-xl-3">
-                <?php // Short form: tighter spacing and a 2-line note. ?>
-                <style>.od-form .form-group{margin-bottom:.55rem}.od-form label{margin-bottom:.15rem}#vendor-due-list .vendor-due-pay,#vendor-due-list .vendor-advance-receive,#vendor-due-list a[title^="Partner Shop"]{min-width:66px}</style>
-                <div class="card">
-                    <div class="card-header py-2"><h3 class="card-title">Add Previous Entry</h3></div>
-                    <div class="card-body py-2">
-                        <form method="post" action="opening_due_save.php" class="od-form">
-                            <div class="form-group">
-                                <label for="vendor-due-supplier"><?= $h($vendor_word); ?></label>
-                                <select name="supplier_id" id="vendor-due-supplier" class="form-control supplier-select" required>
-                                    <option value="">Select <?= $h($vendor_word); ?></option>
-                                    <?php while ($vendor = mysqli_fetch_assoc($vendors)) { ?>
-                                        <?php $vs = $vendor_summary[(int)$vendor['id']] ?? ['total' => 0, 'paid' => 0, 'balance' => 0]; ?>
-                                        <option value="<?= (int)$vendor['id']; ?>" data-total="<?= $vs['total'] + 0; ?>" data-paid="<?= $vs['paid'] + 0; ?>" data-due="<?= max($vs['balance'], 0) + 0; ?>" data-advance="<?= max(-$vs['balance'], 0) + 0; ?>"><?= $h($vendor['supplier_name'] . (trim((string)$vendor['phone']) !== '' ? ' (Ph. ' . $vendor['phone'] . ')' : '')); ?></option>
-                                    <?php } ?>
-                                </select>
+            <?php foreach (['due', 'advance'] as $od_type) { $is_due = $od_type === 'due'; ?>
+            <div class="col-xl-6 d-flex">
+                <div class="card od-form-card <?= $is_due ? '' : 'od-adv'; ?> flex-fill">
+                    <div class="card-header"><h3 class="card-title"><?php if ($is_due) { ?><i class="fas fa-file-invoice-dollar text-danger mr-2"></i>Previous Due <small class="text-muted">(you owe the <?= $h($vendor_lower); ?>)</small><?php } else { ?><i class="fas fa-hand-holding-usd text-success mr-2"></i>Previous Advance <small class="text-muted">(you paid the <?= $h($vendor_lower); ?> before)</small><?php } ?></h3></div>
+                    <div class="card-body od-form">
+                        <form method="post" action="opening_due_save.php" autocomplete="off">
+                            <input type="hidden" name="entry_type" value="<?= $od_type; ?>">
+                            <div class="row">
+                                <div class="col-md-8 form-group">
+                                    <label><?= $h($vendor_word); ?> <span class="text-danger">*</span></label>
+                                    <select name="supplier_id" class="form-control supplier-select" data-sum="#od-sum-<?= $od_type; ?>" required><option value=""></option><?= $vendor_options; ?></select>
+                                    <div class="od-party-sum mt-1" id="od-sum-<?= $od_type; ?>" style="display:none"></div>
+                                </div>
+                                <div class="col-md-4 form-group">
+                                    <label>Amount <span class="text-danger">*</span></label>
+                                    <input type="number" step="0.01" min="0.01" name="amount" class="form-control" placeholder="0.00" required>
+                                </div>
+                                <div class="col-md-4 form-group mb-md-0">
+                                    <label>Date <span class="text-danger">*</span></label>
+                                    <input type="date" name="entry_date" value="<?= $h(date('Y-m-d')); ?>" class="form-control" required>
+                                </div>
+                                <div class="col-md-4 form-group mb-md-0">
+                                    <label>Note</label>
+                                    <input type="text" name="notes" class="form-control" maxlength="500" placeholder="Optional">
+                                </div>
+                                <div class="col-md-4 form-group mb-0 d-flex align-items-end">
+                                    <button type="submit" class="btn <?= $is_due ? 'btn-danger' : 'btn-success'; ?> btn-block"><i class="fas fa-save mr-1"></i><?= $is_due ? 'Save Due' : 'Save Advance'; ?></button>
+                                </div>
                             </div>
-                            <div id="vd-vendor-summary" class="d-none mb-2">
-                                <table class="table table-sm table-bordered mb-0 small text-center">
-                                    <thead class="thead-light"><tr><th>Total Due</th><th>Paid</th><th>Due</th><th>Advance</th></tr></thead>
-                                    <tbody><tr><td data-k="total"></td><td data-k="paid"></td><td data-k="due" class="text-danger font-weight-bold"></td><td data-k="advance" class="text-success font-weight-bold"></td></tr></tbody>
-                                </table>
-                            </div>
-                            <?php // Due: the company owes the vendor; Advance: the company paid over (the vendor owes it back). ?>
-                            <div class="form-group">
-                                <label for="vendor-due-type">Type</label>
-                                <select name="entry_type" id="vendor-due-type" class="form-control">
-                                    <option value="due">Due</option>
-                                    <option value="advance">Advance</option>
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label for="vendor-due-amount">Amount</label>
-                                <input type="number" step="0.01" min="0.01" name="amount" id="vendor-due-amount" class="form-control" required>
-                            </div>
-                            <div class="form-group">
-                                <label for="vendor-due-date">Entry Date</label>
-                                <input type="date" name="entry_date" id="vendor-due-date" value="<?= $h(date('Y-m-d')); ?>" class="form-control" required>
-                            </div>
-                            <div class="form-group">
-                                <label for="vendor-due-notes">Notes</label>
-                                <textarea name="notes" id="vendor-due-notes" class="form-control" rows="2" placeholder="Optional note"></textarea>
-                            </div>
-                            <button type="submit" class="btn btn-primary">Save Previous Due</button>
                         </form>
                     </div>
                 </div>
             </div>
+            <?php } ?>
+        </div>
 
-            <?php // Beside the form at any zoom: the column shrinks (the table scrolls inside) instead of dropping below. ?>
-            <div class="col-md col-lg" style="min-width:0">
-                <div class="card">
-                    <div class="card-header d-flex align-items-center">
-                        <h3 class="card-title"><?= $h($vendor_word); ?> Due/Advance List</h3>
-                        <a href="<?= $h(app_path('reports/vendor_due_report.php')); ?>" class="btn btn-outline-primary btn-sm ml-auto" title="Every previous due entry">More <i class="fas fa-angle-double-right ml-1"></i></a>
-                    </div>
-                    <div class="card-body">
-                        <div class="table-responsive">
-                        <table id="vendor-due-list" class="table table-bordered table-striped mb-0">
-                            <?php // Vendor narrower; the money columns a little wider. Due: we pay (Pay); Advance: the vendor gives it back (Receive). ?>
-                            <thead><tr><th style="width:1%">SL No.</th><th style="width:30%"><?= $h($vendor_word); ?></th><th style="width:13%">Total Due</th><th style="width:13%">Paid</th><th style="width:13%">Due</th><th style="width:13%">Advance</th><th>Action</th></tr></thead>
-                            <tbody>
-                            <?php $row_sl = 0; foreach ($vendor_dues as $row) { $row_sl++; $row_due = max($row['balance'], 0); $row_partner = $partner_of_vendor[$row['supplier_id']] ?? 0; ?>
-                                <tr>
-                                    <td><?= $row_sl; ?></td>
-                                    <td><strong><?= $h($row['supplier_name']); ?></strong><?php if (trim($row['phone']) !== '') { ?>, <span class="text-muted">Phone: <?= $h($row['phone']); ?></span><?php } ?></td>
-                                    <td><?= $h($money($row['total'])); ?></td>
-                                    <td><?= $h($money($row['paid'])); ?></td>
-                                    <td><?php if ($row_due > 0.009) { ?><strong class="text-danger"><?= $h($money($row_due)); ?></strong><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
-                                    <td><?php if ($row['balance'] < -0.009) { ?><strong class="text-success" title="Advance: the <?= $h(strtolower($vendor_word)); ?> is to give this back"><?= $h($money(abs($row['balance']))); ?></strong><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
-                                    <td class="text-nowrap"><?php if ($row_due > 0.009 && $row_partner > 0) { ?><a href="<?= $h(app_path('sales/partner_ledger.php?id=' . $row_partner)); ?>" class="btn btn-primary btn-sm" title="Partner Shop: pay from its Partner Ledger">Pay</a><?php } elseif ($row_due > 0.009) { ?><a href="opening_due_pay.php?supplier_id=<?= (int)$row['supplier_id']; ?>" class="btn btn-primary btn-sm vendor-due-pay" data-supplier="<?= (int)$row['supplier_id']; ?>" title="Pay">Pay</a><?php } elseif ($row['balance'] < -0.009 && $row_partner <= 0) { // Advance: the vendor gives it back (Money Receipt). ?><a href="advance_receive.php?supplier_id=<?= (int)$row['supplier_id']; ?>&amp;modal=1" class="btn btn-warning btn-sm vendor-advance-receive" data-supplier="<?= (int)$row['supplier_id']; ?>" title="Receive the advance back">Receive</a><?php } elseif ($row['total'] > 0) { ?><span class="badge badge-success">Paid</span><?php } ?>
-                                        <a href="supplier_ledger.php?id=<?= (int)$row['supplier_id']; ?>" class="btn btn-success btn-sm" title="<?= $h($vendor_word); ?> ledger">Ledger</a></td>
-                                </tr>
-                            <?php } ?>
-                            <?php if (!$vendor_dues) { ?><tr><td colspan="7" class="text-center text-muted">Nothing due to <?= $h(strtolower($vendor_word)); ?>s.</td></tr><?php } ?>
-                            </tbody>
-                        </table>
-                        </div>
-                    </div>
+        <div class="card">
+            <div class="card-header"><h3 class="card-title"><i class="fas fa-list mr-2"></i><?= $h($vendor_word); ?> Due/Advance List
+                <span class="od-sep">||</span>Due: <strong class="text-danger"><?= $h($money($sum_due)); ?></strong>
+                <span class="od-sep">||</span>Advance: <strong class="text-success"><?= $h($money($sum_advance)); ?></strong></h3>
+                <div class="card-tools"><a href="<?= $h(app_path('reports/vendor_due_report.php')); ?>" class="btn btn-secondary btn-sm" title="Every previous due entry"><i class="fas fa-list-alt mr-1"></i>More</a></div></div>
+            <div class="card-body">
+                <div class="table-responsive">
+                <table id="vendor-due-list" class="table table-bordered table-striped table-sm mb-0">
+                    <thead><tr><th style="width:1%">SL No.</th><th style="width:30%"><?= $h($vendor_word); ?></th><th style="width:13%" class="text-right">Total Due</th><th style="width:13%" class="text-right">Paid</th><th style="width:13%" class="text-right">Due</th><th style="width:13%" class="text-right">Advance</th><th>Action</th></tr></thead>
+                    <tbody>
+                    <?php $row_sl = 0; foreach ($vendor_dues as $row) { $row_sl++; $row_due = max($row['balance'], 0); ?>
+                        <tr>
+                            <td><?= $row_sl; ?></td>
+                            <td><strong><?= $h($row['supplier_name']); ?></strong><?php if (trim($row['phone']) !== '') { ?>, <span class="text-muted">Phone: <?= $h($row['phone']); ?></span><?php } ?></td>
+                            <td class="text-right"><?= $h($money($row['total'])); ?></td>
+                            <td class="text-right"><?= $h($money($row['paid'])); ?></td>
+                            <td class="text-right"><?php if ($row_due > 0.009) { ?><strong class="text-danger"><?= $h($money($row_due)); ?></strong><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
+                            <td class="text-right"><?php if ($row['balance'] < -0.009) { ?><strong class="text-success" title="Advance: the <?= $h($vendor_lower); ?> is to give this back"><?= $h($money(abs($row['balance']))); ?></strong><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
+                            <td class="text-nowrap"><?php if ($row_due > 0.009) { ?><a href="opening_due_pay.php?supplier_id=<?= (int)$row['supplier_id']; ?>" class="btn btn-primary btn-sm vendor-due-pay" data-supplier="<?= (int)$row['supplier_id']; ?>" title="Pay">Pay</a><?php } elseif ($row['balance'] < -0.009) { // Advance: the vendor gives it back (Money Receipt). ?><a href="advance_receive.php?supplier_id=<?= (int)$row['supplier_id']; ?>&amp;modal=1" class="btn btn-warning btn-sm vendor-advance-receive" data-supplier="<?= (int)$row['supplier_id']; ?>" title="Receive the advance back">Receive</a><?php } ?>
+                                <a href="supplier_ledger.php?id=<?= (int)$row['supplier_id']; ?>" class="btn btn-success btn-sm" title="<?= $h($vendor_word); ?> ledger"><i class="fas fa-book mr-1"></i>Ledger</a></td>
+                        </tr>
+                    <?php } ?>
+                    <?php if (!$vendor_dues) { ?><tr><td colspan="7" class="text-center text-muted">Nothing due to <?= $h($vendor_lower); ?>s.</td></tr><?php } ?>
+                    </tbody>
+                </table>
                 </div>
             </div>
         </div>
@@ -176,16 +176,16 @@ $(function(){
         $('#vendor-due-list').DataTable({order: [], pageLength: 10, autoWidth: false, columnDefs: [{targets: -1, orderable: false, searchable: false}]});
     }
     if ($.fn.select2) $('.supplier-select').select2({theme: 'bootstrap4', width: '100%', placeholder: 'Select <?= $h($vendor_word); ?>', allowClear: true});
-
-    // The picked vendor's Total Due, Paid, Due and Advance (none shows as "-").
+    // The picked vendor's figures under the box, like Debit/Credit Voucher's Main ledger line.
+    var odMoney = function(v){ return (Math.abs(parseFloat(v) || 0)).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); };
     $('.supplier-select').on('change', function(){
-        var option = $(this).find('option:selected'), box = $('#vd-vendor-summary');
-        if (!this.value) { box.addClass('d-none'); return; }
-        box.find('[data-k]').each(function(){
-            var k = $(this).data('k'), v = parseFloat(option.data(k)) || 0;
-            $(this).text((k === 'due' || k === 'advance') && v <= 0.004 ? '-' : v.toLocaleString(undefined, {maximumFractionDigits: 2}));
-        });
-        box.removeClass('d-none');
+        var option = $(this).find('option:selected'), box = $($(this).data('sum'));
+        if (!this.value) { box.hide().empty(); return; }
+        var balance = parseFloat(option.data('balance')) || 0, state;
+        if (balance > 0.004) state = '<span class="text-danger font-weight-bold">Due: ' + odMoney(balance) + '</span>';
+        else if (balance < -0.004) state = '<span class="text-success font-weight-bold">Advance: ' + odMoney(balance) + '</span>';
+        else state = '<span class="text-muted font-weight-bold">Settled (0.00)</span>';
+        box.html('<span class="text-muted">Total Due: ' + odMoney(option.data('total')) + ' · Paid: ' + odMoney(option.data('paid')) + ' · </span>' + state).show();
     });
 
     var payModal = $('#vendor-due-pay-modal'), payBody = $('#vendor-due-pay-body');

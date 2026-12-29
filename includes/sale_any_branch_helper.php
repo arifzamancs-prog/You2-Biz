@@ -204,14 +204,35 @@ function sale_any_branch_script($table_selector, $own_branch_id)
         load(row);
     });
     $(document).on("change", tableSelector + " .product-variant", function(){ load($(this).closest("tr")); });
-    // A new (copied) line starts without the earlier line's choice.
-    $(document).on("click", "#addRow, #add-edit-row, .add-row", function(){
-        setTimeout(function(){
-            $(tableSelector + " tbody tr").each(function(){
-                const row = $(this);
-                if(!row.find("select.product").val()){ row.find(".any-branch-list").empty(); row.find("input.any-branch-source").val(""); }
+    // A new line is a copy of an earlier one: its copied branch radios share the earlier line's
+    // radio group, and the copied checked one took the tick away from the earlier line. The copy
+    // starts empty, and every line's tick is put back from what it sends (source_branch_id).
+    function restoreTicks(){
+        $(tableSelector + " tbody tr").each(function(){
+            const row = $(this);
+            if(!row.find("select.product").val()){ row.find(".any-branch-list").empty(); row.find("input.any-branch-source").val(""); return; }
+            const chosen = String(parseInt(row.find("input.any-branch-source").val(), 10) || ownBranch);
+            row.find(".any-branch-list input[type=radio]").each(function(){ this.checked = String(this.value) === chosen; });
+        });
+    }
+    function freshCopy(node){
+        const row = $(node);
+        row.find(".any-branch-list").remove();
+        row.find("input.any-branch-source").val("");
+        row.removeData("source-branch");
+    }
+    $(document).on("click", "#addRow, #add-edit-row, .add-row", function(){ setTimeout(restoreTicks, 50); });
+    $(function(){
+        const body = $(tableSelector + " tbody")[0];
+        if(body && window.MutationObserver) new MutationObserver(function(changes){
+            let added = false;
+            changes.forEach(function(change){
+                Array.prototype.forEach.call(change.addedNodes, function(node){
+                    if(node.nodeType === 1 && node.tagName === "TR"){ added = true; if(!$(node).find("select.product").val()) freshCopy(node); }
+                });
             });
-        }, 50);
+            if(added) restoreTicks();
+        }).observe(body, {childList: true});
     });
     $(function(){
         $(tableSelector + " tbody tr").each(function(){

@@ -85,11 +85,25 @@ $default_branch = (int)($old['branch_id'] ?? selected_branch_id($conn, false));
 if (!isset($branches[$default_branch])) $default_branch = (int)(array_key_first($branches) ?? 0);
 $first = product_rebrand_rows($conn, $user_id, '', 0, 10);
 
-$product_options = static function ($selected) use ($products, $h) {
+// Products with a Model (Purchase Details): a Model box above each product box narrows its list.
+require_once '../includes/product_display_helper.php';
+require_once '../includes/sale_by_model_helper.php';
+$model_map = sale_by_model_map($conn, $user_id);
+$models = array_values(array_unique(array_values($model_map)));
+natcasesort($models);
+$model_select = static function ($side) use ($models, $h) {
+    if (!$models) return '';
+    $html = '<select id="rb-' . $side . '-model" class="form-control rb-model mb-2" data-side="' . $side . '" aria-label="Model"><option value="">All models</option>';
+    foreach ($models as $m) $html .= '<option value="' . $h($m) . '">' . $h($m) . '</option>';
+    return $html . '</select>';
+};
+// "Name [Code: ...] [Brand: ...]" (Brand: the product's sub category, when it has one).
+$product_options = static function ($selected) use ($products, $model_map, $h) {
     $html = '<option value=""></option>';
     foreach ($products as $p) {
-        $html .= '<option value="' . (int)$p['id'] . '"' . ((int)$selected === (int)$p['id'] ? ' selected' : '') . '>'
-            . $h($p['product_name'] . (trim((string)$p['sku']) !== '' ? ' [' . $p['sku'] . ']' : '')) . '</option>';
+        $model = $model_map[(int)$p['id']] ?? '';
+        $html .= '<option value="' . (int)$p['id'] . '"' . ($model !== '' ? ' data-model="' . $h($model) . '"' : '') . ((int)$selected === (int)$p['id'] ? ' selected' : '') . '>'
+            . $h(product_option_label($p['product_name'], $p['sku'], true, $p['brand'])) . '</option>';
     }
     return $html;
 };
@@ -141,6 +155,7 @@ require_once '../includes/sidebar.php';
             <div class="form-row align-items-stretch">
                 <div class="col-md-5 mb-3"><div class="rb-side from">
                     <div class="rb-side-head"><i class="fas fa-minus-circle mr-1"></i>From product (stock goes down)</div>
+                    <?= $model_select('from'); ?>
                     <select name="from_product_id" id="rb-from" class="form-control rb-product" required><?= $product_options($old['from_product_id'] ?? 0); ?></select>
                     <select name="from_variant" id="rb-from-variant" class="form-control mt-2 d-none"></select>
                     <div class="rb-stock" id="rb-from-stock"></div>
@@ -148,6 +163,7 @@ require_once '../includes/sidebar.php';
                 <div class="col-md-2 mb-3 rb-arrow"><i class="fas fa-arrow-right"></i></div>
                 <div class="col-md-5 mb-3"><div class="rb-side to">
                     <div class="rb-side-head"><i class="fas fa-plus-circle mr-1"></i>To product (stock goes up)</div>
+                    <?= $model_select('to'); ?>
                     <select name="to_product_id" id="rb-to" class="form-control rb-product" required><?= $product_options($old['to_product_id'] ?? 0); ?></select>
                     <select name="to_variant" id="rb-to-variant" class="form-control mt-2 d-none"></select>
                     <div class="rb-stock" id="rb-to-stock"></div>
@@ -194,7 +210,32 @@ $page_script = ($page_script ?? '') . '<script>
 (function ($) {
     var oldVariants = ' . json_encode(['from' => (string)($old['from_variant'] ?? ''), 'to' => (string)($old['to_variant'] ?? '')], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
     var num = function (v) { return (Math.round(v * 10000) / 10000).toLocaleString("en-US"); };
-    if ($.fn.select2) $(".rb-product").select2({theme: "bootstrap4", width: "100%", placeholder: "Type to search a product"});
+    var productSelect2 = function (el) { if ($.fn.select2) el.select2({theme: "bootstrap4", width: "100%", placeholder: "Type to search a product"}); };
+    var allProducts = {};
+    ["from", "to"].forEach(function (side) {
+        var el = $("#rb-" + side), copy = el.clone();
+        copy.find("option").prop("selected", false);
+        allProducts[side] = copy.html();
+        // A product already chosen (after an error): its model is picked.
+        var model = el.find("option:selected").attr("data-model") || "";
+        if (model) $("#rb-" + side + "-model").val(model);
+    });
+    productSelect2($(".rb-product"));
+    if ($.fn.select2) $(".rb-model").select2({theme: "bootstrap4", width: "100%", placeholder: "All models"});
+    // A model picked: only that model\'s products in the box ("All models": every product).
+    function filterByModel(side) {
+        var el = $("#rb-" + side), model = $("#rb-" + side + "-model").val() || "", current = el.val();
+        var list = $("<select>").html(allProducts[side]);
+        if (model) list.find("option").each(function () { if (this.value !== "" && ($(this).attr("data-model") || "") !== model) $(this).remove(); });
+        if (el.hasClass("select2-hidden-accessible")) el.select2("destroy");
+        el.html(list.html());
+        var keep = current && el.find("option").filter(function () { return this.value === current; }).length;
+        el.val(keep ? current : "");
+        productSelect2(el);
+        if (!keep && current) el.trigger("change");
+    }
+    $(".rb-model").on("change", function () { filterByModel($(this).attr("data-side")); });
+    ["from", "to"].forEach(function (side) { if ($("#rb-" + side + "-model").val()) filterByModel(side); });
     // A product (or the branch) picked: its variants and the stock of each in the branch.
     function load(side) {
         var product = $("#rb-" + side).val(), branch = $("#rb-branch").val(), box = $("#rb-" + side + "-variant"), info = $("#rb-" + side + "-stock");

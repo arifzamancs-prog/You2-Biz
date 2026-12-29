@@ -277,6 +277,18 @@ function ensure_fifo_inventory_tables($conn)
         mysqli_query($conn, "ALTER TABLE stock_batches ADD COLUMN variant_name VARCHAR(100) NOT NULL DEFAULT '' AFTER product_id");
         mysqli_query($conn, "ALTER TABLE stock_batches ADD INDEX idx_stock_variant (user_id,branch_id,product_id,variant_name)");
     }
+    // Older installs made stock_batches latin1, so a Bangla variant name ("৪ বছর") could not be
+    // saved ("Incorrect string value"). The column becomes utf8mb4, with the collation the
+    // invoice lines use (so comparing the two stays allowed).
+    $variant_charset = mysqli_query($conn, "SELECT CHARACTER_SET_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='stock_batches' AND COLUMN_NAME='variant_name'");
+    $variant_charset = $variant_charset ? (string)(mysqli_fetch_row($variant_charset)[0] ?? '') : '';
+    if($variant_charset !== '' && $variant_charset !== 'utf8mb4'){
+        $variant_collation = 'utf8mb4_unicode_ci';
+        $like = mysqli_query($conn, "SELECT COLLATION_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('invoice_items','product_variants') AND COLUMN_NAME='variant_name' AND CHARACTER_SET_NAME='utf8mb4' ORDER BY TABLE_NAME='invoice_items' DESC LIMIT 1");
+        $like = $like ? (string)(mysqli_fetch_row($like)[0] ?? '') : '';
+        if(preg_match('/^utf8mb4_[a-z0-9_]+$/', $like)) $variant_collation = $like;
+        mysqli_query($conn, "ALTER TABLE stock_batches MODIFY variant_name VARCHAR(100) CHARACTER SET utf8mb4 COLLATE {$variant_collation} NOT NULL DEFAULT ''");
+    }
 
     $invoice_variant = mysqli_query($conn, "SHOW COLUMNS FROM invoice_items LIKE 'variant_name'");
     if($invoice_variant && mysqli_num_rows($invoice_variant) === 0){

@@ -637,6 +637,32 @@ function sales_return_edit_block_reason($conn, $company_id, $refund)
     return '';
 }
 
+// '' when the return can be deleted (Credit Note → History → Del), otherwise the reason: the same
+// rules as Edit, and not an exchange (its new invoice was paid with the return).
+function sales_return_delete_block_reason($conn, $company_id, $refund)
+{
+    $reason = sales_return_edit_block_reason($conn, $company_id, $refund);
+    if($reason !== '') return str_replace('be edited', 'be deleted', $reason);
+    if((float)($refund['exchange_amount'] ?? 0) > 0.009 || (int)($refund['exchange_invoice_id'] ?? 0) > 0){
+        return 'An exchange return cannot be deleted: its new invoice was paid with it.';
+    }
+    return '';
+}
+
+// Deletes a return: undone like an edit (stock out again, cash back into the wallet, dues owed
+// again), then its credit note and its row go. Inside a transaction; returns the credit note no.
+function sales_return_delete($conn, $company_id, $refund_id)
+{
+    $company_id = (int)$company_id;
+    $refund = sales_return_get($conn, $company_id, (int)$refund_id, true);
+    if(!$refund) throw new RuntimeException('Return not found.');
+    if(($reason = sales_return_delete_block_reason($conn, $company_id, $refund)) !== '') throw new RuntimeException($reason);
+    sales_return_reverse($conn, $company_id, $refund);
+    sales_refund_query($conn, 'DELETE FROM invoices WHERE id=? AND user_id=?', 'ii', [(int)$refund['credit_invoice_id'], $company_id]);
+    sales_refund_query($conn, 'DELETE FROM sales_refunds WHERE id=? AND user_id=?', 'ii', [(int)$refund['id'], $company_id]);
+    return (string)$refund['credit_no'];
+}
+
 // Undoes a return's stock, wallet and due effects (its row and credit note stay). Inside a transaction.
 function sales_return_reverse($conn, $company_id, $refund)
 {
