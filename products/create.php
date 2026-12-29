@@ -37,11 +37,15 @@ if(qty_unit_enabled($conn, (int)($_SESSION['user_id'] ?? 0))) qty_unit_ensure_co
 $show_serial = product_serial_schema($conn) && product_form_option_enabled($conn, (int)$user_id, 'serial');
 $show_purchase_details = product_form_option_enabled($conn, (int)$user_id, 'purchase_details');
 
-// Multi Branch: the branch the opening stock goes to can be chosen (optional; none = Main Warehouse).
+// The branch the opening stock goes to can always be chosen (optional; none = Main Warehouse).
 $opening_branches = [];
-if ($catalog_branch_id <= 0 && company_multi_branch_enabled($conn, (int)$user_id)) {
+if ($catalog_branch_id <= 0) {
     $opening_branch_res = mysqli_query($conn, 'SELECT id, branch_name FROM branches WHERE user_id=' . (int)$user_id . " AND status='active' ORDER BY branch_name='Main Warehouse' DESC, is_head_office DESC, branch_name");
     while ($opening_branch_res && ($opening_branch_row = mysqli_fetch_assoc($opening_branch_res))) $opening_branches[(int)$opening_branch_row['id']] = (string)$opening_branch_row['branch_name'];
+    // Not chosen: where the stock usually goes (Main Warehouse with Multi Branch, else Head Office).
+    require_once __DIR__ . '/../includes/stock_module_helper.php';
+    $opening_default_branch = (int)stock_purchase_location_id($conn, (int)$user_id);
+    $opening_default_name = $opening_branches[$opening_default_branch] ?? 'Main Warehouse';
 }
 
 $message = '';
@@ -588,9 +592,9 @@ if (!$modal_form) {
                             <?= $opening_branches ? 'style="flex:0 0 38%;max-width:38%"' : '' ?>
                             value="<?= htmlspecialchars((string)($form_data['current_stock'] ?? '0'), ENT_QUOTES, 'UTF-8') ?>">
                         <?php if($opening_branches){ // Multi Branch: where the opening stock goes (none = Main Warehouse). ?>
-                        <select name="opening_branch_id" class="form-control" title="Branch for the opening stock. Not chosen: Main Warehouse.">
-                            <option value="">Main Warehouse (default)</option>
-                            <?php foreach($opening_branches as $opening_branch_option_id => $opening_branch_option_name){ if(strcasecmp(trim($opening_branch_option_name), 'Main Warehouse') === 0) continue; ?>
+                        <select name="opening_branch_id" class="form-control" title="Branch for the opening stock. Not chosen: <?= htmlspecialchars($opening_default_name, ENT_QUOTES, 'UTF-8') ?>.">
+                            <option value=""><?= htmlspecialchars($opening_default_name, ENT_QUOTES, 'UTF-8') ?> (default)</option>
+                            <?php foreach($opening_branches as $opening_branch_option_id => $opening_branch_option_name){ if($opening_branch_option_id === $opening_default_branch) continue; ?>
                             <option value="<?= $opening_branch_option_id ?>"<?= (int)($form_data['opening_branch_id'] ?? 0) === $opening_branch_option_id ? ' selected' : '' ?>><?= htmlspecialchars($opening_branch_option_name, ENT_QUOTES, 'UTF-8') ?></option>
                             <?php } ?>
                         </select>

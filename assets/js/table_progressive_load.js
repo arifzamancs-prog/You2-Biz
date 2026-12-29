@@ -23,8 +23,10 @@
         var next = parseInt(tableEl.getAttribute('data-rows-next') || '0', 10);
         var wrapper = $(tableEl).closest('.dataTables_wrapper');
         var note = wrapper.find('.tpl-loading');
-        if (!note.length) note = $('<div class="tpl-loading small text-muted mt-1"></div>').appendTo(wrapper);
-        if (!total || next >= total) { note.remove(); return; }
+        // The progress line keeps its one line of space from start to end (it is emptied, not
+        // removed), so the page under it does not move when loading finishes.
+        if (!note.length) note = $('<div class="tpl-loading small text-muted mt-1" style="min-height:1.3em"></div>').appendTo(wrapper);
+        if (!total || next >= total) { note.empty(); return; }
 
         var base = new URL(url || window.location.href, window.location.href);
         base.searchParams.delete('rows_offset');
@@ -35,9 +37,22 @@
             note.html('<i class="fas fa-spinner fa-spin mr-1"></i>' + (label || 'Loading') + '… ' + next + ' of ' + total);
         }
 
+        // Rows that came in are drawn once at the end, not after every part: redrawing each time
+        // changed "Showing … of …", the page buttons and the rows shown, and the page shook. A part is
+        // drawn at once only when the user would miss it: a search is typed or the page shown is not full.
+        var pending = false;
+        function finish() {
+            if (pending) { table.draw(false); pending = false; }
+            note.empty();
+        }
+        function needsDrawNow() {
+            var info = table.page.info();
+            return (table.search() || '') !== '' || info.end - info.start < info.length;
+        }
+
         function step() {
             if (runs[tableId] !== run) return;
-            if (next >= total) { note.remove(); return; }
+            if (next >= total) { finish(); return; }
             show();
             var partUrl = new URL(base.toString());
             partUrl.searchParams.set('rows_offset', String(next));
@@ -55,9 +70,10 @@
                         return document.importNode(row, true);
                     });
                     var partNext = parseInt(part.getAttribute('data-rows-next') || '0', 10);
-                    if (!rows.length || partNext <= next) { next = total; note.remove(); return; }
-                    // draw(false): the page shown, its search and its sorting stay as they are.
-                    table.rows.add($(rows)).draw(false);
+                    if (!rows.length || partNext <= next) { next = total; finish(); return; }
+                    // draw(false) when drawn: the page shown, its search and its sorting stay as they are.
+                    table.rows.add($(rows));
+                    if (needsDrawNow()) { table.draw(false); pending = false; } else { pending = true; }
                     next = partNext;
                     tries = 0;
                     tableEl.setAttribute('data-rows-next', String(next));
@@ -66,6 +82,7 @@
                 .catch(function () {
                     if (runs[tableId] !== run) return;
                     if (++tries <= 2) { setTimeout(step, 1500); return; }
+                    if (pending) { table.draw(false); pending = false; } // the rows that did come in
                     note.html('<span class="text-danger">Some rows could not be loaded (' + next + ' of ' + total + '). Reload the page to see all.</span>');
                 });
         }

@@ -80,18 +80,21 @@ $opening_round_trip_location = (!$product_fifo_editable && is_admin_user() && !i
 $opening_stock_editable = $product_fifo_editable || $opening_round_trip_location > 0;
 $product_has_transactions = product_has_transactions($conn, $id, $user_id);
 $product_variant_names = product_variant_names($conn, $id, $user_id);
-// Multi Branch: while the opening stock can still be changed, its branch can be changed too (as on
-// Add Product; none = Main Warehouse). Shown picked: the branch the opening stock is in now.
+// The opening stock's branch is always shown (as on Add Product; none = Main Warehouse), picked as
+// it is now. It can be changed while the opening stock can; after that the box is read-only.
 $opening_branches = [];
 $opening_current_branch = 0;
-if($product_fifo_editable && ($_SESSION['company_type'] ?? '') !== 'Restaurant & Cafe'){
-    require_once '../includes/multi_branch_helper.php';
-    if(company_multi_branch_enabled($conn, (int)$user_id)){
+if(($_SESSION['company_type'] ?? '') !== 'Restaurant & Cafe'){
+    {
         $opening_branch_res = mysqli_query($conn, 'SELECT id, branch_name FROM branches WHERE user_id=' . (int)$user_id . " AND status='active' ORDER BY branch_name='Main Warehouse' DESC, is_head_office DESC, branch_name");
         while($opening_branch_res && ($opening_branch_row = mysqli_fetch_assoc($opening_branch_res))) $opening_branches[(int)$opening_branch_row['id']] = (string)$opening_branch_row['branch_name'];
+        // Not chosen: where the stock usually goes (Main Warehouse with Multi Branch, else Head Office).
+        require_once __DIR__ . '/../includes/stock_module_helper.php';
+        $opening_default_branch = (int)stock_purchase_location_id($conn, (int)$user_id);
+        $opening_default_name = $opening_branches[$opening_default_branch] ?? 'Main Warehouse';
         $opening_now = mysqli_fetch_row(mysqli_query($conn, "SELECT branch_id FROM stock_batches WHERE user_id=" . (int)$user_id . " AND product_id=" . (int)$id . " AND source_type='product_opening' AND source_id=" . (int)$id . " ORDER BY id LIMIT 1"));
         $opening_current_branch = (int)($opening_now[0] ?? 0);
-        if(isset($opening_branches[$opening_current_branch]) && strcasecmp(trim($opening_branches[$opening_current_branch]), 'Main Warehouse') === 0) $opening_current_branch = 0;
+        if($opening_current_branch === $opening_default_branch) $opening_current_branch = 0;
     }
 }
 $product_variant_opening = [];
@@ -176,7 +179,7 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
         $opening_batch_branch = selected_branch_id($conn, true);
     }else{
         $opening_branch_id = (int)($_POST['opening_branch_id'] ?? 0);
-        $opening_batch_branch = isset($opening_branches[$opening_branch_id]) ? $opening_branch_id : null;
+        $opening_batch_branch = $product_fifo_editable && isset($opening_branches[$opening_branch_id]) ? $opening_branch_id : null;
     }
     $opening_stock  = $opening_stock_editable
         ? (empty($category_variants) ? (int)($_POST['current_stock'] ?? 0) : array_sum($variant_opening))
@@ -534,9 +537,9 @@ require_once '../includes/sidebar.php';
                         <?php if($opening_branches){ ?><div class="d-flex" style="gap:6px"><?php } ?>
                         <input type="number" step="1" min="0" name="current_stock" class="form-control" <?= $opening_branches ? 'style="flex:0 0 38%;max-width:38%"' : '' ?> value="<?= (int)($product['opening_stock_quantity'] ?? $product['current_stock']); ?>" <?= !$opening_stock_editable ? 'readonly' : '' ?>>
                         <?php if($opening_branches){ // Multi Branch: where the opening stock is (none = Main Warehouse). ?>
-                        <select name="opening_branch_id" class="form-control" title="Branch for the opening stock. Not chosen: Main Warehouse.">
-                            <option value="">Main Warehouse (default)</option>
-                            <?php foreach($opening_branches as $opening_branch_option_id => $opening_branch_option_name){ if(strcasecmp(trim($opening_branch_option_name), 'Main Warehouse') === 0) continue; ?>
+                        <select name="opening_branch_id" class="form-control" <?= $product_fifo_editable ? 'title="Branch for the opening stock. Not chosen: ' . htmlspecialchars($opening_default_name, ENT_QUOTES, 'UTF-8') . '."' : 'disabled title="This product already has stock movements, so the opening stock branch cannot be changed."' ?>>
+                            <option value=""><?= htmlspecialchars($opening_default_name, ENT_QUOTES, 'UTF-8') ?> (default)</option>
+                            <?php foreach($opening_branches as $opening_branch_option_id => $opening_branch_option_name){ if($opening_branch_option_id === $opening_default_branch) continue; ?>
                             <option value="<?= $opening_branch_option_id ?>"<?= $opening_current_branch === $opening_branch_option_id ? ' selected' : '' ?>><?= htmlspecialchars($opening_branch_option_name, ENT_QUOTES, 'UTF-8') ?></option>
                             <?php } ?>
                         </select>
