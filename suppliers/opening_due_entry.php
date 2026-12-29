@@ -87,40 +87,61 @@ $vendor_lower = strtolower($vendor_word);
         </div>
 
         <div class="row">
-            <?php foreach (['due', 'advance'] as $od_type) { $is_due = $od_type === 'due'; ?>
+            <?php // Left: a previous Due or Advance. Right: Receive / Payment (with its receipt or voucher to print). ?>
             <div class="col-xl-6 d-flex">
-                <div class="card od-form-card <?= $is_due ? '' : 'od-adv'; ?> flex-fill">
-                    <div class="card-header"><h3 class="card-title"><?php if ($is_due) { ?><i class="fas fa-file-invoice-dollar text-danger mr-2"></i>Previous Due <small class="text-muted">(you owe the <?= $h($vendor_lower); ?>)</small><?php } else { ?><i class="fas fa-hand-holding-usd text-success mr-2"></i>Previous Advance <small class="text-muted">(you paid the <?= $h($vendor_lower); ?> before)</small><?php } ?></h3></div>
+                <div class="card od-form-card flex-fill">
+                    <div class="card-header"><h3 class="card-title"><i class="fas fa-file-invoice-dollar text-danger mr-2"></i>Previous Due / Advance <small class="text-muted">(from before)</small></h3></div>
                     <div class="card-body od-form">
                         <form method="post" action="opening_due_save.php" autocomplete="off">
-                            <input type="hidden" name="entry_type" value="<?= $od_type; ?>">
                             <div class="row">
                                 <div class="col-md-8 form-group">
                                     <label><?= $h($vendor_word); ?> <span class="text-danger">*</span></label>
-                                    <select name="supplier_id" class="form-control supplier-select" data-sum="#od-sum-<?= $od_type; ?>" required><option value=""></option><?= $vendor_options; ?></select>
-                                    <div class="od-party-sum mt-1" id="od-sum-<?= $od_type; ?>" style="display:none"></div>
+                                    <select name="supplier_id" class="form-control supplier-select" data-sum="#od-sum-entry" required><option value=""></option><?= $vendor_options; ?></select>
+                                    <div class="od-party-sum mt-1" id="od-sum-entry" style="display:none"></div>
+                                </div>
+                                <div class="col-md-4 form-group">
+                                    <label>Type <span class="text-danger">*</span></label>
+                                    <select name="entry_type" id="od-entry-type" class="form-control"><option value="due">Due (you owe them)</option><option value="advance">Advance (you paid them)</option></select>
                                 </div>
                                 <div class="col-md-4 form-group">
                                     <label>Amount <span class="text-danger">*</span></label>
                                     <input type="number" step="0.01" min="0.01" name="amount" class="form-control" placeholder="0.00" required>
                                 </div>
-                                <div class="col-md-4 form-group mb-md-0">
+                                <div class="col-md-4 form-group">
                                     <label>Date <span class="text-danger">*</span></label>
                                     <input type="date" name="entry_date" value="<?= $h(date('Y-m-d')); ?>" class="form-control" required>
                                 </div>
-                                <div class="col-md-4 form-group mb-md-0">
+                                <div class="col-md-4 form-group">
                                     <label>Note</label>
                                     <input type="text" name="notes" class="form-control" maxlength="500" placeholder="Optional">
                                 </div>
-                                <div class="col-md-4 form-group mb-0 d-flex align-items-end">
-                                    <button type="submit" class="btn <?= $is_due ? 'btn-danger' : 'btn-success'; ?> btn-block"><i class="fas fa-save mr-1"></i><?= $is_due ? 'Save Due' : 'Save Advance'; ?></button>
+                                <div class="col-md-4 offset-md-8 form-group mb-0">
+                                    <button type="submit" id="od-entry-save" class="btn btn-danger btn-block"><i class="fas fa-save mr-1"></i>Save Due</button>
                                 </div>
                             </div>
                         </form>
                     </div>
                 </div>
             </div>
-            <?php } ?>
+            <div class="col-xl-6 d-flex">
+                <div class="card od-form-card od-adv flex-fill" id="od-pay-card">
+                    <div class="card-header"><h3 class="card-title"><i class="fas fa-exchange-alt text-success mr-2"></i>Receive / Payment <small class="text-muted">(money out or in, with a voucher / receipt to print)</small></h3></div>
+                    <div class="card-body od-form">
+                        <div class="row">
+                            <div class="col-md-8 form-group">
+                                <label><?= $h($vendor_word); ?> <span class="text-danger">*</span></label>
+                                <select id="od-pay-party" class="form-control supplier-select" data-sum="#od-sum-pay"><option value=""></option><?= $vendor_options; ?></select>
+                                <div class="od-party-sum mt-1" id="od-sum-pay" style="display:none"></div>
+                            </div>
+                            <div class="col-md-4 form-group">
+                                <label>Type <span class="text-danger">*</span></label>
+                                <select id="od-pay-type" class="form-control"><option value="pay" title="Pay what you owe">Pay</option><option value="receive" title="They give your advance back">Receive</option></select>
+                            </div>
+                        </div>
+                        <div id="od-pay-body"><div class="text-muted small">Pick a <?= $h($vendor_lower); ?>: Pay pays what you owe (Payment Voucher), Receive takes your advance back (Money Receipt).</div></div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <div class="card">
@@ -188,19 +209,43 @@ $(function(){
         box.html('<span class="text-muted">Total Due: ' + odMoney(option.data('total')) + ' · Paid: ' + odMoney(option.data('paid')) + ' · </span>' + state).show();
     });
 
-    var payModal = $('#vendor-due-pay-modal'), payBody = $('#vendor-due-pay-body');
-    // Receive (advance): the vendor gives the advance back in cash; the Money Receipt opens to print.
-    $(document).on('click', '.vendor-advance-receive', function(e){
-        e.preventDefault();
-        $('#vendor-due-pay-title').html('<i class="fas fa-hand-holding-usd mr-2"></i>Receive Advance Back');
-        payBody.html('<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin mr-2"></i>Loading…</div>');
-        payModal.modal('show');
-        $.get('advance_receive.php', {supplier_id: $(this).data('supplier'), modal: 1}).done(function(html){
-            payBody.html(html);
-        }).fail(function(){
-            payBody.html('<div class="alert alert-danger mb-0">Could not open the form. Please try again.</div>');
+    var payModal = $('#vendor-due-pay-modal'), payBody = $('#vendor-due-pay-body, #od-pay-body');
+    // Receive / Payment card: the party and Receive or Pay load the same form the popup used
+    // (with its Print), right in the card.
+    var payParty = $('#od-pay-party'), payType = $('#od-pay-type'), payPane = $('#od-pay-body'), payHint = payPane.html();
+    var payUrls = {pay: 'opening_due_pay.php', receive: 'advance_receive.php'};
+    function loadPay(){
+        var id = payParty.val(), type = payType.val();
+        if (!id) { payPane.html(payHint); return; }
+        var balance = parseFloat(payParty.find('option:selected').data('balance')) || 0;
+        var nothing = type === 'receive' ? (balance < -0.004 ? '' : 'There is no advance to take back from them.') : (balance > 0.004 ? '' : 'Nothing is due to them.');
+        if (nothing) { payPane.html($('<div class="alert alert-light border mb-0">').text(nothing)); return; }
+        payPane.html('<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin mr-2"></i>Loadingâ€¦</div>');
+        var data = {modal: 1}; data['supplier_id'] = id;
+        $.get(payUrls[type], data).done(function(html){ payPane.html(html); }).fail(function(){
+            payPane.html('<div class="alert alert-danger mb-0">Could not open the form. Please try again.</div>');
         });
+    }
+    payParty.on('change', function(){
+        var balance = parseFloat($(this).find('option:selected').data('balance')) || 0;
+        payType.val(balance < -0.004 ? 'receive' : 'pay');
+        loadPay();
     });
+    payType.on('change', loadPay);
+    // The form's Close (made for the popup): the card goes back to empty.
+    payPane.on('click', '[data-dismiss="modal"]', function(e){ e.preventDefault(); payParty.val('').trigger('change'); });
+    // Previous Due / Advance: the Save button follows the Type.
+    $('#od-entry-type').on('change', function(){
+        var due = this.value === 'due';
+        $('#od-entry-save').toggleClass('btn-danger', due).toggleClass('btn-success', !due).html('<i class="fas fa-save mr-1"></i>' + (due ? 'Save Due' : 'Save Advance'));
+    });
+    // The list's Receive / Pay: the party is picked in the card (its form opens there).
+    $(document).on('click', '.vendor-due-pay, .vendor-advance-receive', function(e){
+        e.preventDefault();
+        payParty.val(String($(this).data('supplier'))).trigger('change');
+        $('html, body').animate({scrollTop: $('#od-pay-card').offset().top - 70}, 200);
+    });
+
     payBody.on('submit', 'form.vendor-advance-form', function(e){
         e.preventDefault();
         var form = $(this), button = form.find('button[type="submit"]').prop('disabled', true);
@@ -219,17 +264,6 @@ $(function(){
             if (printWindow) printWindow.close();
             form.prepend($('<div class="alert alert-danger vendor-due-error">').text('Could not save. Please try again.'));
             button.prop('disabled', false);
-        });
-    });
-    $(document).on('click', '.vendor-due-pay', function(e){
-        e.preventDefault();
-        $('#vendor-due-pay-title').html('<i class="fas fa-hand-holding-usd mr-2"></i>Pay Due');
-        payBody.html('<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin mr-2"></i>Loading…</div>');
-        payModal.modal('show');
-        $.get('opening_due_pay.php', {supplier_id: $(this).data('supplier'), modal: 1}).done(function(html){
-            payBody.html(html);
-        }).fail(function(){
-            payBody.html('<div class="alert alert-danger mb-0">Could not open the payment form. Please try again.</div>');
         });
     });
     payBody.on('click', 'form.vendor-due-pay-form button[type=submit]', function(){ $(this).closest('form').data('clicked', this); });

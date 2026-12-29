@@ -60,7 +60,7 @@ require_once '../includes/sidebar.php';
 .do-card .card-header{padding:.55rem 1rem}.do-card .card-title{font-size:1.05rem;font-weight:600}
 .do-no{display:inline-block;font-weight:700;background:#fff3cd;color:#856404;border:1px solid #ffe08a;border-radius:4px;padding:1px 7px;white-space:nowrap}
 #do-sale-lines td,#do-sale-lines th,#do-buy-lines td,#do-buy-lines th{vertical-align:middle}
-.do-cost{display:none}.do-show-cost .do-cost{display:table-cell}
+.do-cv{display:none}.do-show-cost .do-cv{display:inline}.do-show-cost .do-mask{display:none}.do-mask{letter-spacing:2px}
 .do-eye{cursor:pointer;color:#6c757d;margin-left:4px}.do-eye:hover{color:#007bff}
 .do-sum{font-size:1.1rem;font-weight:700}
 .do-vqty{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.do-vqty label{display:flex;align-items:center;gap:3px;font-size:.78rem;margin:0}.do-vqty input{width:70px}
@@ -118,8 +118,8 @@ require_once '../includes/sidebar.php';
                         </div>
                     </div>
                     <div class="table-responsive">
-                        <table class="table table-bordered table-sm mb-2" id="do-sale-lines">
-                            <thead class="thead-light"><tr><th>DO No.</th><th>Product</th><th class="text-right" style="width:70px">Qty</th><th class="text-right do-cost" style="width:110px">Purchase</th><th style="width:130px">Sale Price <i class="fas fa-eye do-eye" id="do-eye" title="Show / hide the purchase price"></i></th><th class="text-right" style="width:110px">Total</th></tr></thead>
+                        <table class="table table-bordered table-sm mb-2 do-show-cost" id="do-sale-lines">
+                            <thead class="thead-light"><tr><th>DO No.</th><th>Product</th><th class="text-right" style="width:70px">Qty</th><th class="text-right do-cost" style="width:130px">Purchase Price <i class="fas fa-eye-slash do-eye" id="do-eye" title="Show / hide the purchase price"></i></th><th style="width:130px">Sale Price</th><th class="text-right" style="width:120px">Total</th></tr></thead>
                             <tbody><tr class="do-empty"><td colspan="6" class="text-center text-muted">Pick a DO No.</td></tr></tbody>
                             <tfoot><tr><td colspan="3" class="text-right font-weight-bold">Grand Total</td><td class="do-cost text-right text-muted" id="do-cost-total"></td><td></td><td class="text-right do-sum" id="do-total">0.00</td></tr></tfoot>
                         </table>
@@ -162,12 +162,10 @@ require_once '../includes/sidebar.php';
                     </div>
                     <div class="table-responsive">
                         <table class="table table-bordered table-sm mb-2" id="do-buy-lines">
-                            <thead class="thead-light"><tr><th>Product</th><th style="width:80px">Qty</th><th style="width:110px">Purchase Price</th><th style="width:110px">Sale Price</th><th class="text-right" style="width:100px">Total</th><th style="width:40px"></th></tr></thead>
+                            <thead class="thead-light"><tr><th>Product</th><th style="width:90px">Qty</th><th style="width:130px">Purchase Price</th><th style="width:40px"></th></tr></thead>
                             <tbody></tbody>
-                            <tfoot><tr><td colspan="4" class="text-right font-weight-bold">Grand Total</td><td class="text-right do-sum" id="do-buy-total">0.00</td><td></td></tr></tfoot>
                         </table>
                     </div>
-                    <button type="button" class="btn btn-outline-success btn-sm mb-2" id="do-buy-add"><i class="fas fa-plus mr-1"></i>Add DO</button>
                     <div class="row">
                         <div class="col-md-4 form-group"><label>Paid Amount</label><input type="number" step="0.01" min="0" name="paid_amount" id="do-buy-paid" class="form-control" value="0"></div>
                         <div class="col-md-4 form-group"><label>Pay From Wallet</label>
@@ -197,6 +195,8 @@ $page_script = ($page_script ?? '') . '<script>
     var products = ' . json_encode((object)$product_js, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
     var money = function (v) { return (Math.round(v * 100) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); };
     var esc = function (v) { return $("<div>").text(v).html(); };
+    // Purchase Price: shown; the eye hides it (••••).
+    var costHtml = function (v) { return "<span class=\"do-cv\">" + money(v) + "</span><span class=\"do-mask\">••••</span>"; };
     if (/[?&](purchased|sold|sell)=/.test(location.search) && history.replaceState) history.replaceState(null, "", location.pathname);
     if ($.fn.select2) {
         $("#do-customer").select2({theme: "bootstrap4", width: "100%", placeholder: "Select customer"});
@@ -216,7 +216,7 @@ $page_script = ($page_script ?? '') . '<script>
             sum += qty * price; cost += qty * (parseFloat(row.data("cost")) || 0);
         });
         var paid = Math.min(parseFloat($("#do-paid").val()) || 0, sum), due = Math.max(sum - paid, 0);
-        $("#do-total").text(money(sum)); $("#do-cost-total").text(money(cost));
+        $("#do-total").text(money(sum)); $("#do-cost-total").html(costHtml(cost));
         $("#do-grand").val(sum.toFixed(2)); $("#do-due").val(due.toFixed(2)); $("#do-due-show").val(money(due));
         $("#do-status").val(paid <= 0 ? "due" : (due > 0.004 ? "partial" : "paid"));
         saleBody.find(".do-empty").toggle(!saleBody.find("tr.do-line").length);
@@ -229,7 +229,7 @@ $page_script = ($page_script ?? '') . '<script>
             var d = dos[id];
             if (!d) return;
             d.lines.forEach(function (l, i) {
-                var key = id + "-" + i, price = keep[key] !== undefined ? keep[key] : l.price.toFixed(2);
+                var key = id + "-" + i, price = keep[key] !== undefined ? keep[key] : "0";
                 var row = $("<tr class=\"do-line\">").attr({"data-key": key, "data-qty": l.qty, "data-cost": l.cost});
                 row.append($("<td>").html("<span class=\"do-no\">" + esc(d.no) + "</span>"));
                 row.append($("<td>").html(esc(l.name) + (l.sku ? " <small class=\"text-muted\">[" + esc(l.sku) + "]</small>" : ""))
@@ -237,7 +237,8 @@ $page_script = ($page_script ?? '') . '<script>
                     .append($("<input type=\"hidden\" name=\"variant_name[]\">").val(l.variant_name))
                     .append($("<input type=\"hidden\" name=\"qty[]\">").val(l.qty)));
                 row.append($("<td class=\"text-right\">").text(l.qty));
-                row.append($("<td class=\"text-right do-cost text-muted\">").text(money(l.cost)));
+                row.append($("<td class=\"text-right do-cost text-muted\">").html(costHtml(l.cost)));
+                // Sale Price: typed here (0 to start; a DO picked again keeps what was typed).
                 row.append($("<td>").append($("<input type=\"number\" step=\"0.01\" min=\"0\" name=\"price[]\" class=\"form-control form-control-sm do-price\" required>").val(price)));
                 row.append($("<td class=\"text-right do-line-total\">"));
                 saleBody.append(row);
@@ -255,6 +256,8 @@ $page_script = ($page_script ?? '') . '<script>
         var err = $("#do-sale-error").hide(), cust = $("#do-customer").val();
         if (!cust) { err.text("Select the customer (or + New customer).").show(); return; }
         if (!saleBody.find("tr.do-line").length) { err.text("Pick at least one DO No.").show(); return; }
+        var noPrice = saleBody.find(".do-price").filter(function () { return !(parseFloat(this.value) > 0); });
+        if (noPrice.length) { err.text("Enter the Sale Price of every product.").show(); noPrice.first().focus(); return; }
         var data = new FormData(this);
         if (cust === "__new__") data.set("customer_id", "");
         var btn = $("#do-sale-btn").prop("disabled", true);
@@ -290,8 +293,10 @@ $page_script = ($page_script ?? '') . '<script>
         row.append($("<td>").append(sel).append("<div class=\"do-vqty\"></div>"));
         row.append($("<td>").append($("<input type=\"number\" step=\"1\" min=\"1\" class=\"form-control form-control-sm do-bqty\" required>").attr("name", "qty[" + k + "]").val(1)));
         row.append($("<td>").append($("<input type=\"number\" step=\"0.01\" min=\"0\" class=\"form-control form-control-sm do-bcost\" required>").attr("name", "cost_price[" + k + "]")));
-        row.append($("<td>").append($("<input type=\"number\" step=\"0.01\" min=\"0\" class=\"form-control form-control-sm\">").attr("name", "sale_price[" + k + "]").addClass("do-bsale")));
-        row.append($("<td class=\"text-right do-btotal\">0.00</td>").append($("<input type=\"hidden\" class=\"do-bline\">").attr("name", "line_total[" + k + "]")));
+        // No Sale Price / Total here (the price is set when the DO is sold): the product sale
+        // price is sent unchanged, so saving the purchase keeps it.
+        row.find("td:first").append($("<input type=\"hidden\" class=\"do-bsale\">").attr("name", "sale_price[" + k + "]"))
+            .append($("<input type=\"hidden\" class=\"do-bline\">").attr("name", "line_total[" + k + "]"));
         row.append($("<td class=\"text-center\"><button type=\"button\" class=\"btn btn-sm btn-outline-danger do-bremove\">&times;</button></td>"));
         buyBody.append(row);
         if ($.fn.select2) sel.select2({theme: "bootstrap4", width: "100%", placeholder: "Select product"});
@@ -317,7 +322,6 @@ $page_script = ($page_script ?? '') . '<script>
     });
     buyBody.on("input", ".do-bqty, .do-bcost", buyTotals);
     buyBody.on("click", ".do-bremove", function () { if (buyBody.find("tr").length > 1) { $(this).closest("tr").remove(); buyTotals(); } });
-    $("#do-buy-add").on("click", addBuyRow);
     addBuyRow();
     // Sell (from the DO table): that DO comes picked.
     var sellId = ' . (int)($_GET['sell'] ?? 0) . ';
