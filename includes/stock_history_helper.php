@@ -86,6 +86,18 @@ function stock_history_moves($conn, $user_id, $branch_id, $from_date, array $pro
         // no adjustments yet
     }
 
+    // out: Products → Re-brand (the product turned into another one; the other one's stock came in
+    // as a batch, counted above)
+    try {
+        $rebrand_branch = $branch_id > 0 ? " AND branch_id={$branch_id}" : '';
+        $res = mysqli_query($conn, "SELECT from_product_id product_id, from_variant variant_name, rebrand_date d, SUM(quantity) qty FROM product_rebrands
+            WHERE user_id={$user_id} AND from_product_id IN ({$ids}) AND rebrand_date >= '{$from}'{$rebrand_branch}
+            GROUP BY from_product_id, from_variant, d");
+        while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['product_id'], $r['variant_name'], $r['d'], 'out', $r['qty']);
+    } catch (Throwable $e) {
+        // no re-brands yet
+    }
+
     // out: transfers out of the branch (one branch only)
     if ($branch_id > 0) {
         try {

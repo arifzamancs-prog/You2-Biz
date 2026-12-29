@@ -502,6 +502,17 @@ if(isset($conn) && $conn instanceof mysqli && !restaurant_catalog_enabled($conn,
     ];
 }
 
+// Re-brand (Inventory & Sales, Fashion Retail): turn one product's stock into another product.
+if(isset($conn) && $conn instanceof mysqli){
+    require_once __DIR__ . '/product_rebrand_helper.php';
+    if(product_rebrand_allowed($conn)){
+        $sidebar_product_items[] = [
+            'href' => app_path('products/rebrand.php'),
+            'label' => 'Re-brand',
+        ];
+    }
+}
+
 $sidebar_settings_user_id = (int)($_SESSION['user_id'] ?? 0);
 // Balance Sheet module (Capital, Loans, Fixed Assets, Balance Sheet report): every company type except Car Parking.
 require_once __DIR__ . '/balance_sheet_helper.php';

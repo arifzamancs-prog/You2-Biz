@@ -272,6 +272,16 @@ require_once '../includes/sidebar.php';
             <?php unset($_SESSION['error']); ?>
         <?php } ?>
 
+        <style>
+            /* While the page loads (before the list's script has set it up: paging, filter line,
+               barcodes), the raw list is kept out of sight in the room of 10 rows, so nothing jumps
+               when it is set up. If the script never runs, the list shows after a few seconds. */
+            body:not(.pl-fallback) #product-list:not(.dataTable){visibility:hidden}
+            body:not(.pl-fallback) #product-list:not(.dataTable) tbody tr:nth-child(n+11){display:none}
+            body:not(.pl-fallback) #product-filter{display:none!important}
+            body:not(.pl-fallback) .product-filter-slot #product-filter{display:flex!important}
+        </style>
+        <script>setTimeout(function () { if (!document.querySelector('#product-list.dataTable')) document.body.classList.add('pl-fallback'); }, 15000);</script>
         <?php // Placed by the script below on the table's top line, between "Show entries" and "Search". ?>
         <form method="get" class="form-inline" id="product-filter">
             <span class="pf-pair"><label for="filter_category" class="mr-1 mb-0 font-weight-normal">Category</label>

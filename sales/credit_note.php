@@ -90,7 +90,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     };
     if (!hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) $fail('The page expired. Please try again.');
     $branch_id = (int)($_POST['branch_id'] ?? 0);
-    $wallet_id = (int)($_POST['wallet_id'] ?? 0);
+    // Pay from: Keep as Advance (the default: used against the customer's next purchase) or a wallet.
+    $keep_advance = (string)($_POST['wallet_id'] ?? '') === 'advance';
+    $wallet_id = $keep_advance ? 0 : (int)($_POST['wallet_id'] ?? 0);
     $note = (string)($_POST['note'] ?? '');
     $qtys = (array)($_POST['qty'] ?? []);
     $prices = (array)($_POST['price'] ?? []);
@@ -99,7 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$customer) $fail('Select a customer.');
     $branch_ok = sales_refund_query($conn, 'SELECT id FROM branches WHERE id=? AND user_id=? LIMIT 1', 'ii', [$branch_id, $cid])->get_result()->fetch_assoc();
     if (!$branch_ok) $fail('Select the branch the stock goes into.');
-    if ($wallet_id <= 0) $fail('Select the wallet the money is paid from.');
+    if (!$keep_advance && $wallet_id <= 0) $fail('Select the wallet the money is paid from.');
     $GLOBALS['stock_wallet_branch_id'] = $branch_id;
 
     $conn->begin_transaction();
@@ -151,8 +153,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $actor_id = (int)($_SESSION['login_user_id'] ?? $cid);
         $actor_name = trim((string)($_SESSION['login_name'] ?? ''));
         $return = sales_return_create($conn, $cid, $branch_id, $main_invoice, ['lines' => $pick_lines, 'total' => $total], $actor_id, $actor_name, $note);
-        // The whole value is paid back in cash from the chosen wallet.
-        sales_return_settle($conn, $cid, $branch_id, $main_invoice, $return, ['cash' => $total, 'wallet_id' => $wallet_id, 'due' => 0, 'advance' => 0, 'exchange' => 0]);
+        // The whole value is kept as the customer's advance, or paid back in cash from the chosen wallet.
+        sales_return_settle($conn, $cid, $branch_id, $main_invoice, $return, $keep_advance
+            ? ['cash' => 0, 'wallet_id' => 0, 'due' => 0, 'advance' => $total, 'exchange' => 0]
+            : ['cash' => $total, 'wallet_id' => $wallet_id, 'due' => 0, 'advance' => 0, 'exchange' => 0]);
         $conn->commit();
         header('Location: sales_return_print.php?id=' . (int)$return['id']);
         exit;
@@ -172,6 +176,24 @@ $branches = sales_refund_query($conn, 'SELECT id, branch_name, is_head_office FR
 $wallets = sales_refund_query($conn, "SELECT id, wallet_name, balance, branch_id FROM wallets WHERE user_id=? AND status='active' AND is_system<>2 ORDER BY is_system DESC, wallet_name", 'i', [$cid])->get_result()->fetch_all(MYSQLI_ASSOC);
 $default_branch = (int)selected_branch_id($conn, false);
 if ($default_branch <= 0 && $branches) $default_branch = (int)$branches[0]['id'];
+// History: the last 10 credit notes (every Sales Return carries one), of the chosen customer when
+// one is chosen, in the branch picked at the top (all branches when none).
+$cn_branch_scope = (int)selected_branch_id($conn, false);
+$history = sales_refund_query(
+    $conn,
+    'SELECT r.id, r.created_at, r.amount, r.return_value, r.advance_amount, r.due_adjusted, r.invoice_id, r.reason,
+            i.invoice_no, i.customer_name, c.customer_code, w.wallet_name, cn.invoice_no AS credit_no, b.branch_name
+     FROM sales_refunds r
+     LEFT JOIN invoices i ON i.id=r.invoice_id
+     LEFT JOIN customers c ON c.id=i.customer_id AND c.user_id=r.user_id
+     LEFT JOIN wallets w ON w.id=r.wallet_id
+     LEFT JOIN invoices cn ON cn.id=r.credit_invoice_id
+     LEFT JOIN branches b ON b.id=r.branch_id
+     WHERE r.user_id=?' . ($cn_branch_scope > 0 ? ' AND r.branch_id=' . $cn_branch_scope : '') . ($customer ? ' AND i.customer_id=' . (int)$customer_id : '') . '
+     ORDER BY r.id DESC LIMIT 10',
+    'i',
+    [$cid]
+)->get_result()->fetch_all(MYSQLI_ASSOC);
 $error = (string)($_SESSION['credit_note_error'] ?? '');
 unset($_SESSION['credit_note_error']);
 
@@ -184,6 +206,9 @@ require_once '../includes/sidebar.php';
 #cn-lines input.cn-qty{max-width:110px}#cn-lines input.cn-price{max-width:140px}
 .cn-meta{color:#6c757d;font-size:.82em}
 .cn-total{font-size:1.25rem;font-weight:700;color:#c62828}
+#cn-history-card > .card-header{display:flex;align-items:center}
+#cn-history-card > .card-header > .tt-filter{margin-left:auto}
+#cn-history td,#cn-history th{vertical-align:middle}
 </style>
 <section class="content"><div class="container-fluid">
 
@@ -225,15 +250,47 @@ require_once '../includes/sidebar.php';
                     <select name="branch_id" id="cn-branch" class="form-control" required>
                         <?php foreach ($branches as $b) { ?><option value="<?= (int)$b['id']; ?>" <?= (int)$b['id'] === $default_branch ? 'selected' : ''; ?>><?= $h($b['branch_name'] . (!empty($b['is_head_office']) ? ' (Head Office)' : '')); ?></option><?php } ?>
                     </select></div>
-                <div class="col-md-3 mb-2"><label class="mb-1">Pay from wallet <span class="text-danger">*</span></label>
+                <div class="col-md-3 mb-2"><label class="mb-1">Pay from <span class="text-danger">*</span></label>
                     <select name="wallet_id" id="cn-wallet" class="form-control" required></select>
                     <small class="cn-meta" id="cn-wallet-note"></small></div>
                 <div class="col-md-4 mb-2"><label class="mb-1">Note</label><input type="text" name="note" class="form-control" maxlength="500" placeholder="Optional"></div>
                 <div class="col-md-2 mb-2 d-flex align-items-end"><button type="submit" class="btn btn-danger btn-block" id="cn-save"><i class="fas fa-save mr-1"></i>Save Credit Note</button></div>
             </div>
-            <small class="text-muted">The stock goes back into the branch chosen here and the total is paid from the wallet (a wallet of that branch). Saved as a Sales Return with its credit note.</small>
+            <small class="text-muted">The stock goes back into the branch chosen here and the total is kept as the customer's advance or paid from a wallet of that branch. Saved as a Sales Return with its credit note.</small>
         </form>
         <?php } ?>
+    </div>
+</div>
+
+<?php // History: the last 10 credit notes; columns can be widened / narrowed and hidden (table tools). ?>
+<div class="card card-outline card-secondary" id="cn-history-card">
+    <div class="card-header"><h3 class="card-title"><i class="fas fa-history mr-2"></i>History <small class="text-muted">(last 10<?= $customer ? ' of ' . $h($customer['customer_name']) : ''; ?>)</small></h3><span id="cn-history-tools"></span></div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+        <table class="table table-bordered table-striped table-sm mb-0" id="cn-history" data-table-tools="#cn-history-tools">
+            <thead class="thead-light"><tr>
+                <th>Credit Note No</th><th>Date</th><th>Invoice No</th><th>Customer</th><th>Branch</th>
+                <th class="text-right">Total</th><th class="text-right">Cash Refund</th><th class="text-right">Advance</th><th>Note</th><th>Action</th>
+            </tr></thead>
+            <tbody>
+            <?php if (!$history) { ?><tr><td colspan="10" class="text-center text-muted">No credit note yet.</td></tr><?php } ?>
+            <?php foreach ($history as $row) { $value = (float)$row['return_value'] > 0 ? (float)$row['return_value'] : (float)$row['amount']; ?>
+                <tr>
+                    <td><?= $h($row['credit_no'] ?: ('#' . $row['id'])); ?></td>
+                    <td class="text-nowrap"><?= $h(app_date($row['created_at'])); ?></td>
+                    <td><a href="view_invoice.php?id=<?= (int)$row['invoice_id']; ?>"><?= $h($row['invoice_no']); ?></a></td>
+                    <td><?= $h($row['customer_name']); ?><?= !empty($row['customer_code']) ? ' <span class="cn-meta">(ID: ' . $h($row['customer_code']) . ')</span>' : ''; ?></td>
+                    <td><?= $h($row['branch_name'] ?? ''); ?></td>
+                    <td class="text-right"><?= number_format($value, 2); ?></td>
+                    <td class="text-right"><?= number_format((float)$row['amount'], 2); ?><?= (float)$row['amount'] > 0 && !empty($row['wallet_name']) ? '<br><span class="cn-meta">' . $h($row['wallet_name']) . '</span>' : ''; ?></td>
+                    <td class="text-right"><?= number_format((float)$row['advance_amount'], 2); ?></td>
+                    <td><?= $h($row['reason'] ?? ''); ?></td>
+                    <td class="text-nowrap"><a href="sales_return_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-xs"><i class="fas fa-print mr-1"></i>Print</a></td>
+                </tr>
+            <?php } ?>
+            </tbody>
+        </table>
+        </div>
     </div>
 </div>
 
@@ -286,15 +343,17 @@ $page_script = ($page_script ?? '') . '<script>
     // Wallets of the branch the stock goes into (a return is paid in that branch).
     function fillWallets() {
         var branch = parseInt($("#cn-branch").val(), 10), box = $("#cn-wallet").empty();
+        // First and chosen by default: Keep as Advance (used against the customer\'s next purchase).
+        box.append($("<option>").val("advance").text("Keep as Advance"));
         wallets.filter(function (w) { return w.branch === branch; }).forEach(function (w) {
             box.append($("<option>").val(w.id).text(w.name + " (" + money(w.balance) + ")").attr("data-balance", w.balance));
         });
-        if (!box.children().length) box.append("<option value=\"\">No wallet in this branch</option>");
         total();
     }
     function walletNote(sum) {
         var opt = $("#cn-wallet option:selected"), bal = parseFloat(opt.attr("data-balance"));
         var note = $("#cn-wallet-note");
+        if (opt.val() === "advance") { note.text("Used against the customer\'s next purchase.").removeClass("text-danger"); return; }
         if (isNaN(bal)) { note.text(""); return; }
         note.text(sum > bal + 0.004 ? "Not enough balance in this wallet." : "").toggleClass("text-danger", sum > bal + 0.004);
     }

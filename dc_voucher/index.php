@@ -24,6 +24,31 @@ $back = static function (array $extra = []) {
     return 'index.php' . (($query + $extra) ? '?' . http_build_query($query + $extra) : '');
 };
 
+// A customer / vendor picked on a form: their balance in the main ledger (the same figure as their
+// Ledger page): {balance: +due / -advance / 0}. A customer's Due is what they owe; a vendor's Due is
+// what is owed to them.
+if (isset($_GET['main_balance'])) {
+    header('Content-Type: application/json');
+    $mb_balance = null;
+    if (preg_match('/^(customer|vendor)-(\d+)$/', (string)$_GET['main_balance'], $mb)) {
+        try {
+            if ($mb[1] === 'customer') {
+                require_once '../includes/customer_due_allocation_helper.php';
+                $mb_ok = mysqli_fetch_row(mysqli_query($conn, 'SELECT id FROM customers WHERE id=' . (int)$mb[2] . ' AND user_id=' . $user_id . ' LIMIT 1'));
+                if ($mb_ok) $mb_balance = (float)customer_signed_balance_total($conn, $user_id, (int)$mb[2]);
+            } else {
+                require_once '../includes/supplier_ledger_helper.php';
+                $mb_data = supplier_ledger_data($conn, $user_id, (int)$mb[2]);
+                if ($mb_data) $mb_balance = (float)$mb_data['current_due'];
+            }
+        } catch (Throwable $e) {
+            error_log('dc_voucher main_balance: ' . $e->getMessage());
+        }
+    }
+    echo json_encode($mb_balance === null ? ['ok' => false] : ['ok' => true, 'balance' => round($mb_balance, 2)]);
+    exit;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = (string)($_POST['action'] ?? '');
     if (!hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) { header('Location: index.php?error=' . urlencode('The page expired. Please try again.')); exit; }
@@ -341,12 +366,29 @@ $page_script = ($page_script ?? '') . '<script>
             : (bal > 0 ? "<span class=\"text-danger font-weight-bold\">To receive: " + money(bal) + "</span>" : "<span class=\"text-success font-weight-bold\">To pay: " + money(-bal) + "</span>");
     }
     function num(opt, key) { return parseFloat(opt.data(key)) || 0; }
+    // The party main ledger: Settled (0), Due or Advance with the amount, fetched once per party.
+    var mainCache = {};
+    function mainLedger(opt, box) {
+        var key = opt.val(), slot = $("<span class=\"dc-main-bal\">").html("&nbsp;·&nbsp; Main ledger: <span class=\"text-muted\">…</span>");
+        var first = box.find("a").first();
+        if (first.length) first.before(slot, " "); else box.append(slot);
+        var paint = function (r) {
+            if (!r || !r.ok) { slot.html("&nbsp;·&nbsp; Main ledger: <span class=\"text-muted\">-</span>"); return; }
+            var b = r.balance;
+            slot.html("&nbsp;·&nbsp; Main ledger: " + (Math.abs(b) < 0.005 ? "<b class=\"text-muted\">Settled (0.00)</b>"
+                : (b > 0 ? "<b class=\"text-danger\">Due: " + money(b) + "</b>" : "<b class=\"text-success\">Advance: " + money(-b) + "</b>")));
+        };
+        if (mainCache[key]) { mainCache[key].then(paint); return; }
+        mainCache[key] = $.getJSON("index.php", {main_balance: key}).then(function (r) { return r; }, function () { delete mainCache[key]; return null; });
+        mainCache[key].then(paint);
+    }
     function links(opt) { return " &nbsp;<a href=\"ledger.php?party=" + encodeURIComponent(opt.val()) + "\">Voucher ledger</a> &nbsp;<a href=\"" + opt.data("ledger") + "\">Main ledger</a>"; }
     // Voucher side: debit, credit and the voucher balance.
     function voucherSummary() {
         var opt = vPart.find("option:selected"), box = $("#dc-party-sum");
         if (!opt.val()) { box.hide(); return; }
         box.html("Debit: <b>" + money(num(opt, "debit")) + "</b> &nbsp;·&nbsp; Credit: <b>" + money(num(opt, "credit")) + "</b> &nbsp;·&nbsp; " + balanceHtml(num(opt, "balance")) + links(opt)).show();
+        mainLedger(opt, box);
     }
     // Return side: what is still open; Receive / Pay and the amount follow it.
     function returnSummary() {
@@ -354,6 +396,7 @@ $page_script = ($page_script ?? '') . '<script>
         if (!opt.val()) { box.hide(); return; }
         var bal = num(opt, "balance");
         box.html("Received: <b>" + money(num(opt, "received")) + "</b> &nbsp;·&nbsp; Paid: <b>" + money(num(opt, "paid")) + "</b> &nbsp;·&nbsp; " + balanceHtml(bal) + links(opt)).show();
+        mainLedger(opt, box);
         if (Math.abs(bal) >= 0.005) {
             $("#dr-type").val(bal > 0 ? "receive" : "pay");
             $("#dr-amount").val((Math.round(Math.abs(bal) * 100) / 100).toFixed(2));

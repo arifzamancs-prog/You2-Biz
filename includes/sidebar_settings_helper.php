@@ -159,6 +159,8 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('product_categories', 'Categories', app_path('product_categories/index.php'), 'products', 71),
         sidebar_setting_item('product_list', 'Products', app_path('products/index.php'), 'products', 72),
         sidebar_setting_item('expired_product', 'Expired Product', app_path('products/expired.php'), 'products', 73),
+        // Re-brand (stock companies): a known Products menu, so a saved layout places it in Products.
+        sidebar_setting_item('product_rebrand', 'Re-brand', app_path('products/rebrand.php'), 'products', 74),
         sidebar_setting_item('project_package', $module, '', '', 80),
         sidebar_setting_item('project_package_projects', $project, app_path('project_package/projects.php'), 'project_package', 81),
         sidebar_setting_item('project_package_packages', $package_list, app_path('project_package/packages.php'), 'project_package', 82),
