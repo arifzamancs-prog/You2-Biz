@@ -759,7 +759,7 @@ unset($_SESSION['company_switch_notice']);
                 <?php
                 if(is_admin_user() && !is_super_admin_user()){
                     $sidebar_eshop = eshop_company_settings($conn, (int)$_SESSION['user_id']);
-                    if($sidebar_eshop && (int)$sidebar_eshop['enabled']){
+                    if($sidebar_eshop && (int)$sidebar_eshop['enabled'] && !(function_exists('you2biz_offline_mode') && you2biz_offline_mode())){ // no E-shop offline (needs the internet)
                         sidebar_item(app_path('eshop/index.php'), 'E-shop', 'fas fa-store');
                     }
                     // Dummy Air Ticket: every Travel Agency company (company administrator only).
@@ -1315,6 +1315,9 @@ unset($_SESSION['company_switch_notice']);
                     if(is_admin_user() && !is_super_admin_user() && !$sidebar_is_car_parking) { $sidebar_admin_items[] = ['href' => app_path('personal_loan/index.php'), 'label' => 'Personal Loan', 'icon' => 'fas fa-hand-holding-usd']; }
                     // Debit/Credit Voucher: vouchers with customers and vendors (posted ones go to their ledger); admin; Inventory & Sales and Fashion Retail.
                     if(is_admin_user() && !is_super_admin_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) { $sidebar_admin_items[] = ['href' => app_path('dc_voucher/index.php'), 'label' => 'Debit/Credit Voucher', 'icon' => 'fas fa-file-invoice-dollar']; }
+                    // Offline version only: Backup (daily backups, Backup now, download to a USB stick).
+                    if(is_admin_user() && function_exists('you2biz_offline_mode') && you2biz_offline_mode()) $sidebar_admin_items[] = ['href' => app_path('offline/backup.php'), 'label' => 'Backup', 'icon' => 'fas fa-database'];
+                    if(is_admin_user() && function_exists('you2biz_offline_mode') && you2biz_offline_mode()) $sidebar_admin_items[] = ['href' => app_path('offline/license.php'), 'label' => 'License', 'icon' => 'fas fa-key'];
                     // Recycle Bin: deleted records kept 45 days for the admin to restore.
                     if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/recycle_bin.php'), 'label' => 'Recycle Bin', 'icon' => 'fas fa-trash-restore'];
                     if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/theme.php'), 'label' => 'Theme', 'icon' => 'fas fa-palette'];

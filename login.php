@@ -205,7 +205,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         maintenance_page('Only the Super Admin can log in while the system update is running.');
     }
 
-    if (is_super_admin_login($login, $password)) {
+    // Offline version (includes/offline_config.php, never on live): no Super Admin login there.
+    require_once __DIR__ . '/includes/offline_mode_helper.php';
+    if (is_super_admin_login($login, $password) && !you2biz_offline_mode()) {
         if(function_exists('super_admin_login_email_otp_status') && super_admin_login_email_otp_status() === 'active'){
             $super_admin_user = [
                 'id' => -1,

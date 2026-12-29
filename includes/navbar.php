@@ -195,6 +195,10 @@ if (
     .lead-followup-due { display: block; color: #d97706; font-size: 12px; font-weight: 600; margin-top: 5px; }
 </style>
 
+<?php // Offline version: the license runs out within 15 days — a reminder bar (offline_license_helper.php). ?>
+<?php $navbar_license = $GLOBALS['you2biz_license_state'] ?? null; if (is_array($navbar_license) && !empty($navbar_license['ok']) && (int)$navbar_license['days_left'] <= 15) { ?>
+<div class="alert alert-warning text-center mb-0 py-1 rounded-0" role="status"><i class="fas fa-key mr-1"></i>The license ends on <strong><?= htmlspecialchars(date('d-m-Y', strtotime($navbar_license['expiry']))); ?></strong> (<?= (int)$navbar_license['days_left']; ?> day<?= (int)$navbar_license['days_left'] === 1 ? '' : 's'; ?> left). Get a new key: Admin → License.</div>
+<?php } ?>
 <?php // Live Support shows its own bar (assets/js/live_support.js) instead of this one. ?>
 <?php if(!empty($_SESSION['admin_access']) && !empty($_SESSION['super_admin_backup']) && empty($_SESSION['admin_access']['live_support'])){ ?>
 <div class="admin-access-banner" role="status">

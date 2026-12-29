@@ -174,6 +174,9 @@ function sms_gateway_config($conn = null)
 
 function sms_get_account_info($conn, $token)
 {
+    // Offline version: no internet, so no SMS gateway.
+    require_once __DIR__ . '/offline_mode_helper.php';
+    if (you2biz_offline_mode()) return ['success' => false, 'error' => you2biz_offline_message(), 'data' => [], 'raw' => ''];
     $token = trim((string)$token);
     $settings = system_settings_all($conn);
     $url = trim((string)($settings['sms_account_api_url'] ?? 'https://api.bdbulksms.net/g_api.php'));
@@ -341,6 +344,9 @@ function sms_normalize_phone($phone)
 function sms_send_bulk_message($token, $phones, $message)
 {
     global $conn;
+    // Offline version: no internet, so no SMS.
+    require_once __DIR__ . '/offline_mode_helper.php';
+    if (you2biz_offline_mode()) return ['success' => false, 'error' => you2biz_offline_message(), 'raw' => '', 'items' => [], 'sent' => 0, 'failed' => count((array)$phones)];
 
     $token = trim((string)$token);
     $message = trim((string)$message);

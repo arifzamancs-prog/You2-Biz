@@ -3120,6 +3120,28 @@ document.addEventListener('DOMContentLoaded', function () {
                                         class="btn btn-outline-danger btn-sm">
                                         <i class="fas fa-trash"></i> Delete All Data
                                     </a>
+                                    <?php if ($company_type === 'Stock Product') { // Offline version: this company's own copy for its PC (database + its files + guide), read only here. ?>
+                                    <a
+                                        href="<?= htmlspecialchars(app_path('super_admin/offline_package.php?company_id=' . (int)$row['id'])); ?>"
+                                        class="btn btn-outline-dark btn-sm"
+                                        title="Download this company's offline version package (database, its files, install guide)"
+                                        onclick="return confirm('Make the offline package of this company? Only its own data is put in; nothing here is changed.');">
+                                        <i class="fas fa-laptop"></i> Offline Package
+                                    </a>
+                                    <a
+                                        href="<?= htmlspecialchars(app_path('super_admin/offline_program.php?company_id=' . (int)$row['id'])); ?>"
+                                        class="btn btn-outline-dark btn-sm"
+                                        title="Download the You2 Biz program for this company's offline copy (take a new one after each update)"
+                                        onclick="return confirm('Make the offline program (all program files, about a minute)? Nothing here is changed.');">
+                                        <i class="fas fa-file-archive"></i> Offline Program
+                                    </a>
+                                    <a
+                                        href="<?= htmlspecialchars(app_path('super_admin/offline_license.php?company_id=' . (int)$row['id'])); ?>"
+                                        class="btn btn-outline-dark btn-sm"
+                                        title="Make the license key of this company's offline copy (PC ID + expiry)">
+                                        <i class="fas fa-key"></i> Offline License
+                                    </a>
+                                    <?php } ?>
                                 </div>
                             </div>
                         </td>

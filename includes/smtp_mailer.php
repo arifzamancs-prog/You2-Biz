@@ -30,6 +30,9 @@ function smtp_configuration_status($conn)
 function smtp_send_mail($to_email, $to_name, $subject, $html_body, $attachments = [], $mail_options = [])
 {
     global $conn;
+    // Offline version: no internet, so no email (answers at once instead of waiting for a timeout).
+    require_once __DIR__ . '/offline_mode_helper.php';
+    if (you2biz_offline_mode()) return [false, you2biz_offline_message()];
 
     $settings = isset($conn) && $conn instanceof mysqli
         ? system_settings_all($conn)

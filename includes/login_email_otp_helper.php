@@ -25,6 +25,9 @@ function login_email_otp_status($user)
 
 function login_email_otp_enabled($user)
 {
+    // Offline version: no email, so no login OTP.
+    require_once __DIR__ . '/offline_mode_helper.php';
+    if (you2biz_offline_mode()) return false;
     return login_email_otp_status($user) === 'active';
 }
 

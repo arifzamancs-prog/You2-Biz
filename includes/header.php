@@ -46,7 +46,9 @@ if (function_exists('ls_header_hook') && isset($conn) && $conn instanceof mysqli
 require_once __DIR__ . '/branding_helper.php';
 require_once __DIR__ . '/installation_reporting_helper.php';
 require_once __DIR__ . '/theme_helper.php';
-if (isset($conn) && $conn instanceof mysqli) installation_reporting_schedule($conn);
+// Offline version: no installation report (no internet; it would only wait for a timeout).
+require_once __DIR__ . '/offline_mode_helper.php';
+if (isset($conn) && $conn instanceof mysqli && !you2biz_offline_mode()) installation_reporting_schedule($conn);
 
 $app_favicon_url = branding_favicon_url(isset($conn) ? $conn : null);
 $app_site_title = branding_site_title(isset($conn) ? $conn : null);

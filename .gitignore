@@ -16,3 +16,6 @@ storage/live/
 # Server PHP error files and per-server PHP settings (live hosting)
 error_log
 .user.ini
+
+# Offline version switch: made only inside the Offline Program package, never on live or in git.
+includes/offline_config.php

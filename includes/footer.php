@@ -572,7 +572,10 @@ if (function_exists('online_presence_heartbeat_script') && (int)($_SESSION['user
 }
 // Live Support: waits for a support request, or runs the session (live_support_helper.php).
 require_once __DIR__ . '/live_support_helper.php';
-echo ls_footer_script();
+require_once __DIR__ . '/offline_mode_helper.php';
+// Offline version: no Live Support (needs the internet); a database backup once a day instead.
+if (!you2biz_offline_mode()) echo ls_footer_script();
+else you2biz_offline_daily_backup($conn ?? null);
 ?>
 <script>
 // Number boxes (price, qty, amount...): turning the mouse wheel over a box being typed in

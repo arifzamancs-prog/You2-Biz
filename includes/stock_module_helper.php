@@ -164,6 +164,12 @@ function ensure_stock_module_feature_column($conn)
 // controls sidebar visibility and direct URLs on every request.
 function stock_module_bootstrap($conn)
 {
+    // Offline version only (off on live): every page needs a good license key for this PC.
+    require_once __DIR__ . '/offline_mode_helper.php';
+    if (you2biz_offline_mode()) {
+        require_once __DIR__ . '/offline_license_helper.php';
+        you2biz_license_require($conn);
+    }
     require_once __DIR__ . '/company_settings_helper.php';
     // Branch tables are also required by the login-time stock bootstrap.
     // Create them before any branch query so a fresh installation can log in.
