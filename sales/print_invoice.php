@@ -882,6 +882,10 @@ window.addEventListener('load', preparePosPrintPage);
         <span>Date</span>
         <span><?= htmlspecialchars(invoice_print_datetime_display($invoice)); ?></span>
     </div>
+    <?php // Create Invoice(DO): the DO No.s sold on this invoice (bold on the receipt). ?>
+    <?php require_once __DIR__ . '/../includes/do_sales_helper.php'; $pos_do_nos = do_sales_invoice_do_nos($conn, $invoice_id); if($pos_do_nos !== ''){ ?>
+    <div class="line"><span>DO No.</span><strong><?= htmlspecialchars($pos_do_nos); ?></strong></div>
+    <?php } ?>
     <div class="line">
         <span>Customer</span>
         <span><?= htmlspecialchars($invoice['customer_name']); ?></span>
@@ -1539,6 +1543,15 @@ window.addEventListener('load', function () {
             <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_po_no'); ?>>
                 <span class="label">PO No.</span>
                 <span class="value"><?= htmlspecialchars($invoice_po_no); ?></span>
+            </div>
+            <?php }
+            // Create Invoice(DO): the DO No.s sold on this invoice, highlighted.
+            require_once __DIR__ . '/../includes/do_sales_helper.php';
+            $invoice_do_nos = do_sales_invoice_do_nos($conn, $invoice_id);
+            if($invoice_do_nos !== ''){ ?>
+            <div class="line">
+                <span class="label">DO No.</span>
+                <span class="value"><strong style="background:#fff3cd;border:1px solid #f0c36d;border-radius:3px;padding:0 6px;-webkit-print-color-adjust:exact;print-color-adjust:exact"><?= htmlspecialchars($invoice_do_nos); ?></strong></span>
             </div>
             <?php } ?>
 

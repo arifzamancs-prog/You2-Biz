@@ -25,6 +25,8 @@ if ($show_warranty) product_warranty_schema($conn);
 require_once '../includes/product_serial_helper.php';
 require_once '../includes/product_purchase_details_helper.php';
 require_once '../includes/qty_unit_helper.php';
+require_once '../includes/product_location_helper.php';
+if(product_location_enabled($conn, (int)($_SESSION['user_id'] ?? 0))) product_location_schema($conn); // before any transaction
 if(qty_unit_enabled($conn, (int)($_SESSION['user_id'] ?? 0))) qty_unit_ensure_columns($conn); // before any transaction
 require_once '../includes/product_hide_helper.php';
 require_once '../includes/route_sales_helper.php';
@@ -254,6 +256,8 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     if($stock_saved) product_purchase_details_save($conn, $user_id, $id, $_POST);
     // Sell by Pcs/Pair/Set (Super Admin setting): the product's unit.
     if($stock_saved && qty_unit_enabled($conn, $user_id)) qty_unit_save($conn, $user_id, $id, $_POST['qty_unit'] ?? 'pcs');
+    // Product Location: the Rack No. (saved whenever its switch was on the form).
+    if($stock_saved) product_location_save($conn, $user_id, $id, $_POST);
     if($stock_saved && $show_serial){
         try{
             product_serial_set_enabled($conn, $user_id, $id, $serial_on);
@@ -450,6 +454,8 @@ require_once '../includes/sidebar.php';
                     <div class="form-group">
                         <label>Sale Price</label>
                         <input type="number" step="0.01" name="sale_price" class="form-control" value="<?= $product['sale_price']; ?>">
+                        <?php // Product Location (Super Admin option, or a product that already has a rack): the switch and Rack No. ?>
+                        <?php $edit_rack = product_location_get($conn, $user_id, $id); if(product_location_enabled($conn, (int)$user_id) || $edit_rack !== ''){ echo product_location_field_html($edit_rack); } ?>
                     </div>
                 </div>
 

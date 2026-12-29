@@ -180,6 +180,8 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('stock_receive_request', 'Product Send/Receive', app_path('sales/receive_stock.php'), 'stock_sales', 5),
         sidebar_setting_item('stock_report', 'Sales Report', app_path('warehouse/sales_report.php'), 'stock_sales', 7),
         sidebar_setting_item('stock_sales_return', 'Sales Return', app_path('sales/sales_return.php'), 'stock_sales', 8),
+        sidebar_setting_item('stock_do_sales', 'Create Invoice(DO)', app_path('do_sales/index.php'), 'stock_sales', 1),
+        sidebar_setting_item('stock_credit_note', 'Credit Note', app_path('sales/credit_note.php'), 'stock_sales', 8),
         sidebar_setting_item('stock_partner_shops', 'Partner Shops', app_path('sales/partner_shops.php'), 'stock_sales', 9),
         sidebar_setting_item('supplier_list', supplier_display_text('Suppliers'), app_path('suppliers/index.php'), 'suppliers', 101),
         sidebar_setting_item('purchase_create', 'Purchase', app_path('purchases/create.php'), 'suppliers', 102),
@@ -218,6 +220,8 @@ function sidebar_default_layout_items_base($project_package_labels = [], $compan
         sidebar_setting_item('profit_cash_out', 'Wallet Cash In/Out', app_path('profit_cash_out/index.php'), 'admin', 137),
         // Personal Loan (admin only, not Car Parking): a known Admin menu, so a saved layout places it in Admin.
         sidebar_setting_item('personal_loan', 'Personal Loan', app_path('personal_loan/index.php'), 'admin', 137),
+        // Debit/Credit Voucher (admin; Inventory & Sales and Fashion Retail): a known Admin menu too.
+        sidebar_setting_item('dc_voucher', 'Debit/Credit Voucher', app_path('dc_voucher/index.php'), 'admin', 137),
         sidebar_setting_item('theme_settings', 'Theme', app_path('user_management/theme.php'), 'admin', 138),
         sidebar_setting_item('sidebar_settings', 'Slidebar Settings', app_path('user_management/sidebar_settings.php'), 'admin', 138),
         // Product Management (expiry option) starts hidden; Sidebar Settings can show it.

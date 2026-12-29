@@ -9,6 +9,7 @@ require_once '../includes/product_image_helper.php';
 require_once '../includes/project_package_helper.php';
 require_once '../includes/barcode_helper.php';
 require_once '../includes/product_share_helper.php';
+require_once '../includes/product_location_helper.php'; // Product Location: [Rack no. …] beside the name
 require_once '../includes/product_purchase_details_helper.php';
 require_once '../includes/product_hide_helper.php';
 product_hide_schema($conn);

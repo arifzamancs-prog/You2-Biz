@@ -896,6 +896,9 @@ unset($_SESSION['company_switch_notice']);
                                 $sidebar_create_invoice_item, // Create Invoice, or Create Invoice(CB) (Super Admin)
                                 ['href'=>app_path('sales/invoice_list.php'),'label'=>'Invoice List'],
                             ];
+                            // Create Invoice(DO): Delivery Order purchase and sale (Super Admin setting; Inventory & Sales).
+                            require_once __DIR__ . '/do_sales_helper.php';
+                            if(!is_agent_user() && !is_super_admin_user() && do_sales_enabled($conn, (int)$_SESSION['user_id'])) array_splice($stock_sales_items, 1, 0, [['href'=>app_path('do_sales/index.php'),'label'=>'Create Invoice(DO)']]);
                             if(in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {
                                 $stock_sales_items[] = ['href'=>app_path('sales/stock_product.php'),'label'=>'My Stock'];
                                 // Quotation and Delivery Challan: printed only, no accounting (sales_document_helper.php).
@@ -903,6 +906,8 @@ unset($_SESSION['company_switch_notice']);
                             }
                             if(!is_agent_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {
                                 $stock_sales_items[] = ['href'=>app_path('sales/sales_return.php'),'label'=>'Sales Return'];
+                                // Credit Note: a customer returns products from everything they bought (admin only).
+                                if(is_admin_user() && !is_super_admin_user()) $stock_sales_items[] = ['href'=>app_path('sales/credit_note.php'),'label'=>'Credit Note'];
                                 // Route Sales (SR route sheets): when Super Admin has turned it on.
                                 require_once __DIR__ . '/route_sales_helper.php';
                                 if(route_sales_enabled($conn, (int)$_SESSION['user_id'])) $stock_sales_items[] = ['href'=>app_path('sales/route_sheets.php'),'label'=>'Wholesale Distribution'];
@@ -939,6 +944,9 @@ unset($_SESSION['company_switch_notice']);
                         'label' => 'Invoice List',
                     ],
                 ];
+                // Create Invoice(DO): Delivery Order purchase and sale (Super Admin setting; Inventory & Sales), under Create Invoice.
+                require_once __DIR__ . '/do_sales_helper.php';
+                if(!is_agent_user() && !is_super_admin_user() && do_sales_enabled($conn, (int)$_SESSION['user_id'])) array_splice($sidebar_sales_items, 1, 0, [['href' => app_path('do_sales/index.php'), 'label' => 'Create Invoice(DO)']]);
                 if(in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) {
                     $sidebar_sales_items[] = [
                         'href' => app_path('sales/stock_product.php'),
@@ -955,6 +963,8 @@ unset($_SESSION['company_switch_notice']);
                         'href' => app_path('sales/sales_return.php'),
                         'label' => 'Sales Return',
                     ];
+                    // Credit Note: a customer returns products from everything they bought (admin only).
+                    if(is_admin_user() && !is_super_admin_user()) $sidebar_sales_items[] = ['href' => app_path('sales/credit_note.php'), 'label' => 'Credit Note'];
                     // Route Sales (SR route sheets): when Super Admin has turned it on.
                     require_once __DIR__ . '/route_sales_helper.php';
                     if(route_sales_enabled($conn, (int)$_SESSION['user_id'])) $sidebar_sales_items[] = ['href' => app_path('sales/route_sheets.php'), 'label' => 'Wholesale Distribution'];
@@ -1292,6 +1302,8 @@ unset($_SESSION['company_switch_notice']);
                     if(!is_manager_user() || manager_has_selected_admin_sidebar_permission('profit_cash_out')) $sidebar_admin_items[] = ['href' => app_path('profit_cash_out/index.php'), 'label' => 'Wallet Cash In/Out', 'icon' => 'fas fa-coins'];
                     // Personal Loan: the owner's own loans (a record only; admin; not Car Parking).
                     if(is_admin_user() && !is_super_admin_user() && !$sidebar_is_car_parking) { $sidebar_admin_items[] = ['href' => app_path('personal_loan/index.php'), 'label' => 'Personal Loan', 'icon' => 'fas fa-hand-holding-usd']; }
+                    // Debit/Credit Voucher: vouchers with customers and vendors (posted ones go to their ledger); admin; Inventory & Sales and Fashion Retail.
+                    if(is_admin_user() && !is_super_admin_user() && in_array(project_package_company_type($conn, (int)$_SESSION['user_id']), ['Stock Product', 'Fashion house'], true)) { $sidebar_admin_items[] = ['href' => app_path('dc_voucher/index.php'), 'label' => 'Debit/Credit Voucher', 'icon' => 'fas fa-file-invoice-dollar']; }
                     // Recycle Bin: deleted records kept 45 days for the admin to restore.
                     if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/recycle_bin.php'), 'label' => 'Recycle Bin', 'icon' => 'fas fa-trash-restore'];
                     if(is_admin_user() && !is_super_admin_user()) $sidebar_admin_items[] = ['href' => app_path('user_management/theme.php'), 'label' => 'Theme', 'icon' => 'fas fa-palette'];

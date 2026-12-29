@@ -66,6 +66,26 @@ ensure_product_management_columns($conn);
 if(($_SESSION['company_type'] ?? '') !== 'Housing') ensure_fifo_only_product_categories($conn, $user_id);
 ensure_expense_support_tables($conn, $user_id);
 
+// Create Invoice(DO): a purchase with a DO No. (from the DO page) is a Delivery Order. Its columns
+// and the DO No. check come before the transaction; it goes back to the DO page afterwards.
+require_once '../includes/do_sales_helper.php';
+$do_mode = isset($_POST['do_no']);
+$do_no = $do_mode ? do_sales_clean_no($_POST['do_no']) : '';
+if($do_mode){
+    $do_back = '../do_sales/index.php';
+    if(!do_sales_enabled($conn, (int)$user_id)){
+        header('Location:create.php');
+        exit;
+    }
+    do_sales_schema($conn);
+    $do_error = $do_no === '' ? 'Enter the DO No.' : (do_sales_no_taken($conn, (int)$user_id, $do_no) ? 'DO No. ' . $do_no . ' is already used. Write another DO No.' : '');
+    if($do_error !== ''){
+        $_SESSION['do_error'] = $do_error;
+        header('Location:' . $do_back);
+        exit;
+    }
+}
+
 if($_SERVER['REQUEST_METHOD'] != 'POST'){
     header("Location:index.php");
     exit;
@@ -519,6 +539,16 @@ try{
     mysqli_stmt_execute($stmt);
     $purchase_id = mysqli_insert_id($conn);
 
+    // Create Invoice(DO): the purchase carries its DO No. (checked again here, inside the transaction).
+    if($do_mode){
+        if(do_sales_no_taken($conn, (int)$user_id, $do_no)) throw new Exception('DO No. ' . $do_no . ' is already used. Write another DO No.');
+        $do_stmt = mysqli_prepare($conn, 'UPDATE purchases SET do_no=? WHERE id=? AND user_id=?');
+        $do_purchase_id = (int)$purchase_id;
+        $do_user_id = (int)$user_id;
+        mysqli_stmt_bind_param($do_stmt, 'sii', $do_no, $do_purchase_id, $do_user_id);
+        mysqli_stmt_execute($do_stmt);
+    }
+
     foreach($items as $item){
         $product_id = (int)$item['product_id'];
         $qty = (int)$item['qty'];
@@ -546,6 +576,10 @@ try{
         mysqli_stmt_bind_param($stmt, "iisidd", $purchase_id, $product_id, $variant_name, $qty, $price, $total);
         mysqli_stmt_execute($stmt);
         $purchase_item_id = (int)mysqli_insert_id($conn);
+        // Create Invoice(DO): the Sale Price given here is the DO's sale price for this line.
+        if($do_mode){
+            mysqli_query($conn, 'UPDATE purchase_items SET do_sale_price=' . round((float)($item['sale_price'] ?? 0), 2) . ' WHERE id=' . $purchase_item_id);
+        }
 
         if($purchase_serial_enabled){
             $line_key = $item['line_key'] ?? null;
@@ -683,10 +717,21 @@ try{
     }
     // Save Purchase & Print: the purchase page opens the print view of this purchase.
     $_SESSION['purchase_print_id'] = (int)$purchase_id;
+    if($do_mode){
+        // Back to the DO page, which offers this DO's purchase print.
+        unset($_SESSION['success'], $_SESSION['purchase_print_id']);
+        header('Location:' . $do_back . '?purchased=' . (int)$purchase_id);
+        exit;
+    }
     header("Location:create.php?success=1");
     exit;
 }catch(Exception $e){
     mysqli_rollback($conn);
+    if($do_mode){
+        $_SESSION['do_error'] = $e->getMessage();
+        header('Location:' . $do_back);
+        exit;
+    }
     $_SESSION['error'] = $e->getMessage();
     header("Location:create.php");
     exit;

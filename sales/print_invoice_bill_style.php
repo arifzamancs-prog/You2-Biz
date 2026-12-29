@@ -116,6 +116,8 @@ if (!empty($net_only)) {
     <table class="bill-no"<?= $invoice_part_style('title'); ?>>
         <tr><td>Bill No</td><td class="colon">:</td><td><?= $bill_no; ?></td></tr>
         <tr><td>Bill Date</td><td class="colon">:</td><td><?= htmlspecialchars($bill_date); ?></td></tr>
+        <?php // Create Invoice(DO): the DO No.s sold on this invoice, highlighted. ?>
+        <?php require_once __DIR__ . '/../includes/do_sales_helper.php'; $bill_do_nos = do_sales_invoice_do_nos($conn, $invoice_id); if ($bill_do_nos !== '') { ?><tr><td>DO No</td><td class="colon">:</td><td><strong style="background:#fff3cd;border:1px solid #f0c36d;border-radius:3px;padding:0 5px;-webkit-print-color-adjust:exact;print-color-adjust:exact"><?= htmlspecialchars($bill_do_nos); ?></strong></td></tr><?php } ?>
     </table>
 </section>
 

@@ -235,7 +235,7 @@ function product_form_options($conn, $company_id)
     $row = $company_id > 0 ? mysqli_fetch_row(mysqli_query($conn, "SELECT product_form_options, sale_by_model FROM users WHERE id={$company_id} LIMIT 1")) : null;
     $saved = json_decode((string)($row[0] ?? ''), true);
     $saved = is_array($saved) ? $saved : [];
-    return $cache[$company_id] = ['purchase_details' => !empty($saved['purchase_details']) || (int)($row[1] ?? 0) === 1, 'serial' => !empty($saved['serial'])];
+    return $cache[$company_id] = ['purchase_details' => !empty($saved['purchase_details']) || (int)($row[1] ?? 0) === 1, 'serial' => !empty($saved['serial']), 'location' => !empty($saved['location'])];
 }
 
 function product_form_option_enabled($conn, $company_id, $key)
@@ -248,7 +248,7 @@ function product_form_options_save($conn, $company_id, array $options)
     // Only the keys given change; the others keep their saved value (Super Admin saves one at a time).
     $current = product_form_options($conn, $company_id);
     $merged = [];
-    foreach (['purchase_details', 'serial'] as $key) {
+    foreach (['purchase_details', 'serial', 'location'] as $key) {
         $merged[$key] = array_key_exists($key, $options) ? (!empty($options[$key]) ? 1 : 0) : (!empty($current[$key]) ? 1 : 0);
     }
     $json = json_encode($merged);

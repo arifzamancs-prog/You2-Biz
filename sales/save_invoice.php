@@ -48,6 +48,14 @@ if($route_sheet_id > 0){
     }
     $GLOBALS['route_sheet_current'] = $route_sheet_id;
 }
+// Create Invoice(DO): the DOs sold on this invoice (their products come fixed); columns before the transaction.
+require_once '../includes/do_sales_helper.php';
+$do_purchase_ids = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($_POST['do_purchase_ids'] ?? ''))))));
+if($do_purchase_ids){
+    if(do_sales_enabled($conn, (int)$_SESSION['user_id'])) do_sales_schema($conn);
+    else $do_purchase_ids = [];
+}
+$do_rows = [];
 // Exchange: this invoice is paid partly with products returned from an earlier invoice.
 $exchange_source_id = (int)($_POST['exchange_invoice_id'] ?? 0);
 
@@ -660,6 +668,10 @@ try{
         $any_branch_sources = (array)($_POST['source_branch_id'] ?? []);
         sale_any_branch_apply($conn, (int)$user_id, (int)$branch_id, [], sale_any_branch_line_map($product_ids, $qtys, $variant_names, $any_branch_sources, (int)$branch_id), $invoice_no);
     }
+    // Create Invoice(DO): the lines must be the DOs' products and quantities; their stock comes here first.
+    if($do_purchase_ids && !$exchange_return){
+        $do_rows = do_sales_check_sale($conn, (int)$user_id, (int)$branch_id, $do_purchase_ids, $product_ids, $qtys, $variant_names, $invoice_no);
+    }
 
     foreach($positive_qty_totals as $product_id => $variant_qty_totals){
         foreach($variant_qty_totals as $variant_name => $requested_qty){
@@ -804,6 +816,10 @@ try{
 
     if($route_sheet_id > 0){
         mysqli_query($conn, 'UPDATE invoices SET route_sheet_id=' . (int)$route_sheet_id . ' WHERE id=' . (int)$invoice_id . ' AND user_id=' . (int)$user_id);
+    }
+    // Create Invoice(DO): the DOs are sold on this invoice; it shows their DO No.s.
+    if($do_rows){
+        do_sales_mark_sold($conn, (int)$user_id, (int)$invoice_id, $do_rows);
     }
 
     // PO No. (optional) from the box right of Scan barcode.

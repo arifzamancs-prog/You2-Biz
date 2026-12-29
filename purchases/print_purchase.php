@@ -949,6 +949,8 @@ td{
             <h2<?= invoice_pad_ui_heading_attr($purchase_pad_ui); ?>>Purchase</h2>
             <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($purchase['purchase_date'] ?? '')); ?></strong></div>
             <strong data-heading-part><?= htmlspecialchars($purchase['purchase_no']); ?></strong>
+            <?php // Create Invoice(DO): the purchase's DO No., highlighted. ?>
+            <?php if(trim((string)($purchase['do_no'] ?? '')) !== ''){ ?><div data-heading-part style="margin-top:3px"><span class="muted">DO No. :</span> <strong style="background:#fff3cd;border:1px solid #f0c36d;border-radius:3px;padding:0 6px;-webkit-print-color-adjust:exact;print-color-adjust:exact"><?= htmlspecialchars($purchase['do_no']); ?></strong></div><?php } ?>
             <?php if($show_purchase_barcode){ ?>
             <div class="invoice-barcode-wrap" data-heading-part>
                 <?= printing_invoice_barcode_html($purchase['purchase_no'], 1, 40); ?>

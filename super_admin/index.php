@@ -29,6 +29,8 @@ require_once '../includes/bill_reminder_helper.php';
 require_once '../includes/partner_shop_flag_helper.php';
 require_once '../includes/negative_stock_helper.php';
 require_once '../includes/qty_unit_helper.php';
+require_once '../includes/do_sales_helper.php';
+require_once '../includes/product_location_helper.php';
 require_once '../includes/route_sales_helper.php';
 require_once '../includes/ledger_document_helper.php';
 require_once '../includes/branch_helper.php';
@@ -43,6 +45,8 @@ ensure_multi_branch_column($conn);
 ensure_partner_shop_flag_column($conn);
 ensure_negative_stock_column($conn);
 qty_unit_ensure_columns($conn);
+do_sales_schema($conn);
+product_location_schema($conn);
 route_sales_schema($conn);
 require_once '../includes/invoice_edit_any_helper.php';
 require_once '../includes/product_expiry_helper.php';
@@ -743,6 +747,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         super_admin_flash_and_redirect('Sell by Pcs/Pair/Set is now ' . ($enabled ? 'Active.' : 'Inactive.'));
     }
 
+    // Create Invoice(DO): off by default; only an Inventory & Sales company can have it on.
+    if ($form_action === 'update_do_sales') {
+        if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
+            super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
+        }
+        $enabled = (string)($_POST['do_sales_enabled'] ?? '');
+        if ($company_id <= 0 || !in_array($enabled, ['0', '1'], true)) {
+            super_admin_flash_and_redirect('Invalid company or Create Invoice(DO) status.', 'danger');
+        }
+        $enabled = (int)$enabled;
+        $type_stmt = mysqli_prepare($conn, "SELECT company_type FROM users WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($type_stmt, 'i', $company_id);
+        mysqli_stmt_execute($type_stmt);
+        $type_row = mysqli_fetch_assoc(mysqli_stmt_get_result($type_stmt));
+        if (!$type_row) {
+            super_admin_flash_and_redirect('Company not found.', 'danger');
+        }
+        if ($enabled && normalize_company_type($type_row['company_type'] ?? '') !== 'Stock Product') {
+            super_admin_flash_and_redirect('Create Invoice(DO) is only for Inventory & Sales companies.', 'danger');
+        }
+        $stmt = mysqli_prepare($conn, "UPDATE users SET do_sales_enabled=? WHERE id=? AND role='admin' LIMIT 1");
+        mysqli_stmt_bind_param($stmt, 'ii', $enabled, $company_id);
+        if (!mysqli_stmt_execute($stmt)) {
+            super_admin_flash_and_redirect('Unable to update Create Invoice(DO).', 'danger');
+        }
+        super_admin_flash_and_redirect('Create Invoice(DO) is now ' . ($enabled ? 'Active.' : 'Inactive.'));
+    }
+
     // (Edit Any Invoice: removed 2026-12-27.)
 
     // Product options for Inventory & Sales: Expired Product, Purchase Details, Product Serial / Warranty.
@@ -780,7 +812,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!hash_equals($_SESSION['multi_branch_csrf'], (string)($_POST['csrf_token'] ?? ''))) {
             super_admin_flash_and_redirect('Invalid request. Please try again.', 'danger');
         }
-        $labels = ['expiry' => 'Expired Product', 'serial' => 'Product Serial/Warranty/Service']; // Product Details: part of Sale by Model
+        $labels = ['expiry' => 'Expired Product', 'serial' => 'Product Serial/Warranty/Service', 'location' => 'Product Location']; // Product Details: part of Sale by Model
         $option = (string)($_POST['product_option'] ?? '');
         $enabled = (string)($_POST['product_option_enabled'] ?? '');
         if ($company_id <= 0 || !isset($labels[$option]) || !in_array($enabled, ['0', '1'], true)) {
@@ -1696,6 +1728,7 @@ $sql = "SELECT
             u.partner_shop_enabled,
             u.negative_stock_enabled,
             u.qty_unit_enabled,
+            u.do_sales_enabled,
             u.invoice_edit_any_enabled,
             u.route_sales_enabled,
             u.ledger_documents_enabled,
@@ -1751,6 +1784,7 @@ $sql = "SELECT
             u.partner_shop_enabled,
             u.negative_stock_enabled,
             u.qty_unit_enabled,
+            u.do_sales_enabled,
             u.invoice_edit_any_enabled,
             u.route_sales_enabled,
             u.ledger_documents_enabled,
@@ -2559,6 +2593,8 @@ document.addEventListener('DOMContentLoaded', function () {
                                 $sa_product_opts = [
                                     'expiry' => ['Expired Product', ($row['product_expiry_option'] ?? '') === 'active'],
                                     'serial' => ['Product Serial/Warranty/Service', !empty($sa_form_opts['serial'])],
+                                    // Product Location: Rack No. on Add / Edit Product, shown beside the name on Sale / Purchase.
+                                    'location' => ['Product Location', !empty($sa_form_opts['location'])],
                                 ];
                                 foreach ($sa_product_opts as $sa_opt_key => [$sa_opt_label, $sa_opt_on]) { ?>
                                 <form method="post" class="form-group mb-0 mt-2">
@@ -2639,6 +2675,23 @@ document.addEventListener('DOMContentLoaded', function () {
                                         </div>
                                     </div>
                                 </form>
+                                <?php if ($company_type === 'Stock Product') { // Create Invoice(DO): Delivery Order purchase and sale (Inventory & Sales only). ?>
+                                <form method="post" class="form-group mb-0 mt-2">
+                                    <input type="hidden" name="company_id" value="<?= (int)$row['id'] ?>">
+                                    <input type="hidden" name="form_action" value="update_do_sales">
+                                    <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($_SESSION['multi_branch_csrf']) ?>">
+                                    <label>Create Invoice(DO)</label>
+                                    <div class="input-group input-group-sm">
+                                        <select name="do_sales_enabled" class="form-control">
+                                            <option value="1" <?= !empty($row['do_sales_enabled']) ? 'selected' : '' ?>>Active</option>
+                                            <option value="0" <?= empty($row['do_sales_enabled']) ? 'selected' : '' ?>>Inactive</option>
+                                        </select>
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-outline-primary" title="Update Create Invoice(DO)"><i class="fas fa-check"></i></button>
+                                        </div>
+                                    </div>
+                                </form>
+                                <?php } ?>
                                 <?php // Edit Any Invoice was removed (user, 2026-12-27): no company has it. ?>
                                 <?php } ?>
                             </div>

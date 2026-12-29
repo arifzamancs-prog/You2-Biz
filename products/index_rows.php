@@ -31,7 +31,7 @@
                 <?php if($product_photos_enabled){ ?><td><button type="button" class="product-photo-preview" data-photo-src="<?= htmlspecialchars(product_image_url($conn, $row['photo_path'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" data-photo-alt="<?= htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?>" title="Click to view larger photo"><img src="<?= htmlspecialchars(product_image_url($conn, $row['photo_path'] ?? '')); ?>" alt="<?= htmlspecialchars($row['product_name']); ?>" style="width:46px;height:46px;object-fit:cover;border-radius:4px"></button></td><?php } ?>
 
                 <td class="product-name-column<?= !$product_photos_enabled ? ' inventory-product-column' : '' ?>">
-                    <?= htmlspecialchars($row['product_name']); ?>
+                    <?= htmlspecialchars($row['product_name']); ?><?php if(!empty($row['rack_no']) && function_exists('product_location_enabled') && product_location_enabled($conn, (int)$user_id)){ ?> <small class="text-muted text-nowrap"><?= htmlspecialchars(trim(product_location_label($row['rack_no']))); ?></small><?php } ?>
                 </td>
 
                 <?php if($product_model_brand_columns){ ?>

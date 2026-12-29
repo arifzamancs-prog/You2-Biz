@@ -93,12 +93,14 @@ $custom_no_box = '<div class="form-group col-md-' . ($is_quotation ? '3' : '2') 
 $form_items = $form['items'] ?? [];
 
 $customers = mysqli_query($conn, "SELECT id, customer_name, phone, address FROM customers WHERE user_id={$user_id} AND status='active' ORDER BY customer_name");
-$product_rows = mysqli_fetch_all(mysqli_query($conn, "SELECT p.id, p.product_name, p.sku, p.sale_price, p.current_stock FROM products p WHERE p.user_id={$user_id} AND p.status='active' ORDER BY p.product_name"), MYSQLI_ASSOC);
+$product_rows = mysqli_fetch_all(mysqli_query($conn, "SELECT p.id, p.product_name, p.sku, p.sub_category, p.sale_price, p.current_stock FROM products p WHERE p.user_id={$user_id} AND p.status='active' ORDER BY p.product_name"), MYSQLI_ASSOC);
 $variant_map = product_variant_names_by_product($conn, $user_id);
 $products = [];
 foreach ($product_rows as $p) {
     $products[(int)$p['id']] = [
         'name' => (string)$p['product_name'], 'code' => (string)($p['sku'] ?? ''),
+        // Brand = the product's Sub Cat. (shown beside the name when it has one, as on Create Invoice).
+        'brand' => trim((string)($p['sub_category'] ?? '')),
         'price' => round((float)$p['sale_price'], 2), 'stock' => (float)$p['current_stock'],
         'variants' => array_values($variant_map[(int)$p['id']] ?? []),
     ];
@@ -420,7 +422,7 @@ if (empty($_SESSION['sales_document_csrf'])) $_SESSION['sales_document_csrf'] = 
     function productOptionsFor(model) {
         return '<option value="">Select Product</option>' + Object.keys(products).filter(function (id) { return !model || (sbmMap[id] || '') === model; }).map(function (id) {
             var p = products[id];
-            return '<option value="' + id + '">' + esc(p.name + (p.code ? ' [Code: ' + p.code + ']' : '')) + '</option>';
+            return '<option value="' + id + '">' + esc(p.name + (p.code ? ' [Code: ' + p.code + ']' : '') + (p.brand ? ' [Brand: ' + p.brand + ']' : '')) + '</option>';
         }).join('');
     }
     var productOptions = productOptionsFor('');

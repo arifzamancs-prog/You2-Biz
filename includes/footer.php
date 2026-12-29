@@ -157,6 +157,11 @@ if (preg_match('~/(sales/(create_invoice|edit_invoice|stock_product|sales_docume
     require_once __DIR__ . '/qty_unit_helper.php';
     echo qty_unit_form_script($conn, (int)$_SESSION['user_id']);
 }
+// Product Location: " [Rack no. …]" beside product names where products are picked.
+if (preg_match('~/(sales|purchases|warehouse|do_sales|products)/[^/]+\.php$~', $qty_unit_script_name) && !empty($_SESSION['user_id'])) {
+    require_once __DIR__ . '/product_location_helper.php';
+    echo product_location_script($conn, (int)$_SESSION['user_id']);
+}
 ?>
 
 <style>
