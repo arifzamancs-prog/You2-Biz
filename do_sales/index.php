@@ -28,10 +28,15 @@ $customers = mysqli_fetch_all(mysqli_query($conn, "SELECT id, customer_name, cus
 $available = do_sales_list($conn, $user_id, ['status' => 'available']);
 $available_lines = do_sales_lines($conn, $user_id, array_column($available, 'id'), true);
 $sale_branch = (int)selected_branch_id($conn, true);
-$wallet_rows = static function ($branch) use ($conn, $user_id) {
-    return mysqli_fetch_all(mysqli_query($conn, "SELECT id, wallet_name, balance FROM wallets WHERE user_id={$user_id} AND branch_id=" . (int)$branch . " AND status='active' AND is_system<>2 ORDER BY is_system DESC, wallet_name"), MYSQLI_ASSOC);
+// The Cheque Payment wallet (is_system 2) holds cheques received: listed on the sale side only
+// (money in), as on Create Invoice; a purchase is not paid from it.
+$wallet_rows = static function ($branch, $with_cheque = false) use ($conn, $user_id) {
+    return mysqli_fetch_all(mysqli_query($conn, "SELECT id, wallet_name, balance FROM wallets WHERE user_id={$user_id} AND branch_id=" . (int)$branch . " AND status='active'" . ($with_cheque ? '' : ' AND is_system<>2') . " ORDER BY (is_system=1) DESC, is_system DESC, wallet_name"), MYSQLI_ASSOC);
 };
-$sale_wallets = $wallet_rows($sale_branch);
+require_once '../includes/cheque_helper.php';
+ensure_cheque_tables($conn);
+ensure_cheque_wallet($conn, $user_id, $sale_branch);
+$sale_wallets = $wallet_rows($sale_branch, true);
 // Purchase side: vendors, products (with variants) and the Head Office wallets (a purchase is paid from there).
 $suppliers = mysqli_fetch_all(mysqli_query($conn, "SELECT id, supplier_name, supplier_code, phone FROM suppliers WHERE user_id={$user_id} AND status='active' ORDER BY supplier_name"), MYSQLI_ASSOC);
 $products = mysqli_fetch_all(mysqli_query($conn, "SELECT p.id, p.product_name, p.sku, p.purchase_price, p.sale_price FROM products p INNER JOIN product_categories c ON c.id=p.category_id
@@ -129,6 +134,8 @@ require_once '../includes/sidebar.php';
                         <div class="col-md-4 form-group"><label>Receive To Wallet</label>
                             <select name="receive_wallet_id" class="form-control"><?php foreach ($sale_wallets as $w) { ?><option value="<?= (int)$w['id']; ?>"><?= $h($w['wallet_name'] . ' (' . number_format((float)$w['balance'], 2) . ')'); ?></option><?php } ?></select></div>
                         <div class="col-md-4 form-group"><label>Due</label><input type="text" class="form-control" id="do-due-show" value="0.00" readonly></div>
+                        <?php // Cheque Payment chosen: cheque no., date and bank (required, as on Create Invoice). ?>
+                        <div class="col-12"><?= cheque_fields_html($conn, $user_id, 'receive_wallet_id'); ?></div>
                         <div class="col-md-8 form-group mb-md-0"><label>Notes</label><input type="text" name="notes" class="form-control" maxlength="500" placeholder="Optional"></div>
                         <div class="col-md-4 form-group mb-0 d-flex align-items-end"><button type="submit" class="btn btn-danger btn-block" id="do-sale-btn"><i class="fas fa-print mr-1"></i>Save &amp; Print</button></div>
                     </div>
@@ -162,7 +169,7 @@ require_once '../includes/sidebar.php';
                     </div>
                     <div class="table-responsive">
                         <table class="table table-bordered table-sm mb-2" id="do-buy-lines">
-                            <thead class="thead-light"><tr><th>Product</th><th style="width:90px">Qty</th><th style="width:130px">Purchase Price</th><th style="width:40px"></th></tr></thead>
+                            <thead class="thead-light"><tr><th style="width:50%">Product</th><th style="width:20%">Qty</th><th style="width:26%">Purchase Price</th><th style="width:40px"></th></tr></thead>
                             <tbody></tbody>
                         </table>
                     </div>
