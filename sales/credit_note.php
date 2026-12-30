@@ -9,6 +9,7 @@
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/sales_return_helper.php';
+require_once '../includes/product_category_helper.php';
 
 $cid = (int)$_SESSION['user_id'];
 if (!is_admin_user() || is_super_admin_user() || !sales_return_enabled($conn, $cid)) {
@@ -80,6 +81,19 @@ function credit_note_products(array $lines)
     return $products;
 }
 
+// Free Mode (products sold without an invoice): turned on with the company admin's password each
+// time; the unlock is kept for this page until the credit note is saved (or 2 hours).
+require_once '../includes/product_hide_helper.php';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'free_unlock') {
+    header('Content-Type: application/json');
+    if (!hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'The page expired. Reload it.']); exit; }
+    if (!product_hide_password_ok($conn, $cid, (string)($_POST['password'] ?? ''))) { echo json_encode(['ok' => false, 'message' => 'Wrong admin password.']); exit; }
+    $_SESSION['credit_note_free_at'] = time();
+    echo json_encode(['ok' => true]);
+    exit;
+}
+$free_unlocked = static fn() => !empty($_SESSION['credit_note_free_at']) && time() - (int)$_SESSION['credit_note_free_at'] < 7200;
+
 // History → Del: the return is undone and removed (stock, wallet and dues back as they were).
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete_return') {
     $back = 'credit_note.php' . ((int)($_POST['customer_id'] ?? 0) > 0 ? '?customer_id=' . (int)$_POST['customer_id'] : '');
@@ -126,8 +140,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$keep_advance && $wallet_id <= 0) $fail('Select the wallet the money is paid from.');
     $GLOBALS['stock_wallet_branch_id'] = $branch_id;
 
+    $free_mode = (string)($_POST['free_mode'] ?? '') === '1';
+    if ($free_mode && !$free_unlocked()) $fail('Free Mode needs the admin password again. Turn it on and try again.');
     $conn->begin_transaction();
     try {
+        if ($free_mode) {
+            // Any product of the company, the quantity and price typed (the price is also the stock's cost).
+            $free_lines = [];
+            foreach ($qtys as $key => $qty) {
+                $qty = filter_var($qty, FILTER_VALIDATE_INT);
+                if ($qty === 0 || $qty === null) continue;
+                if ($qty === false || $qty < 0) throw new RuntimeException('Return quantity must be a whole positive number.');
+                [$pid, $variant] = array_pad(explode('|', (string)$key, 2), 2, '');
+                $pid = (int)$pid;
+                $price = round((float)($prices[$key] ?? -1), 2);
+                if ($price < 0) throw new RuntimeException('Enter the price of every product returned.');
+                $product_ok = sales_refund_query($conn, "SELECT p.id FROM products p JOIN product_categories c ON c.id=p.category_id WHERE p.id=? AND p.user_id=? AND c.category_type='stock_product' LIMIT 1", 'ii', [$pid, $cid])->get_result()->fetch_assoc();
+                if (!$product_ok || !product_variant_is_valid($conn, $pid, $cid, $variant)) throw new RuntimeException('One of the products was not found.');
+                $free_lines[] = ['product_id' => $pid, 'variant_name' => $variant, 'qty' => $qty, 'price' => $price];
+            }
+            if (!$free_lines) throw new RuntimeException('Enter a quantity for at least one product to return.');
+            $actor_id = (int)($_SESSION['login_user_id'] ?? $cid);
+            $actor_name = trim((string)($_SESSION['login_name'] ?? ''));
+            $return = sales_return_create_free($conn, $cid, $branch_id, $customer, $free_lines, $actor_id, $actor_name, $note);
+            $free_invoice = ['id' => $return['credit_id'], 'customer_id' => $customer_id, 'invoice_no' => $return['number']];
+            sales_return_settle($conn, $cid, $branch_id, $free_invoice, $return, $keep_advance
+                ? ['cash' => 0, 'wallet_id' => 0, 'due' => 0, 'advance' => $return['value'], 'exchange' => 0]
+                : ['cash' => $return['value'], 'wallet_id' => $wallet_id, 'due' => 0, 'advance' => 0, 'exchange' => 0]);
+            $conn->commit();
+            unset($_SESSION['credit_note_free_at']);
+            header('Location: sales_return_print.php?id=' . (int)$return['id']);
+            exit;
+        }
         // Each product's quantity is taken from the customer's invoices, newest first.
         $lines = credit_note_lines($conn, $cid, $customer_id, true);
         $by_invoice = [];
@@ -194,6 +238,17 @@ $customer_id = (int)($_GET['customer_id'] ?? 0);
 $customer = null;
 foreach ($customers as $c) if ((int)$c['id'] === $customer_id) { $customer = $c; break; }
 $products = $customer ? credit_note_products(credit_note_lines($conn, $cid, $customer_id)) : [];
+// Free Mode: every stock product (each variant on its own), its purchase price as the price to start with.
+$free_products = [];
+if ($customer) {
+    $free_variants = product_variant_names_by_product($conn, $cid);
+    $free_rows = sales_refund_query($conn, "SELECT p.id, p.product_name, p.sku, p.purchase_price FROM products p JOIN product_categories c ON c.id=p.category_id WHERE p.user_id=? AND p.status='active' AND c.category_type='stock_product' ORDER BY p.product_name", 'i', [$cid])->get_result()->fetch_all(MYSQLI_ASSOC);
+    foreach ($free_rows as $fp) {
+        foreach (($free_variants[(int)$fp['id']] ?? []) ?: [''] as $fv) {
+            $free_products[(int)$fp['id'] . '|' . $fv] = ['key' => (int)$fp['id'] . '|' . $fv, 'name' => $fp['product_name'] . ($fv !== '' ? ' (' . $fv . ')' : ''), 'sku' => (string)$fp['sku'], 'price' => round((float)$fp['purchase_price'], 2)];
+        }
+    }
+}
 $branches = sales_refund_query($conn, 'SELECT id, branch_name, is_head_office FROM branches WHERE user_id=? ORDER BY is_head_office DESC, branch_name ASC', 'i', [$cid])->get_result()->fetch_all(MYSQLI_ASSOC);
 $wallets = sales_refund_query($conn, "SELECT id, wallet_name, balance, branch_id FROM wallets WHERE user_id=? AND status='active' AND is_system<>2 ORDER BY is_system DESC, wallet_name", 'i', [$cid])->get_result()->fetch_all(MYSQLI_ASSOC);
 $default_branch = (int)selected_branch_id($conn, false);
@@ -203,7 +258,7 @@ if ($default_branch <= 0 && $branches) $default_branch = (int)$branches[0]['id']
 $cn_branch_scope = (int)selected_branch_id($conn, false);
 $history = sales_refund_query(
     $conn,
-    'SELECT r.id, r.created_at, r.amount, r.return_value, r.advance_amount, r.due_adjusted, r.invoice_id, r.reason,
+    'SELECT r.id, r.created_at, r.amount, r.return_value, r.advance_amount, r.due_adjusted, r.invoice_id, r.reason, r.free_mode,
             i.invoice_no, i.customer_name, c.customer_code, w.wallet_name, cn.invoice_no AS credit_no, b.branch_name
      FROM sales_refunds r
      LEFT JOIN invoices i ON i.id=r.invoice_id
@@ -256,25 +311,33 @@ require_once '../includes/sidebar.php';
                     <option value="">Select customer</option>
                     <?php foreach ($customers as $c) { ?><option value="<?= (int)$c['id']; ?>" <?= (int)$c['id'] === $customer_id ? 'selected' : ''; ?>><?= $h($c['customer_name'] . (trim((string)$c['customer_code']) !== '' ? ' [' . $c['customer_code'] . ']' : '') . (trim((string)$c['phone']) !== '' ? ' [Phone: ' . $c['phone'] . ']' : '')); ?></option><?php } ?>
                 </select></div>
+            <?php if ($customer) { // Free Mode: products sold without an invoice (admin password each time). ?>
+            <div class="col-md-4 mb-1">
+                <div class="custom-control custom-switch" title="Return any product (sold without an invoice). Needs the admin password each time.">
+                    <input type="checkbox" class="custom-control-input" id="cn-free">
+                    <label class="custom-control-label font-weight-bold" for="cn-free">Free Mode <i class="fas fa-lock text-muted ml-1" id="cn-free-lock"></i></label>
+                </div>
+            </div>
+            <?php } ?>
         </form>
 
-        <?php if ($customer && !$products) { ?>
-            <div class="alert alert-light border">Nothing to return: <?= $h($customer['customer_name']); ?> has no product bought (on a paid invoice) that is not returned yet.</div>
-        <?php } elseif ($customer) { ?>
+        <?php if ($customer) { ?>
+            <?php if (!$products) { ?><div class="alert alert-light border" id="cn-nothing">Nothing to return: <?= $h($customer['customer_name']); ?> has no product bought (on a paid invoice) that is not returned yet. Sold without an invoice? Turn on <strong>Free Mode</strong>.</div><?php } ?>
         <form method="post" id="cn-form" autocomplete="off">
             <input type="hidden" name="csrf" value="<?= $h($csrf); ?>">
             <input type="hidden" name="customer_id" value="<?= (int)$customer_id; ?>">
+            <input type="hidden" name="free_mode" id="cn-free-mode" value="0">
             <div class="form-row align-items-end mb-2">
-                <div class="col-md-6 mb-2"><label class="mb-1">Add a product <?= $h($customer['customer_name']); ?> bought</label>
+                <div class="col-md-6 mb-2"><label class="mb-1" id="cn-product-label" data-normal="Add a product <?= $h($customer['customer_name']); ?> bought">Add a product <?= $h($customer['customer_name']); ?> bought</label>
                     <select id="cn-product" class="form-control"><option value=""></option>
                         <?php foreach ($products as $p) { ?><option value="<?= $h($p['key']); ?>"><?= $h($p['name'] . ($p['sku'] !== '' ? ' [' . $p['sku'] . ']' : '') . ' — can return ' . $p['returnable']); ?></option><?php } ?>
                     </select></div>
             </div>
             <div class="table-responsive">
                 <table class="table table-bordered table-sm" id="cn-lines">
-                    <thead class="thead-light"><tr><th>Product</th><th class="text-right" style="width:120px">Can return</th><th style="width:130px">Return Qty</th><th style="width:160px">Price (each)</th><th class="text-right" style="width:140px">Total</th><th style="width:50px"></th></tr></thead>
+                    <thead class="thead-light"><tr><th>Product</th><th class="text-right cn-can" style="width:120px">Can return</th><th style="width:130px">Return Qty</th><th style="width:160px">Price (each)</th><th class="text-right" style="width:140px">Total</th><th style="width:50px"></th></tr></thead>
                     <tbody><tr class="cn-empty"><td colspan="6" class="text-center text-muted">Add the products being returned.</td></tr></tbody>
-                    <tfoot><tr><td colspan="4" class="text-right font-weight-bold">Total to pay back</td><td class="text-right cn-total" id="cn-total">0.00</td><td></td></tr></tfoot>
+                    <tfoot><tr><td colspan="4" class="text-right font-weight-bold" id="cn-total-label">Total to pay back</td><td class="text-right cn-total" id="cn-total">0.00</td><td></td></tr></tfoot>
                 </table>
             </div>
             <div class="form-row">
@@ -310,7 +373,7 @@ require_once '../includes/sidebar.php';
                 <tr>
                     <td><?= $h($row['credit_no'] ?: ('#' . $row['id'])); ?></td>
                     <td class="text-nowrap"><?= $h(app_date($row['created_at'])); ?></td>
-                    <td><a href="view_invoice.php?id=<?= (int)$row['invoice_id']; ?>"><?= $h($row['invoice_no']); ?></a></td>
+                    <td><?php if (!empty($row['free_mode'])) { ?><span class="badge badge-info">Free Mode</span><?php } else { ?><a href="view_invoice.php?id=<?= (int)$row['invoice_id']; ?>"><?= $h($row['invoice_no']); ?></a><?php } ?></td>
                     <td><?= $h($row['customer_name']); ?><?= !empty($row['customer_code']) ? ' <span class="cn-meta">(ID: ' . $h($row['customer_code']) . ')</span>' : ''; ?></td>
                     <td><?= $h($row['branch_name'] ?? ''); ?></td>
                     <td class="text-right"><?= number_format($value, 2); ?></td>
@@ -339,6 +402,8 @@ require_once '../includes/sidebar.php';
 $page_script = ($page_script ?? '') . '<script>
 (function ($) {
     var products = ' . json_encode((object)$products, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
+    var freeProducts = ' . json_encode((object)$free_products, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
+    var freeMode = false, csrf = ' . json_encode($csrf) . ';
     var wallets = ' . json_encode(array_map(fn($w) => ['id' => (int)$w['id'], 'name' => $w['wallet_name'], 'balance' => (float)$w['balance'], 'branch' => (int)$w['branch_id']], $wallets), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) . ';
     var money = function (v) { return (Math.round(v * 100) / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}); };
     var esc = function (v) { return $("<div>").text(v).html(); };
@@ -360,15 +425,17 @@ $page_script = ($page_script ?? '') . '<script>
     }
     // A product picked: its row (once); the sale price fills in and can be changed.
     $("#cn-product").on("change", function () {
-        var key = this.value, p = products[key];
+        var key = this.value, p = (freeMode ? freeProducts : products)[key];
         if (!p) return;
         var existing = body.find("tr.cn-line").filter(function () { return this.dataset.key === key; });
         if (existing.length) { existing.find(".cn-qty").trigger("focus").select(); }
         else {
             var row = $("<tr class=\"cn-line\">").attr("data-key", key);
-            row.append($("<td>").html("<strong>" + esc(p.name) + "</strong>" + (p.sku ? " <span class=\"cn-meta\">[" + esc(p.sku) + "]</span>" : "") + "<br><span class=\"cn-meta\">Bought on: " + esc(p.invoices.slice(0, 4).join(", ")) + (p.invoices.length > 4 ? " …" : "") + "</span>"));
-            row.append($("<td class=\"text-right\">").text(p.returnable));
-            row.append($("<td>").append($("<input type=\"number\" step=\"1\" min=\"1\" class=\"form-control form-control-sm cn-qty\" required>").attr({name: "qty[" + key + "]", max: p.returnable}).val(1)));
+            row.append($("<td>").html("<strong>" + esc(p.name) + "</strong>" + (p.sku ? " <span class=\"cn-meta\">[" + esc(p.sku) + "]</span>" : "") + (freeMode ? "<br><span class=\"badge badge-info\">Free Mode</span>" : "<br><span class=\"cn-meta\">Bought on: " + esc(p.invoices.slice(0, 4).join(", ")) + (p.invoices.length > 4 ? " …" : "") + "</span>")));
+            if (!freeMode) row.append($("<td class=\"text-right cn-can\">").text(p.returnable));
+            var qtyBox = $("<input type=\"number\" step=\"1\" min=\"1\" class=\"form-control form-control-sm cn-qty\" required>").attr("name", "qty[" + key + "]").val(1);
+            if (!freeMode) qtyBox.attr("max", p.returnable);
+            row.append($("<td>").append(qtyBox));
             row.append($("<td>").append($("<input type=\"number\" step=\"0.01\" min=\"0\" class=\"form-control form-control-sm cn-price\" required>").attr("name", "price[" + key + "]").val(p.price.toFixed(2))));
             row.append($("<td class=\"text-right cn-line-total\">"));
             row.append($("<td class=\"text-center\">").append("<button type=\"button\" class=\"btn btn-sm btn-outline-danger cn-remove\" title=\"Remove\">&times;</button>"));
@@ -400,6 +467,53 @@ $page_script = ($page_script ?? '') . '<script>
     $("#cn-branch").on("change", fillWallets);
     $("#cn-wallet").on("change", total);
     fillWallets();
+    /* Free Mode: any product, any quantity and price (sold without an invoice). Each time it is
+       turned on the admin password is asked; turning it on or off empties the list. */
+    function fillProducts() {
+        var box = $("#cn-product").empty().append($("<option>").val(""));
+        var list = freeMode ? freeProducts : products;
+        Object.keys(list).forEach(function (k) {
+            var p = list[k];
+            box.append($("<option>").val(k).text(p.name + (p.sku ? " [" + p.sku + "]" : "") + (freeMode ? "" : " — can return " + p.returnable)));
+        });
+        box.trigger("change.select2");
+    }
+    function setFree(on) {
+        if (body.find("tr.cn-line").length && !confirm("The products added will be taken off the list. Go on?")) { $("#cn-free").prop("checked", freeMode); return; }
+        freeMode = on;
+        body.find("tr.cn-line").remove();
+        $("#cn-free-mode").val(on ? "1" : "0");
+        $("#cn-free-lock").toggleClass("fa-lock text-muted", !on).toggleClass("fa-lock-open text-success", on);
+        $("#cn-product-label").text(on ? "Add a product (any product: Free Mode)" : $("#cn-product-label").data("normal"));
+        $("#cn-lines .cn-can").toggle(!on);
+        $("#cn-total-label").attr("colspan", on ? 3 : 4);
+        $("#cn-lines .cn-empty td").attr("colspan", on ? 5 : 6);
+        $("#cn-nothing").toggle(!on);
+        $("#cn-form").toggle(on || Object.keys(products).length > 0);
+        fillProducts();
+        total();
+    }
+    var pwModal = $("<div class=\"modal fade\" tabindex=\"-1\"><div class=\"modal-dialog modal-sm modal-dialog-centered\"><form class=\"modal-content\"><div class=\"modal-header py-2\"><h5 class=\"modal-title\"><i class=\"fas fa-lock mr-1\"></i>Free Mode</h5><button type=\"button\" class=\"close\" data-dismiss=\"modal\">&times;</button></div><div class=\"modal-body\"><label class=\"mb-1\">Admin password</label><input type=\"password\" class=\"form-control cn-pw\" autocomplete=\"current-password\" required><div class=\"small text-danger mt-1 cn-pw-error\"></div></div><div class=\"modal-footer py-2\"><button type=\"submit\" class=\"btn btn-primary btn-sm\">Turn On</button></div></form></div></div>").appendTo("body");
+    var pwOk = false;
+    pwModal.on("shown.bs.modal", function () { pwModal.find(".cn-pw").val("").trigger("focus"); pwModal.find(".cn-pw-error").text(""); });
+    pwModal.on("hidden.bs.modal", function () { if (!pwOk) $("#cn-free").prop("checked", false); pwOk = false; });
+    pwModal.find("form").on("submit", function (e) {
+        e.preventDefault();
+        var btn = $(this).find("button[type=submit]").prop("disabled", true);
+        $.post("credit_note.php", {action: "free_unlock", csrf: csrf, password: pwModal.find(".cn-pw").val()}, null, "json")
+            .done(function (r) {
+                if (r && r.ok) { pwOk = true; pwModal.modal("hide"); setFree(true); return; }
+                pwModal.find(".cn-pw-error").text((r && r.message) || "Wrong admin password.");
+            })
+            .fail(function () { pwModal.find(".cn-pw-error").text("Could not check the password. Try again."); })
+            .always(function () { btn.prop("disabled", false); });
+    });
+    $("#cn-free").on("change", function () {
+        // On: stays on only once the password is right (closing the box turns it back off).
+        if (this.checked) pwModal.modal("show");
+        else setFree(false);
+    });
+    if (!Object.keys(products).length) $("#cn-form").hide();
     $("#cn-form").on("submit", function (e) {
         if (!body.find("tr.cn-line").length) { e.preventDefault(); alert("Add the products being returned."); return; }
         $("#cn-save").prop("disabled", true);

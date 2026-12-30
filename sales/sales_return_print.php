@@ -84,6 +84,8 @@ foreach($items as $item){
     if(!empty($item['source_invoice_id'])) $source_invoices[(int)$item['source_invoice_id']] = ['no' => (string)$item['source_invoice_no'], 'date' => (string)$item['source_invoice_date']];
 }
 if(!$source_invoices) $source_invoices[(int)$row['invoice_id']] = ['no' => (string)$row['invoice_no'], 'date' => (string)$row['invoice_date']];
+// Credit Note -> Free Mode: there is no sale invoice; the lines are its own.
+if(!empty($row['free_mode'])) $source_invoices = [0 => ['no' => 'Free Mode (sold without an invoice)', 'date' => (string)$row['invoice_date']]];
 $several_invoices = count($source_invoices) > 1;
 $is_exchange = !empty($row['exchange_invoice_id']);
 $new_items = $is_exchange

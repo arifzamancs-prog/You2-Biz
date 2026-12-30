@@ -52,6 +52,8 @@ function sales_return_schema($conn)
             'advance_amount' => 'DECIMAL(15,2) NOT NULL DEFAULT 0',
             'exchange_invoice_id' => 'INT NULL',
             'exchange_amount' => 'DECIMAL(15,2) NOT NULL DEFAULT 0',
+            // Credit Note -> Free Mode: products returned that were sold without an invoice.
+            'free_mode' => 'TINYINT(1) NOT NULL DEFAULT 0',
         ],
         'sales_refund_items' => [
             'item_condition' => 'VARCHAR(20) NULL',
@@ -611,6 +613,9 @@ function sales_return_get($conn, $company_id, $refund_id, $for_update = false)
 // '' when the return can be edited, otherwise the reason.
 function sales_return_edit_block_reason($conn, $company_id, $refund)
 {
+    if(!empty($refund['free_mode'])){
+        return 'A Free Mode credit note cannot be edited: delete it and make it again.';
+    }
     if(!$refund || (float)($refund['return_value'] ?? 0) <= 0 || (int)$refund['credit_invoice_id'] <= 0 || (string)($refund['credit_no'] ?? '') === ''){
         return 'This return cannot be edited.';
     }
@@ -641,7 +646,10 @@ function sales_return_edit_block_reason($conn, $company_id, $refund)
 // rules as Edit, and not an exchange (its new invoice was paid with the return).
 function sales_return_delete_block_reason($conn, $company_id, $refund)
 {
-    $reason = sales_return_edit_block_reason($conn, $company_id, $refund);
+    // Free Mode: deleted on the same rules as an edit (advance unused, stock still there).
+    $rules = $refund;
+    if(is_array($rules)) unset($rules['free_mode']);
+    $reason = sales_return_edit_block_reason($conn, $company_id, $rules);
     if($reason !== '') return str_replace('be edited', 'be deleted', $reason);
     if((float)($refund['exchange_amount'] ?? 0) > 0.009 || (int)($refund['exchange_invoice_id'] ?? 0) > 0){
         return 'An exchange return cannot be deleted: its new invoice was paid with it.';
@@ -707,4 +715,83 @@ function sales_return_reverse($conn, $company_id, $refund)
     sales_refund_query($conn, 'DELETE FROM stock_transactions WHERE user_id=? AND reference_no=?', 'is', [$company_id, $number]);
     sales_refund_query($conn, 'DELETE FROM invoice_items WHERE invoice_id=?', 'i', [$credit_id]);
     sales_refund_query($conn, 'DELETE FROM sales_refund_items WHERE refund_id=?', 'i', [$refund_id]);
+}
+
+/*
+ * Credit Note -> Free Mode (admin password each time): the customer returns products that were
+ * sold without an invoice. Any product, any quantity, any price: the price given is both what the
+ * customer gets back and the cost the stock comes back at. Saved like a Sales Return (a credit note
+ * REF-…, its own lines, stock back into $branch_id) marked free_mode; the return points at its own
+ * credit note, as there is no sale invoice. $lines: [['product_id', 'variant_name', 'qty', 'price']].
+ * Returns the return as sales_return_create does (for sales_return_settle). Inside a transaction.
+ */
+function sales_return_create_free($conn, $company_id, $branch_id, array $customer, array $lines, $actor_id, $actor_name, $note)
+{
+    $company_id = (int)$company_id;
+    $branch_id = (int)$branch_id;
+    $customer_id = (int)$customer['id'];
+    $note = mb_substr(trim((string)$note), 0, 1000);
+    $value = 0.0;
+    foreach($lines as $line) $value += round($line['qty'] * $line['price'], 2);
+    $value = round($value, 2);
+    if($value <= 0) throw new RuntimeException('The return total must be more than 0.');
+    $key = bin2hex(random_bytes(32));
+    sales_refund_query(
+        $conn,
+        'INSERT INTO sales_refunds(user_id,invoice_id,branch_id,wallet_id,amount,reason,actor_id,request_key,return_value,free_mode) VALUES(?,0,?,0,0,?,?,?,?,1)',
+        'iisisd',
+        [$company_id, $branch_id, $note, (int)$actor_id, $key, $value]
+    );
+    $refund_id = (int)$conn->insert_id;
+    $number = 'REF-' . $refund_id . '-' . bin2hex(random_bytes(4));
+    $cn_note = 'Free Mode return ' . $number . ' (no sale invoice)' . ($note !== '' ? ': ' . $note : '');
+    sales_refund_query(
+        $conn,
+        "INSERT INTO invoices(user_id,branch_id,invoice_no,customer_id,customer_name,invoice_date,total_amount,paid_amount,due_amount,payment_status,accounting_status,notes,created_by_user_id,created_by_name,created_by_type)
+         VALUES(?,?,?,?,?,CURDATE(),?,0,?,'paid','posted',?,?,?,'sales_refund')",
+        'iisisddsis',
+        [$company_id, $branch_id, $number, $customer_id, (string)$customer['customer_name'], -$value, -$value, $cn_note, (int)$actor_id, $actor_name]
+    );
+    $credit_id = (int)$conn->insert_id;
+    sales_refund_query($conn, 'UPDATE sales_refunds SET credit_invoice_id=?, invoice_id=? WHERE id=?', 'iii', [$credit_id, $credit_id, $refund_id]);
+
+    require_once __DIR__ . '/negative_stock_helper.php';
+    foreach($lines as $line){
+        $product_id = (int)$line['product_id'];
+        $variant = (string)$line['variant_name'];
+        $qty = (int)$line['qty'];
+        $price = round((float)$line['price'], 2);
+        $total = round($qty * $price, 2);
+        sales_refund_query(
+            $conn,
+            'INSERT INTO invoice_items(invoice_id,product_id,variant_name,quantity,unit_price,total_price,cost_amount) VALUES(?,?,?,?,?,?,?)',
+            'iisiddd',
+            [$credit_id, $product_id, $variant, -$qty, $price, -$total, -$total]
+        );
+        $item_id = (int)$conn->insert_id;
+        sales_refund_query(
+            $conn,
+            "INSERT INTO sales_refund_items(refund_id,invoice_item_id,quantity,restock,item_condition,unit_price,total_amount) VALUES(?,?,?,1,'restock',?,?)",
+            'iiidd',
+            [$refund_id, $item_id, $qty, $price, $total]
+        );
+        // Back to stock in the branch chosen, at the price given as its cost.
+        sales_refund_query(
+            $conn,
+            "INSERT INTO stock_batches(user_id,branch_id,product_id,variant_name,source_type,source_id,source_no,quantity,remaining_quantity,unit_cost,batch_date)
+             VALUES(?,?,?,?,'sales_refund',?,?,?,?,?,CURDATE())",
+            'iiisisddd',
+            [$company_id, $branch_id, $product_id, $variant, $refund_id, $number, $qty, $qty, $price]
+        );
+        negative_stock_settle($conn, $company_id, $branch_id, $product_id, $variant);
+        sales_refund_query($conn, 'UPDATE products SET current_stock=current_stock+? WHERE id=? AND user_id=?', 'iii', [$qty, $product_id, $company_id]);
+        sales_refund_query(
+            $conn,
+            "INSERT INTO stock_transactions(user_id,product_id,transaction_type,quantity,note,txn_date,reference_no) VALUES(?,?,'stock_in',?,?,CURDATE(),?)",
+            'iiiss',
+            [$company_id, $product_id, $qty, mb_substr($cn_note, 0, 500), $number]
+        );
+    }
+
+    return ['id' => $refund_id, 'credit_id' => $credit_id, 'number' => $number, 'value' => $value, 'customer_id' => $customer_id, 'note' => $cn_note];
 }

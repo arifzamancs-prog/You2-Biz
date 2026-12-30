@@ -210,13 +210,14 @@ if($multi_saved){
         <tr>
             <td>
                 <?= sales_return_list_h($row['credit_no'] ?: ('#' . $row['id'])); ?>
+                <?php if(!empty($row['free_mode'])){ // Credit Note -> Free Mode: sold without an invoice. ?><br><span class="badge badge-info">Free Mode</span><?php } ?>
                 <?php if(!empty($row['exchange_invoice_id'])){ ?>
                     <br><span class="badge badge-primary">Exchange</span>
                     <a href="view_invoice.php?id=<?= (int)$row['exchange_invoice_id']; ?>"><?= sales_return_list_h($row['exchange_invoice_no']); ?></a>
                 <?php } ?>
             </td>
             <td><?= sales_return_list_h(app_date($row['created_at'])); ?></td>
-            <td><?php $row_invoices = $return_invoices[(int)$row['id']] ?? [(int)$row['invoice_id'] => $row['invoice_no']]; foreach($row_invoices as $row_invoice_id => $row_invoice_no){ ?><a href="view_invoice.php?id=<?= (int)$row_invoice_id; ?>" class="d-block"><?= sales_return_list_h($row_invoice_no); ?></a><?php } ?></td>
+            <td><?php if(!empty($row['free_mode'])){ ?><span class="text-muted">No invoice (Free Mode)</span><?php }else{ $row_invoices = $return_invoices[(int)$row['id']] ?? [(int)$row['invoice_id'] => $row['invoice_no']]; foreach($row_invoices as $row_invoice_id => $row_invoice_no){ ?><a href="view_invoice.php?id=<?= (int)$row_invoice_id; ?>" class="d-block"><?= sales_return_list_h($row_invoice_no); ?></a><?php } } ?></td>
             <td><?= sales_return_list_h($row['customer_name']); ?><?= !empty($row['customer_code']) ? ' (ID: ' . sales_return_list_h($row['customer_code']) . ')' : ''; ?></td>
             <td><?= number_format($value, 2); ?></td>
             <td><?= number_format((float)$row['amount'], 2); ?><?= (float)$row['amount'] > 0 && !empty($row['wallet_name']) ? '<br><small class="text-muted">' . sales_return_list_h($row['wallet_name']) . '</small>' : ''; ?></td>
@@ -225,7 +226,7 @@ if($multi_saved){
             <td class="text-nowrap">
                 <a href="sales_return_print.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-success btn-sm">Print</a>
                 <?php // Edit: a return of products, exchanges too (not the old cash-only refund). ?>
-                <?php if((float)$row['return_value'] > 0 && !is_agent_user()){ ?>
+                <?php if((float)$row['return_value'] > 0 && !is_agent_user() && empty($row['free_mode'])){ ?>
                 <a href="sales_return_create.php?edit=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm">Edit</a>
                 <?php } ?>
             </td>

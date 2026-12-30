@@ -111,7 +111,7 @@ if($type === 'summary'){
     );
 }elseif($type === 'invoice'){
     $invoice_rows = $rows(
-        "SELECT i.id, i.invoice_no, i.invoice_date, i.customer_name, i.total_amount, i.paid_amount, i.due_amount, i.created_by_name, i.created_by_type,
+        "SELECT i.id, i.invoice_no, i.invoice_date, i.customer_name, i.total_amount, i.paid_amount, i.due_amount, i.created_by_name, i.created_by_type, i.notes,
                 ii.variant_name, ii.quantity, ii.unit_price, ii.total_price, p.product_name, p.sku
          FROM invoices i LEFT JOIN invoice_items ii ON ii.invoice_id=i.id LEFT JOIN products p ON p.id=ii.product_id
          WHERE i.id IN (SELECT id FROM (
@@ -224,7 +224,7 @@ foreach ([
 <table class="table table-bordered table-sm mb-0 sr-invoice-table"><thead><tr><th>Date</th><th>Invoice / Customer</th><th>Product</th><th>Variant</th><th class="text-right">Qty</th><th class="text-right">Unit Price</th><th class="text-right">Line Total</th><th class="text-right">Invoice Total</th><th class="text-right">Paid</th><th class="text-right">Due</th></tr></thead><tbody>
 <?php $sum = ['total' => 0, 'paid' => 0, 'due' => 0]; foreach($data['invoices'] as $invoice){ $head = $invoice['head']; $items = $invoice['items'] ?: [null]; $span = count($items); $return = (float)$head['total_amount'] < 0 || $head['created_by_type'] === 'sales_refund'; if(!$return){ $sum['total'] += (float)$head['total_amount']; $sum['paid'] += (float)$head['paid_amount']; $sum['due'] += max(0, (float)$head['due_amount']); } foreach($items as $index => $item){ ?>
 <tr class="<?= $index === 0 ? 'sr-invoice-start' : '' ?><?= $return ? ' table-danger' : '' ?>">
-    <?php if($index === 0){ ?><td rowspan="<?= $span ?>"><?= $h(app_date($head['invoice_date'])) ?></td><td rowspan="<?= $span ?>"><a href="../sales/view_invoice.php?id=<?= (int)$head['id'] ?>" class="font-weight-bold"><?= $h($head['invoice_no']) ?></a><?= $return ? ' <span class="badge badge-danger">Return</span>' : '' ?><div class="small"><?= $h($head['customer_name'] ?: 'Walk-in') ?></div><?php if(trim((string)$head['created_by_name']) !== ''){ ?><div class="small text-muted">By <?= $h($head['created_by_name']) ?></div><?php } ?></td><?php } ?>
+    <?php if($index === 0){ ?><td rowspan="<?= $span ?>"><?= $h(app_date($head['invoice_date'])) ?></td><td rowspan="<?= $span ?>"><a href="../sales/view_invoice.php?id=<?= (int)$head['id'] ?>" class="font-weight-bold"><?= $h($head['invoice_no']) ?></a><?= $return ? ' <span class="badge badge-danger">Return</span>' : '' ?><?= $return && strpos((string)($head['notes'] ?? ''), 'Free Mode return') === 0 ? ' <span class="badge badge-info">Free Mode</span>' : '' ?><div class="small"><?= $h($head['customer_name'] ?: 'Walk-in') ?></div><?php if(trim((string)$head['created_by_name']) !== ''){ ?><div class="small text-muted">By <?= $h($head['created_by_name']) ?></div><?php } ?></td><?php } ?>
     <td><?= $item ? $h($item['product_name'] ?? 'Deleted product') . ($item['sku'] ? ' <small class="text-muted">[' . $h($item['sku']) . ']</small>' : '') : '<span class="text-muted">—</span>' ?></td>
     <td><?= $item ? $h($item['variant_name'] ?: '—') : '' ?></td>
     <td class="text-right"><?= $item ? number_format((float)$item['quantity']) : '' ?></td>
