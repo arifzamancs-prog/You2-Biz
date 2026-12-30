@@ -722,9 +722,12 @@ if (!$modal_form) {
     const data=new FormData();
     data.append('category_name',value); data.append('status','active'); data.append('variant_options','');
     data.append('sub_category_options',subs?subs.value:'');
+    // Every POST carries the form token (stock_verify_csrf); without it the save is refused.
+    data.append('stock_csrf',<?= json_encode(function_exists('stock_csrf_token') ? stock_csrf_token() : ''); ?>);
     save.disabled=true;
     fetch(<?= json_encode(app_path('product_categories/create.php')); ?>,{method:'POST',body:data,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}})
-      .then(r=>r.json())
+      // Not JSON (refused, logged out…): the server's own words are shown.
+      .then(r=>r.text().then(t=>{try{return JSON.parse(t);}catch(e){return {success:false,message:(t.replace(/<[^>]*>/g,' ').trim().slice(0,160))||'The category could not be saved.'};}}))
       .then(res=>{
         if(!res||!res.success||!res.category){err.textContent=(res&&res.message)||'The category could not be saved.';err.style.display='';return;}
         const c=res.category, select=document.getElementById('category_id'), option=document.createElement('option');
