@@ -100,15 +100,31 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
 
 // Product Sent -> Edit: a send not received yet gets a new destination and quantities (0 takes a
 // product out). Branch > Branch by the company admin is then received at once, as on Send.
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '') === 'sent_edit') {
+// Del: the whole send is taken back (a received one first leaves the other location again).
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && in_array($_POST['action'] ?? '', ['sent_edit', 'sent_delete'], true)) {
     $edit_transaction = false;
     try {
         $edit_quantities = $_POST['edit_quantity'] ?? [];
+        if (($_POST['action'] ?? '') === 'sent_delete') {
+            $edit_quantities = array_fill_keys(array_map('intval', explode(',', (string)($_POST['ids'] ?? ''))), 0);
+            unset($edit_quantities[0]);
+            $first = mysqli_fetch_row(mysqli_query($conn, 'SELECT to_branch_id FROM stock_distributions WHERE user_id=' . (int)$user_id . ' AND id=' . (int)(array_key_first($edit_quantities) ?? 0)));
+            $_POST['to_branch_id'] = (int)($first[0] ?? 0);
+        }
         $to_branch_id = (int)($_POST['to_branch_id'] ?? 0);
         if (!is_array($edit_quantities) || !$edit_quantities) throw new RuntimeException('Reload this page and try again.');
         if (!isset($locations[$to_branch_id])) throw new RuntimeException('Select where the stock goes.');
         mysqli_begin_transaction($conn);
         $edit_transaction = true;
+        // A received send (Branch > Branch by the admin): only the company admin changes it, and only
+        // while what arrived is untouched there; it is taken back to "sent" first.
+        foreach (array_keys($edit_quantities) as $edit_id) {
+            $edit_status = mysqli_fetch_row(mysqli_query($conn, 'SELECT status FROM stock_distributions WHERE user_id=' . (int)$user_id . ' AND id=' . (int)$edit_id));
+            if (($edit_status[0] ?? '') === 'accepted') {
+                if (!is_admin_user() || is_manager_user()) throw new RuntimeException('This send is already received, so only the admin can change it.');
+                fifo_inventory_unreceive_distribution($conn, $user_id, (int)$edit_id);
+            }
+        }
         $kept_ids = fifo_inventory_edit_distributions($conn, $user_id, $edit_quantities, $to_branch_id);
         $edit_from = (int)(mysqli_fetch_row(mysqli_query($conn, 'SELECT from_branch_id FROM stock_distributions WHERE id=' . (int)($kept_ids[0] ?? 0)))[0] ?? 0);
         $edit_auto = $kept_ids && is_admin_user() && !is_manager_user() && $edit_from !== $warehouse_location_id && $to_branch_id !== $warehouse_location_id;
@@ -117,7 +133,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
         }
         mysqli_commit($conn);
         $edit_transaction = false;
-        $_SESSION['stock_receive_message'] = !$kept_ids ? 'Send cancelled: the stock is back in this location.'
+        $_SESSION['stock_receive_message'] = !$kept_ids ? 'Send deleted: the stock is back where it was sent from.'
             : ('Send changed: ' . $location_label($to_branch_id) . ($edit_auto ? ', received there.' : ', waiting for them to receive it.'));
         header('Location: receive_stock.php');
         exit;
@@ -253,13 +269,14 @@ $sent_pending = mysqli_query($conn, "SELECT d.*,p.product_name,p.sku,p.photo_pat
     FROM stock_distributions d
     INNER JOIN products p ON p.id=d.product_id AND p.user_id=d.user_id
     INNER JOIN branches tb ON tb.id=d.to_branch_id AND tb.user_id=d.user_id
-    WHERE d.user_id={$user_id} AND d.from_branch_id={$branch_id} AND d.status='pending'
-    ORDER BY d.created_at ASC,d.id ASC");
+    WHERE d.user_id={$user_id}" . ($send_from_choice ? '' : " AND d.from_branch_id={$branch_id}") . "
+      AND (d.status='pending' OR d.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY))
+    ORDER BY d.created_at DESC,d.id DESC LIMIT 300");
 $sent_groups = [];
 while ($sent_pending && ($row = mysqli_fetch_assoc($sent_pending))) {
     $group_key = json_encode([
         $row['transfer_group'] ?: ('legacy-' . $row['created_at']),
-        (int)$row['to_branch_id'], $row['note']
+        (int)$row['from_branch_id'], (int)$row['to_branch_id'], $row['note'], $row['status']
     ]);
     if (!isset($sent_groups[$group_key])) {
         $sent_groups[$group_key] = ['row' => $row, 'items' => [], 'quantity' => 0];
@@ -371,17 +388,31 @@ require_once '../includes/sidebar.php';
                 <td><img src="<?= htmlspecialchars(product_image_url($conn, $row['photo_path'] ?? '')); ?>" alt="" style="width:38px;height:38px;object-fit:cover;border-radius:3px"></td>
                 <td><?= htmlspecialchars(trim((string)($row['reference_no'] ?? '')) ?: ('D-' . date('dmy', strtotime($row['created_at'])) . (int)$row['id'])); ?></td>
                 <td><?= htmlspecialchars(app_date($row['created_at'])); ?></td>
-                <td><?= htmlspecialchars(($row['to_head_office'] ? 'Head Office' : $row['to_branch_name']) . (!empty($row['to_branch_code']) ? ' [' . $row['to_branch_code'] . ']' : '')); ?><div class="mt-1"><?= $direction_badge($row['from_branch_id'], $row['to_branch_id']); ?></div></td>
+                <td><?php if ($send_from_choice && (int)$row['from_branch_id'] !== (int)$branch_id) { // Admin: sends from every location are listed, so where it left from is shown. ?><small class="d-block text-muted">From <?= htmlspecialchars($location_label($row['from_branch_id'])); ?></small><?php } ?><?= htmlspecialchars(($row['to_head_office'] ? 'Head Office' : $row['to_branch_name']) . (!empty($row['to_branch_code']) ? ' [' . $row['to_branch_code'] . ']' : '')); ?><div class="mt-1"><?= $direction_badge($row['from_branch_id'], $row['to_branch_id']); ?></div></td>
                 <td><?= distribution_product_blocks($group['product_summary']); ?></td>
                 <td><?= htmlspecialchars($group['code_summary']); ?></td>
                 <td><?= number_format($group['quantity'], 0); ?></td>
-                <td><span class="badge badge-warning">Pending</span><small class="d-block text-muted">Awaiting receipt</small></td>
-                <?php $edit_lines = array_map(static fn($item) => ['id' => (int)$item['id'], 'name' => (string)$item['product_name'], 'variant' => (string)$item['variant_name'], 'qty' => (float)$item['quantity']], $group['items']); ?>
-                <td class="text-nowrap"><a href="../warehouse/print_distribution.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-sm btn-outline-primary"><i class="fas fa-print mr-1"></i>Print</a>
-                    <button type="button" class="btn btn-sm btn-outline-warning sent-edit-btn" data-from="<?= (int)$row['from_branch_id']; ?>" data-to="<?= (int)$row['to_branch_id']; ?>" data-ref="<?= htmlspecialchars((string)($row['reference_no'] ?? '')); ?>" data-lines="<?= htmlspecialchars(json_encode($edit_lines), ENT_QUOTES, 'UTF-8'); ?>"><i class="fas fa-edit mr-1"></i>Edit</button></td>
+                <?php $sent_received = $row['status'] === 'accepted'; ?>
+                <td><?php if ($sent_received) { ?><span class="badge badge-success">Received</span><small class="d-block text-muted"><?= htmlspecialchars(app_date($row['received_at'] ?? $row['created_at'])); ?></small><?php } else { ?><span class="badge badge-warning">Pending</span><small class="d-block text-muted">Awaiting receipt</small><?php } ?></td>
+                <?php
+                $edit_lines = array_map(static fn($item) => ['id' => (int)$item['id'], 'name' => (string)$item['product_name'], 'variant' => (string)$item['variant_name'], 'qty' => (float)$item['quantity']], $group['items']);
+                // Edit / Del: a send not received yet; a received one only by the admin, while what arrived is untouched.
+                $sent_block = '';
+                if ($sent_received) {
+                    if (!is_admin_user() || is_manager_user()) $sent_block = 'Already received: only the admin can change it.';
+                    else foreach ($group['items'] as $item) { if (($sent_block = fifo_inventory_unreceive_block($conn, $user_id, (int)$item['id'])) !== '') break; }
+                }
+                ?>
+                <td class="text-nowrap"><a href="../warehouse/print_distribution.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-sm btn-outline-primary" title="Print"><i class="fas fa-print"></i></a>
+                    <?php if ($sent_block === '') { ?>
+                    <button type="button" class="btn btn-sm btn-outline-warning sent-edit-btn" title="Edit" data-from="<?= (int)$row['from_branch_id']; ?>" data-to="<?= (int)$row['to_branch_id']; ?>" data-ref="<?= htmlspecialchars((string)($row['reference_no'] ?? '')); ?>" data-lines="<?= htmlspecialchars(json_encode($edit_lines), ENT_QUOTES, 'UTF-8'); ?>"><i class="fas fa-edit"></i></button>
+                    <form method="post" class="d-inline" onsubmit="return confirm('Delete this send (<?= htmlspecialchars(addslashes((string)($row['reference_no'] ?? ''))); ?>)? The stock goes back to where it was sent from.');"><input type="hidden" name="action" value="sent_delete"><input type="hidden" name="ids" value="<?= htmlspecialchars(implode(',', array_map(static fn($item) => (int)$item['id'], $group['items']))); ?>"><button class="btn btn-sm btn-outline-danger" title="Delete"><i class="fas fa-trash"></i></button></form>
+                    <?php } else { ?>
+                    <span class="d-inline-block" tabindex="0" title="<?= htmlspecialchars($sent_block); ?>"><button type="button" class="btn btn-sm btn-outline-warning" disabled style="pointer-events:none"><i class="fas fa-edit"></i></button> <button type="button" class="btn btn-sm btn-outline-danger" disabled style="pointer-events:none"><i class="fas fa-trash"></i></button></span>
+                    <?php } ?></td>
             </tr>
         <?php } ?>
-        <?php if (!$sent_groups) { ?><tr><td colspan="9" class="text-center text-muted py-4">No product sent request is pending from this location.</td></tr><?php } ?>
+        <?php if (!$sent_groups) { ?><tr><td colspan="9" class="text-center text-muted py-4">Nothing sent from here in the last 30 days.</td></tr><?php } ?>
         </tbody>
     </table></div></div>
 </div></div></section>

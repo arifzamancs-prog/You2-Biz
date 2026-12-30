@@ -111,10 +111,20 @@ if($_SERVER['REQUEST_METHOD']=='POST'){
     );
 
     if(mysqli_stmt_execute($stmt)){
+        $new_category_id = (int)mysqli_insert_id($conn); // before any other query resets it
 
         if($is_ajax_request){
             category_create_json_response(true, 'Category saved successfully.', [
                 'recent_html' => category_create_recent_rows($conn, $user_id, !$is_restaurant_catalog, $variants_enabled && !$is_restaurant_catalog),
+                // Add Product -> + New: the new category goes straight into its Category list.
+                'category' => [
+                    'id' => $new_category_id,
+                    'name' => $category_name,
+                    'type' => $category_type,
+                    'active' => $status === 'active',
+                    'subs' => product_variant_options_from_text($sub_category),
+                    'variants' => $variants_enabled ? product_variant_options_from_text($variant_options) : [],
+                ],
             ]);
         }
 

@@ -415,9 +415,19 @@ if (!$modal_form) {
 
                     <div class="form-group">
 
-                        <label>
+                        <label class="d-flex align-items-center">
                             Category
+                            <?php // + New: a category made here (saved by AJAX) is added to the list and picked. ?>
+                            <button type="button" class="btn btn-link btn-sm p-0 ml-auto" id="product-cat-new-open" style="font-size:.8rem"><i class="fas fa-plus mr-1"></i>New Cat.</button>
                         </label>
+
+                        <div id="product-cat-new" class="border rounded p-2 mb-2 bg-light" style="display:none">
+                            <input type="text" id="product-cat-new-name" class="form-control form-control-sm mb-1" maxlength="100" placeholder="New category name">
+                            <?php if($catalog_branch_id <= 0){ ?><input type="text" id="product-cat-new-subs" class="form-control form-control-sm mb-1" maxlength="500" placeholder="Sub Cat. (optional, comma separated)"><?php } ?>
+                            <div class="small text-danger mb-1" id="product-cat-new-error" style="display:none"></div>
+                            <button type="button" class="btn btn-success btn-sm" id="product-cat-new-save"><i class="fas fa-save mr-1"></i>Save</button>
+                            <button type="button" class="btn btn-light btn-sm border" id="product-cat-new-cancel">Cancel</button>
+                        </div>
 
                         <select
                             name="category_id"
@@ -694,6 +704,42 @@ if (!$modal_form) {
 
 </div>
 
+<script>
+// Category -> + New Cat.: saved by AJAX (product_categories/create.php), then added to the list and
+// picked, so its Sub Cat. / variants come up at once.
+(function(){
+  const box=document.getElementById('product-cat-new'), open=document.getElementById('product-cat-new-open');
+  if(!box||!open) return;
+  const name=document.getElementById('product-cat-new-name'), subs=document.getElementById('product-cat-new-subs'), err=document.getElementById('product-cat-new-error'), save=document.getElementById('product-cat-new-save');
+  const show=on=>{box.style.display=on?'':'none'; err.style.display='none'; if(on){name.value=''; if(subs) subs.value=''; name.focus();}};
+  open.addEventListener('click',()=>show(box.style.display==='none'));
+  document.getElementById('product-cat-new-cancel').addEventListener('click',()=>show(false));
+  name.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();save.click();}});
+  if(subs) subs.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();save.click();}});
+  save.addEventListener('click',()=>{
+    const value=name.value.trim();
+    if(!value){err.textContent='Enter the category name.';err.style.display='';name.focus();return;}
+    const data=new FormData();
+    data.append('category_name',value); data.append('status','active'); data.append('variant_options','');
+    data.append('sub_category_options',subs?subs.value:'');
+    save.disabled=true;
+    fetch(<?= json_encode(app_path('product_categories/create.php')); ?>,{method:'POST',body:data,credentials:'same-origin',headers:{'X-Requested-With':'XMLHttpRequest'}})
+      .then(r=>r.json())
+      .then(res=>{
+        if(!res||!res.success||!res.category){err.textContent=(res&&res.message)||'The category could not be saved.';err.style.display='';return;}
+        const c=res.category, select=document.getElementById('category_id'), option=document.createElement('option');
+        option.value=c.id; option.textContent=c.name;
+        option.dataset.productType=c.type; option.dataset.subCategories=JSON.stringify(c.subs||[]); option.dataset.variants=JSON.stringify(c.variants||[]);
+        select.appendChild(option); select.value=String(c.id);
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+        if(window.jQuery) window.jQuery(select).trigger('change.select2');
+        show(false);
+      })
+      .catch(()=>{err.textContent='The category could not be saved. Try again.';err.style.display='';})
+      .finally(()=>{save.disabled=false;});
+  });
+})();
+</script>
 <script>
 (function(){
 const category=document.getElementById('category_id'), subCategory=document.getElementById('sub_category'), opening=document.querySelector('[name="current_stock"]'), wrap=document.getElementById('variant-opening-wrap'), fields=document.getElementById('variant-opening-fields');

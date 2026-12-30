@@ -158,6 +158,62 @@ function fifo_inventory_distribute($conn, $user_id, $to_branch, $product_id, $qu
 }
 
 /*
+ * A received send can be taken back (Product Sent -> Edit / Del of a Branch > Branch send the admin
+ * made, received at once) only while the stock that arrived is untouched there: '' when it can,
+ * otherwise the reason.
+ */
+function fifo_inventory_unreceive_block($conn, $user_id, $distribution_id)
+{
+    $user_id = (int)$user_id;
+    $distribution_id = (int)$distribution_id;
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT * FROM stock_distributions WHERE id={$distribution_id} AND user_id={$user_id}"));
+    if (!$row) return 'This send was not found.';
+    if (($row['status'] ?? '') === 'pending') return '';
+    if ((float)$row['damaged_quantity'] > 0.0001) return 'Part of it was received as damaged / missing, so it cannot be changed.';
+    $serials = mysqli_query($conn, "SHOW TABLES LIKE 'product_serials'");
+    if ($serials && mysqli_num_rows($serials) > 0 && mysqli_fetch_row(mysqli_query($conn, "SELECT 1 FROM product_serials WHERE distribution_id={$distribution_id} LIMIT 1"))) {
+        return 'It has product serials, so it cannot be changed.';
+    }
+    $items = mysqli_query($conn, "SELECT i.quantity, i.destination_batch_id, b.quantity AS batch_qty, b.remaining_quantity FROM stock_distribution_items i LEFT JOIN stock_batches b ON b.id=i.destination_batch_id AND b.user_id={$user_id} WHERE i.distribution_id={$distribution_id}");
+    while ($items && ($item = mysqli_fetch_assoc($items))) {
+        $batch_id = (int)$item['destination_batch_id'];
+        if ($batch_id <= 0 || $item['batch_qty'] === null || abs((float)$item['remaining_quantity'] - (float)$item['batch_qty']) > 0.0001) {
+            return 'Some of it is already sold or moved at the other location, so it cannot be changed.';
+        }
+        if (mysqli_fetch_row(mysqli_query($conn, "SELECT 1 FROM invoice_item_allocations WHERE stock_batch_id={$batch_id} LIMIT 1"))
+            || mysqli_fetch_row(mysqli_query($conn, "SELECT 1 FROM stock_distribution_items WHERE source_batch_id={$batch_id} LIMIT 1"))) {
+            return 'Some of it is already sold or moved at the other location, so it cannot be changed.';
+        }
+    }
+    // Pending invoices there hold stock: what stays must still cover them.
+    $to = (int)$row['to_branch_id'];
+    $product_id = (int)$row['product_id'];
+    $variant_sql = mysqli_real_escape_string($conn, (string)$row['variant_name']);
+    $reserved = (float)(mysqli_fetch_row(mysqli_query($conn, "SELECT COALESCE(SUM(ii.quantity),0) FROM invoice_items ii INNER JOIN invoices i ON i.id=ii.invoice_id WHERE i.user_id={$user_id} AND i.branch_id={$to} AND i.accounting_status='pending' AND ii.product_id={$product_id} AND COALESCE(ii.variant_name,'')='{$variant_sql}' AND ii.quantity>0"))[0] ?? 0);
+    if ($reserved > 0 && fifo_inventory_get_available_stock($conn, $user_id, $product_id, $to, (string)$row['variant_name']) - (float)$row['quantity'] < $reserved - 0.0001) {
+        return 'Pending invoices at the other location hold this stock, so it cannot be changed.';
+    }
+    return '';
+}
+
+// Takes a received send back to "sent, not received": the stock that arrived leaves the other
+// location again (its batches go). Inside the caller's transaction.
+function fifo_inventory_unreceive_distribution($conn, $user_id, $distribution_id)
+{
+    $user_id = (int)$user_id;
+    $distribution_id = (int)$distribution_id;
+    $row = mysqli_fetch_assoc(mysqli_query($conn, "SELECT status FROM stock_distributions WHERE id={$distribution_id} AND user_id={$user_id} FOR UPDATE"));
+    if (!$row || $row['status'] !== 'accepted') return;
+    if (($reason = fifo_inventory_unreceive_block($conn, $user_id, $distribution_id)) !== '') throw new RuntimeException($reason);
+    $items = mysqli_query($conn, "SELECT id, destination_batch_id FROM stock_distribution_items WHERE distribution_id={$distribution_id} FOR UPDATE");
+    while ($items && ($item = mysqli_fetch_assoc($items))) {
+        mysqli_query($conn, 'DELETE FROM stock_batches WHERE id=' . (int)$item['destination_batch_id'] . " AND user_id={$user_id} AND source_type='distribution' AND source_id={$distribution_id}");
+        mysqli_query($conn, 'UPDATE stock_distribution_items SET destination_batch_id=0 WHERE id=' . (int)$item['id']);
+    }
+    mysqli_query($conn, "UPDATE stock_distributions SET status='pending', received_at=NULL, received_by=NULL, damaged_quantity=0 WHERE id={$distribution_id} AND user_id={$user_id}");
+}
+
+/*
  * Product Send/Receive -> Product Sent -> Edit: a send that is not received yet gets a new
  * destination and new quantities ($quantities: distribution id => qty; 0 takes the line out).
  * Each line's stock goes back to the batches it came from, then the new quantity is taken again
