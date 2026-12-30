@@ -76,3 +76,79 @@ function associate_company_copy_photo($conn, array $company, $associate_id)
     $name = 'customer_' . (int)$associate_id . '_photo_' . time() . '_' . mt_rand(1000, 9999) . '.' . $extension;
     return @copy(dirname(__DIR__) . '/uploads/avatars/' . $file, $dir . '/' . $name) ? 'uploads/customer_form/' . $name : '';
 }
+
+// The Associate Company's active staff (the Ref. list): [id => name].
+function associate_company_staff($conn, $associate_id)
+{
+    $staff = [];
+    $associate_id = (int)$associate_id;
+    if ($associate_id <= 0) return $staff;
+    $result = mysqli_query($conn, "SELECT id, name FROM staff WHERE user_id={$associate_id} AND status='active' ORDER BY name");
+    while ($result && ($row = mysqli_fetch_assoc($result))) $staff[(int)$row['id']] = (string)$row['name'];
+    return $staff;
+}
+
+// Which of these companies are customers of the Associate Company (Customer ID = company ID), in
+// one query: [company_id => ['customer_id', 'ref_staff_id', 'ref_name']].
+function associate_company_customer_map($conn, $associate_id, array $company_ids)
+{
+    $map = [];
+    $associate_id = (int)$associate_id;
+    $codes = array_values(array_unique(array_filter(array_map('intval', $company_ids))));
+    if ($associate_id <= 0 || !$codes) return $map;
+    $in = "'" . implode("','", $codes) . "'";
+    $result = mysqli_query($conn, "SELECT c.id, c.customer_code, c.ref_staff_id, s.name AS ref_name FROM customers c
+        LEFT JOIN staff s ON s.id=c.ref_staff_id AND s.user_id=c.user_id
+        WHERE c.user_id={$associate_id} AND c.customer_code IN ({$in})");
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $map[(int)$row['customer_code']] = ['customer_id' => (int)$row['id'], 'ref_staff_id' => (int)$row['ref_staff_id'], 'ref_name' => (string)($row['ref_name'] ?? '')];
+    }
+    return $map;
+}
+
+/*
+ * The company's profile (name, phone, email, address) copied to its customer in the Associate
+ * Company, and the Ref. when one is given (a staff member of the Associate Company).
+ * Returns '' when done or when the company is not a customer there, else what was not copied.
+ */
+function associate_company_sync_customer($conn, $company_id, $ref_staff_id = null)
+{
+    $associate_id = associate_company_id($conn);
+    $company = associate_company_row($conn, (int)$company_id);
+    if (!$company || $associate_id <= 0 || (int)$company['id'] === $associate_id) return '';
+    $code = (string)(int)$company['id'];
+    $stmt = mysqli_prepare($conn, 'SELECT id FROM customers WHERE user_id=? AND customer_code=? LIMIT 1');
+    mysqli_stmt_bind_param($stmt, 'is', $associate_id, $code);
+    mysqli_stmt_execute($stmt);
+    $customer_id = (int)(mysqli_fetch_row(mysqli_stmt_get_result($stmt))[0] ?? 0);
+    if ($customer_id <= 0) return '';
+
+    if (!function_exists('contact_duplicate_message_in_table')) require_once __DIR__ . '/contact_unique_helper.php';
+    $name = trim((string)$company['name']);
+    $phone = trim((string)$company['phone']);
+    $email = trim((string)$company['email']);
+    $address = trim((string)$company['address']) !== '' && trim((string)$company['address']) !== 'None' ? trim((string)$company['address']) : '-';
+    // Another customer there with the same phone / email: that field is left as it was.
+    $warning = '';
+    foreach (['phone' => $phone, 'email' => $email] as $field => $value) {
+        if ($value !== '' && contact_duplicate_message_in_table($conn, 'customers', 'Customer', $field, $value, $customer_id, $associate_id) !== '') {
+            $warning .= ($warning === '' ? '' : ' ') . 'The ' . $field . ' is used by another customer of the Associate Company, so it was not changed there.';
+            if ($field === 'phone') $phone = null; else $email = null;
+        }
+    }
+    $stmt = mysqli_prepare($conn, 'UPDATE customers SET customer_name=?, phone=COALESCE(?, phone), email=COALESCE(?, email), address=? WHERE id=? AND user_id=?');
+    mysqli_stmt_bind_param($stmt, 'ssssii', $name, $phone, $email, $address, $customer_id, $associate_id);
+    mysqli_stmt_execute($stmt);
+
+    if ($ref_staff_id !== null && (int)$ref_staff_id > 0) {
+        if (isset(associate_company_staff($conn, $associate_id)[(int)$ref_staff_id])) {
+            $ref = (int)$ref_staff_id;
+            $stmt = mysqli_prepare($conn, 'UPDATE customers SET ref_staff_id=? WHERE id=? AND user_id=?');
+            mysqli_stmt_bind_param($stmt, 'iii', $ref, $customer_id, $associate_id);
+            mysqli_stmt_execute($stmt);
+        } else {
+            $warning .= ($warning === '' ? '' : ' ') . 'The selected Ref. is not a staff member of the Associate Company.';
+        }
+    }
+    return $warning;
+}

@@ -65,18 +65,23 @@
             });
             html += '</div>';
         }
-        if (c.photo) {
-            html += '<div class="d-flex align-items-center mb-2"><img src="' + esc(c.photo) + '" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px;border:1px solid #dbe4f0" class="mr-2">'
-                + '<small class="text-muted">The company\'s profile photo is saved as the customer photo.</small></div>';
-        }
+        // The company's profile photo: seen here, and changed (it changes in the company's profile too).
+        html += '<div class="d-flex align-items-center mb-3">'
+            + '<div class="ai-photo mr-3" style="width:72px;height:72px;border-radius:10px;border:1px solid #dbe4f0;background:#f4f6f9;display:flex;align-items:center;justify-content:center;overflow:hidden;flex:none">'
+            + (c.photo ? '<img src="' + esc(c.photo) + '" alt="" style="width:100%;height:100%;object-fit:cover">' : '<i class="fas fa-building fa-2x text-muted"></i>') + '</div>'
+            + '<div><label class="btn btn-outline-primary btn-sm mb-1"><i class="fas fa-camera mr-1"></i>' + (c.photo ? 'Change photo' : 'Add photo')
+            + '<input type="file" name="photo" accept=".jpg,.jpeg,.png" class="d-none"></label>'
+            + '<div class="small text-muted">JPG or PNG, up to 2 MB. Saved as the company\'s profile photo and the customer photo.</div></div></div>';
         html += '<div class="form-row">'
             + '<div class="form-group col-md-4"><label class="small mb-1">Customer ID *</label><input type="text" class="form-control form-control-sm" value="' + esc(c.code) + '" readonly></div>'
             + '<div class="form-group col-md-8"><label class="small mb-1">Customer Name *</label><input type="text" name="customer_name" class="form-control form-control-sm" value="' + esc(c.name) + '" required></div>'
             + '<div class="form-group col-md-6"><label class="small mb-1">Phone *</label><input type="text" name="phone" class="form-control form-control-sm" value="' + esc(c.phone) + '" required></div>'
             + '<div class="form-group col-md-6"><label class="small mb-1">Email *</label><input type="email" name="email" class="form-control form-control-sm" value="' + esc(c.email) + '" required></div>'
+            + '<div class="form-group col-md-12"><label class="small mb-1">Address *</label><textarea name="address" class="form-control form-control-sm" rows="2" maxlength="500" required>' + esc(c.address) + '</textarea></div>'
             + '<div class="form-group col-md-12"><label class="small mb-1">Ref. *</label><select name="ref_staff_id" class="form-control form-control-sm" required><option value="">Select Ref.</option>';
         staff.forEach(function (s) { html += '<option value="' + s.id + '">' + esc(s.name) + '</option>'; });
         html += '</select>' + (staff.length ? '' : '<small class="text-danger">The Associate Company has no active staff.</small>') + '</div></div>'
+            + '<div class="small text-muted mb-2"><i class="fas fa-info-circle mr-1"></i>Name, phone, email, address and photo changed here are saved in the company\'s profile too.</div>'
             + '<div class="ai-error"></div>'
             + '<button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-user-plus mr-1"></i>Create customer &amp; open invoice</button></form>';
         body(html);
@@ -86,11 +91,21 @@
             send({action: 'use', company_id: f.data('company'), customer_id: $(this).data('id')}).done(reply).fail(failed);
         });
         f.data('company', box().data('company'));
+        f.on('change', '[name=photo]', function () {
+            var file = this.files && this.files[0];
+            if (!file) return;
+            if (file.size > 2 * 1024 * 1024) { alert('Photo: the maximum size is 2 MB.'); this.value = ''; return; }
+            var url = URL.createObjectURL(file);
+            f.find('.ai-photo').html('<img src="' + url + '" alt="" style="width:100%;height:100%;object-fit:cover">');
+        });
         f.on('submit', function (e) {
             e.preventDefault();
             var button = f.find('[type=submit]').prop('disabled', true);
-            send({action: 'create', company_id: box().data('company'), customer_name: f.find('[name=customer_name]').val(),
-                phone: f.find('[name=phone]').val(), email: f.find('[name=email]').val(), ref_staff_id: f.find('[name=ref_staff_id]').val()})
+            var data = new FormData(f[0]);
+            data.append('action', 'create');
+            data.append('company_id', box().data('company'));
+            data.append('csrf', cfg.csrf);
+            $.ajax({url: cfg.url, method: 'POST', data: data, dataType: 'json', processData: false, contentType: false})
                 .done(function (res) {
                     if (res && res.ok) { reply(res); return; }
                     button.prop('disabled', false);

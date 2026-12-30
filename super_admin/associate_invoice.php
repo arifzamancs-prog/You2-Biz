@@ -123,6 +123,7 @@ if ($__assoc_action !== '') {
         $photo = associate_company_photo_file($conn, $company);
         $reply(['ok' => true, 'new' => true, 'associate' => $associate['name'] . ' [ID: ' . $associate_id . ']', 'staff' => $staff, 'matches' => $matches,
             'customer' => ['code' => $code, 'name' => (string)$company['name'], 'phone' => $phone, 'email' => $email,
+                'address' => trim((string)$company['address']) === 'None' ? '' : trim((string)$company['address']),
                 'photo' => $photo !== '' ? app_path('uploads/avatars/' . rawurlencode($photo)) : '']]);
     }
 
@@ -146,10 +147,24 @@ if ($__assoc_action !== '') {
         $phone = trim((string)($_POST['phone'] ?? ''));
         $email = trim((string)($_POST['email'] ?? ''));
         $ref_staff_id = (int)($_POST['ref_staff_id'] ?? 0);
-        $address = trim((string)$company['address']) !== '' ? trim((string)$company['address']) : '-';
+        $address = mb_substr(trim((string)($_POST['address'] ?? '')), 0, 500);
         $error = validate_person_name($name, 'Customer name');
         if ($error === '') $error = validate_phone_input($phone, 'Phone', true);
         if ($error === '') $error = validate_email_input($email, 'Email', true);
+        if ($error === '' && $address === '') $error = 'Address is required.';
+        // What is typed here is the company's profile too: the same checks as Edit Profile.
+        if ($error === '') $error = contact_duplicate_message_in_table($conn, 'users', 'User', 'email', $email, (int)$company['id']);
+        if ($error === '') $error = contact_duplicate_message_in_table($conn, 'users', 'User', 'phone', $phone, (int)$company['id']);
+        // A new profile photo (JPG / PNG, up to 2 MB), as the company's Profile page takes it.
+        $photo_upload = $_FILES['photo'] ?? null;
+        $has_photo = is_array($photo_upload) && (int)($photo_upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+        $photo_ext = '';
+        if ($error === '' && $has_photo) {
+            $photo_ext = strtolower(pathinfo((string)$photo_upload['name'], PATHINFO_EXTENSION));
+            if ((int)$photo_upload['error'] !== UPLOAD_ERR_OK || !is_uploaded_file((string)$photo_upload['tmp_name'])) $error = 'The photo could not be uploaded.';
+            elseif (!in_array($photo_ext, ['jpg', 'jpeg', 'png'], true) || !@getimagesize((string)$photo_upload['tmp_name'])) $error = 'Photo: choose a JPG or PNG picture.';
+            elseif ((int)$photo_upload['size'] > 2 * 1024 * 1024) $error = 'Photo: the maximum size is 2 MB.';
+        }
         if ($error === '' && $ref_staff_id <= 0) $error = 'Select the Ref.';
         if ($error === '') {
             $stmt = mysqli_prepare($conn, "SELECT id FROM staff WHERE id=? AND user_id=? AND status='active' LIMIT 1");
@@ -168,6 +183,21 @@ if ($__assoc_action !== '') {
         }
         if ($error !== '') {
             $reply(['ok' => false, 'message' => $error]);
+        }
+        // The company's profile in Super Admin follows what was typed here.
+        $company_id = (int)$company['id'];
+        if ($has_photo) {
+            $avatar = time() . '_' . $company_id . '.' . $photo_ext;
+            if (!move_uploaded_file((string)$photo_upload['tmp_name'], dirname(__DIR__) . '/uploads/avatars/' . $avatar)) {
+                $reply(['ok' => false, 'message' => 'The photo could not be saved.']);
+            }
+            $company['avatar'] = $avatar;
+        }
+        $stmt = mysqli_prepare($conn, "UPDATE users SET name=?, phone=?, email=?, address=?, avatar=? WHERE id=? AND role='admin' LIMIT 1");
+        $avatar_save = (string)($company['avatar'] ?? '');
+        mysqli_stmt_bind_param($stmt, 'sssssi', $name, $phone, $email, $address, $avatar_save, $company_id);
+        if (!mysqli_stmt_execute($stmt)) {
+            $reply(['ok' => false, 'message' => 'The company profile could not be updated.']);
         }
         // The company's profile photo (when it has its own) becomes the customer's photo: a copy,
         // so the customer keeps it even if the company changes its photo.

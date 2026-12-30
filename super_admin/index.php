@@ -1363,11 +1363,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     mysqli_stmt_execute($profile_stmt);
                 }
             }
+            // A customer of the Associate Company: that customer follows the profile (and the Ref.).
+            $associate_warning = associate_company_sync_customer($conn, $company_id, isset($_POST['associate_ref_staff_id']) ? (int)$_POST['associate_ref_staff_id'] : null);
             super_admin_flash_and_redirect(
-                $password_reset_requested
+                ($password_reset_requested
                     ? 'Company profile updated and password changed successfully.'
-                    : 'Company profile updated and verified successfully.',
-                'success'
+                    : 'Company profile updated and verified successfully.') . ($associate_warning !== '' ? ' ' . $associate_warning : ''),
+                $associate_warning !== '' ? 'warning' : 'success'
             );
         }
 
@@ -1827,6 +1829,22 @@ $sql = "SELECT
         ORDER BY u.id DESC";
 
 $companies = mysqli_query($conn, $sql);
+
+// Associate Company: which listed companies are its customers, with their Ref. (one query), and its
+// staff for the Ref. box in Edit Profile.
+$associate_customer_map = [];
+$associate_staff = [];
+if($companies && $associate_company_id > 0){
+    $listed_company_ids = [];
+    while($listed = mysqli_fetch_assoc($companies)){
+        $listed_company_ids[] = (int)$listed['id'];
+    }
+    mysqli_data_seek($companies, 0);
+    $associate_customer_map = associate_company_customer_map($conn, $associate_company_id, $listed_company_ids);
+    if($associate_customer_map){
+        $associate_staff = associate_company_staff($conn, $associate_company_id);
+    }
+}
 
 // Extra usage for every company, one grouped query each (missing tables are skipped).
 $company_stats = [];
@@ -2447,7 +2465,7 @@ document.addEventListener('DOMContentLoaded', function () {
                                 <div class="sa-avatar"><?php if ($sa_avatar_file !== '' && is_file(dirname(__DIR__) . '/uploads/avatars/' . $sa_avatar_file)) { ?><img src="<?= htmlspecialchars(app_path('uploads/avatars/' . rawurlencode($sa_avatar_file))); ?>" alt=""><?php } else { ?><?= htmlspecialchars($company_initial !== '' ? $company_initial : '?'); ?><?php } ?></div>
                                 <div>
                                     <div class="sa-company-name">
-                                        <?= htmlspecialchars($row['name']); ?> <span class="text-muted font-weight-normal" style="font-size:.85rem">[ID: <?= (int)$row['id']; ?>]</span>
+                                        <?= htmlspecialchars($row['name']); ?> <span class="text-muted font-weight-normal" style="font-size:.85rem">[ID: <?= (int)$row['id']; ?>]<?php if(!empty($associate_customer_map[(int)$row['id']]['ref_name'])){ ?>, Ref: <?= htmlspecialchars($associate_customer_map[(int)$row['id']]['ref_name']); ?><?php } ?></span>
                                         <?php if(!empty($row['is_online'])){ ?><span class="sa-live" title="Online now"><span class="sa-live-dot"></span>Live</span><?php } ?>
                                         <?php if($is_single_user_license_company){ ?>
                                             <span class="text-warning ml-1" title="Single User Licence Activated">
@@ -2733,6 +2751,15 @@ document.addEventListener('DOMContentLoaded', function () {
                                     <?php // Company profile (as on the company's own Profile page): address and website. ?>
                                     <textarea name="company_address" class="form-control form-control-sm mb-1" rows="2" maxlength="500" placeholder="Address"><?= htmlspecialchars((string)(($row['company_address'] ?? '') === 'None' ? '' : ($row['company_address'] ?? ''))); ?></textarea>
                                     <input type="text" name="company_website" class="form-control form-control-sm" maxlength="255" value="<?= htmlspecialchars((string)($row['company_website'] ?? '')); ?>" placeholder="Website (e.g. www.example.com)">
+                                    <?php // A customer of the Associate Company: its Ref. (a staff member there) can be changed here. ?>
+                                    <?php if(isset($associate_customer_map[(int)$row['id']])){ $sa_ref = (int)$associate_customer_map[(int)$row['id']]['ref_staff_id']; ?>
+                                    <select name="associate_ref_staff_id" class="form-control form-control-sm mt-1" title="Ref. (Associate Company staff)">
+                                        <option value="0">Ref. (Associate Company staff)</option>
+                                        <?php foreach($associate_staff as $sa_staff_id => $sa_staff_name){ ?>
+                                            <option value="<?= (int)$sa_staff_id; ?>" <?= $sa_ref === (int)$sa_staff_id ? 'selected' : ''; ?>>Ref: <?= htmlspecialchars($sa_staff_name); ?></option>
+                                        <?php } ?>
+                                    </select>
+                                    <?php } ?>
                                     <small class="text-muted d-block mt-2 mb-1">Leave password fields blank to keep the current password.</small>
                                     <input
                                         type="password"
