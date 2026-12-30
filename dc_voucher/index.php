@@ -8,6 +8,8 @@ require_once '../includes/dc_voucher_helper.php';
 
 dc_voucher_require_access($conn);
 dc_voucher_tables($conn);
+// The wallet boxes list the Cheque Payment wallet too (customer and vendor: in = received cheque, out = issued cheque).
+$GLOBALS['wallet_list_include_cheque'] = true;
 
 $user_id = (int)$_SESSION['user_id'];
 if (empty($_SESSION['dc_voucher_csrf'])) $_SESSION['dc_voucher_csrf'] = bin2hex(random_bytes(32));
@@ -141,12 +143,23 @@ $keep_fields = static function () use ($filters, $h) {
 };
 
 // The wallet box (shown when posting): the company's wallets with their balance; "Ledger only" moves no money.
-$wallet_list = dc_voucher_wallets($conn, $user_id);
-$wallet_options = static function () use ($wallet_list, $h) {
+// The wallets of the branch chosen at the top (as on the other money pages), then Multi-wallet and
+// "Ledger only". The Cheque Payment wallet is marked (an issued cheque needs no balance now).
+$wallet_list = [];
+$wallet_result = active_wallets_result($conn, $user_id);
+while ($wallet_result && ($wallet_row = mysqli_fetch_assoc($wallet_result))) $wallet_list[] = $wallet_row;
+$cheque_wallet_ids = array_map('intval', cheque_wallet_ids($conn, $user_id));
+$wallet_options = static function () use ($wallet_list, $cheque_wallet_ids, $h, $conn, $user_id) {
     $html = '';
-    $multi = count(array_unique(array_map(fn($w) => (int)$w['branch_id'], $wallet_list))) > 1;
-    foreach ($wallet_list as $w) $html .= '<option value="' . (int)$w['id'] . '">' . $h($w['wallet_name'] . ($multi && trim((string)$w['branch_name']) !== '' ? ' — ' . $w['branch_name'] : '') . ' (' . number_format((float)$w['balance'], 2) . ')') . '</option>';
-    return $html . '<option value="0">Ledger only (no wallet)</option>';
+    foreach ($wallet_list as $w) {
+        $cheque = in_array((int)$w['id'], $cheque_wallet_ids, true);
+        $html .= '<option value="' . (int)$w['id'] . '" data-balance="' . (float)$w['balance'] . '"' . ($cheque ? ' data-cheque="1"' : '') . '>' . $h($w['wallet_name'] . ' (' . number_format((float)$w['balance'], 2) . ')') . '</option>';
+    }
+    return $html . multi_wallet_option_html($conn, $user_id) . '<option value="0">Ledger only (no wallet)</option>';
+};
+// The Multi-wallet amount boxes and the cheque details for one wallet box.
+$wallet_extras = static function ($select_id, $amount_selector) use ($conn, $user_id) {
+    return multi_wallet_panel_html($conn, $user_id, $select_id, $amount_selector, false) . cheque_fields_html($conn, $user_id, 'wallet_id');
 };
 
 require_once '../includes/header.php';
@@ -211,7 +224,7 @@ require_once '../includes/sidebar.php';
                         </div>
                         <div class="col-md-4 form-group">
                             <label>Amount <span class="text-danger">*</span></label>
-                            <input type="number" name="amount" class="form-control" min="0.01" step="0.01" placeholder="0.00" required>
+                            <input type="number" name="amount" id="dc-amount" class="form-control" min="0.01" step="0.01" placeholder="0.00" required>
                         </div>
                         <div class="col-md-4 form-group">
                             <label>Date <span class="text-danger">*</span></label>
@@ -230,7 +243,8 @@ require_once '../includes/sidebar.php';
                         <?php // Posting now: the wallet the money goes through (Credit / Receive in, Debit / Pay out). ?>
                         <div class="col-md-8 form-group dc-wallet-box" style="display:none">
                             <label>Wallet <small class="text-muted dc-wallet-hint"></small></label>
-                            <select name="wallet_id" class="form-control" disabled><?= $wallet_options(); ?></select>
+                            <select name="wallet_id" id="dc-wallet" class="form-control dc-wallet-select" disabled><?= $wallet_options(); ?></select>
+                            <?= $wallet_extras('dc-wallet', '#dc-amount'); ?>
                         </div>
                         <div class="col-md-4 form-group mb-0 d-flex align-items-end">
                             <button type="submit" class="btn btn-danger btn-block"><i class="fas fa-save mr-1"></i>Save Voucher</button>
@@ -280,7 +294,8 @@ require_once '../includes/sidebar.php';
                         <?php // Posting now: the wallet the money goes through (Credit / Receive in, Debit / Pay out). ?>
                         <div class="col-md-8 form-group dc-wallet-box" style="display:none">
                             <label>Wallet <small class="text-muted dc-wallet-hint"></small></label>
-                            <select name="wallet_id" class="form-control" disabled><?= $wallet_options(); ?></select>
+                            <select name="wallet_id" id="dr-wallet" class="form-control dc-wallet-select" disabled><?= $wallet_options(); ?></select>
+                            <?= $wallet_extras('dr-wallet', '#dr-amount'); ?>
                         </div>
                         <div class="col-md-4 form-group mb-0 d-flex align-items-end">
                             <button type="submit" class="btn btn-success btn-block"><i class="fas fa-save mr-1"></i>Save Return</button>
@@ -337,7 +352,7 @@ require_once '../includes/sidebar.php';
                             <?php if ($live) { ?>
                             <form method="post" class="d-inline" onsubmit="return confirm('Take <?= $h($row['voucher_no']); ?> out of the main ledger?');"><input type="hidden" name="csrf" value="<?= $h($csrf); ?>"><input type="hidden" name="action" value="unpost_voucher"><input type="hidden" name="id" value="<?= (int)$row['id']; ?>"><?= $keep_fields(); ?><button class="btn btn-outline-warning btn-sm" title="Unpost: take it out of the main ledger">Unpost</button></form>
                             <?php } else { ?>
-                            <button type="button" class="btn btn-primary btn-sm dc-post-open" data-id="<?= (int)$row['id']; ?>" data-no="<?= $h($row['voucher_no']); ?>" data-name="<?= $h($row['name']); ?>" data-amount="<?= $h(dc_voucher_money($row['amount'])); ?>" data-in="<?= dc_voucher_money_in($type) ? 1 : 0; ?>" title="Post to the main ledger">Post</button>
+                            <button type="button" class="btn btn-primary btn-sm dc-post-open" data-id="<?= (int)$row['id']; ?>" data-no="<?= $h($row['voucher_no']); ?>" data-name="<?= $h($row['name']); ?>" data-amount="<?= $h(dc_voucher_money($row['amount'])); ?>" data-in="<?= dc_voucher_money_in($type) ? 1 : 0; ?>" data-party="<?= $h($row['party_type']); ?>" data-value="<?= number_format((float)$row['amount'], 2, '.', ''); ?>" title="Post to the main ledger">Post</button>
                             <?php } ?>
                             <form method="post" class="d-inline" onsubmit="return confirm('Delete this voucher (<?= $h($row['voucher_no']); ?>)?<?= $live ? ' It is also taken out of the main ledger.' : ''; ?>');"><input type="hidden" name="csrf" value="<?= $h($csrf); ?>"><input type="hidden" name="action" value="delete_voucher"><input type="hidden" name="id" value="<?= (int)$row['id']; ?>"><?= $keep_fields(); ?><button class="btn btn-danger btn-sm" title="Delete"><i class="fas fa-trash"></i></button></form>
                         </td>
@@ -367,7 +382,8 @@ require_once '../includes/sidebar.php';
         <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-check-circle mr-1"></i>Post <span id="dc-post-no"></span></h5><button type="button" class="close" data-dismiss="modal">&times;</button></div>
         <div class="modal-body">
             <p class="mb-2">Post to the main ledger of <strong id="dc-post-name"></strong>: BDT <strong id="dc-post-amount"></strong>.</p>
-            <div class="form-group mb-0"><label class="mb-1">Wallet <small class="text-muted" id="dc-post-hint"></small></label><select name="wallet_id" class="form-control"><?= $wallet_options(); ?></select></div>
+            <div class="form-group mb-0"><label class="mb-1">Wallet <small class="text-muted" id="dc-post-hint"></small></label><select name="wallet_id" id="dc-post-wallet" class="form-control dc-wallet-select"><?= $wallet_options(); ?></select>
+                <input type="hidden" id="dc-post-value"><?= $wallet_extras('dc-post-wallet', '#dc-post-value'); ?></div>
         </div>
         <div class="modal-footer py-2"><button type="button" class="btn btn-light" data-dismiss="modal">Cancel</button><button type="submit" class="btn btn-primary"><i class="fas fa-check mr-1"></i>Post</button></div>
     </form>
@@ -445,10 +461,22 @@ $page_script = ($page_script ?? '') . '<script>
     rPart.on("change", returnSummary);
 
     // "Post … now" ticked: the wallet box shows (the money goes in for Credit / Receive, out for Debit / Pay).
+    // The wallet box follows the voucher: money in or out (Multi-wallet checks each balance when
+    // paying out). Cheque, customer and vendor alike: money in is a received cheque, money out an
+    // issued cheque (paid from a wallet when it is passed, so its part needs no balance now).
+    var chequeIds = ' . json_encode(array_values($cheque_wallet_ids)) . ';
+    function walletRules(select, into, customer) {
+        var panel = $(".multi-wallet-panel[data-for=" + select.id + "]");
+        panel.attr("data-paying-out", into ? "0" : "1").data("paying-out", into ? 0 : 1);
+        chequeIds.forEach(function (cid) { panel.find("input[name=\"wallet_split[" + cid + "]\"]").attr("data-limit", "999999999999").data("limit", 999999999999); });
+    }
     function walletHint(form) {
         var type = $(form).find("[name=entry_type]").val(), into = type === "credit" || type === "receive";
+        var customer = String($(form).find("[name=party]").val() || "").indexOf("customer-") === 0;
         $(form).find(".dc-wallet-hint").text(into ? "(money comes in)" : "(money goes out)");
+        $(form).find(".dc-wallet-select").each(function () { walletRules(this, into, customer); });
     }
+    $("#dc-form, #dr-form").on("change", "[name=party]", function () { walletHint(this.form); });
     $(".dc-post-now").on("change", function () {
         var form = this.form, box = $(form).find(".dc-wallet-box");
         box.toggle(this.checked).find("select").prop("disabled", !this.checked);
@@ -459,6 +487,8 @@ $page_script = ($page_script ?? '') . '<script>
         var b = $(this);
         $("#dc-post-id").val(b.data("id")); $("#dc-post-no").text(b.data("no")); $("#dc-post-name").text(b.data("name")); $("#dc-post-amount").text(b.data("amount"));
         $("#dc-post-hint").text(String(b.data("in")) === "1" ? "(money comes in)" : "(money goes out)");
+        $("#dc-post-value").val(b.data("value")).trigger("input");
+        walletRules(document.getElementById("dc-post-wallet"), String(b.data("in")) === "1", b.data("party") === "customer");
         $("#dc-post-modal").modal("show");
     });
 

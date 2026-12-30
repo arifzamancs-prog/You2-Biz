@@ -22,7 +22,7 @@ const CHEQUE_WALLET_FLAG = 2;
 // Wallet transaction types that receive money, and the document their reference_id points at.
 function cheque_receive_types()
 {
-    return ['sales_invoice' => 'invoice', 'receive_payment' => 'payment', 'invoice_income' => 'booking'];
+    return ['sales_invoice' => 'invoice', 'receive_payment' => 'payment', 'invoice_income' => 'booking', 'dc_voucher_in' => 'dc_voucher'];
 }
 
 function cheque_table_exists($conn, $table)
@@ -83,6 +83,45 @@ function ensure_cheque_tables($conn)
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             UNIQUE KEY uniq_cheque_draft (user_id, doc_type, doc_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+}
+
+// direction: 'in' = a cheque received (money in the Cheque Payment wallet until it is passed),
+// 'out' = a cheque we issued (Debit/Credit Voucher Debit / Pay): no wallet moves until it is
+// passed, then the chosen wallet pays it. Only the pages that issue or list cheques call this.
+function ensure_cheque_direction_column($conn)
+{
+    static $done = false;
+    if($done){
+        return;
+    }
+    $done = true;
+    if(!cheque_table_exists($conn, 'cheque_receipts')){
+        return;
+    }
+    $column = mysqli_query($conn, "SHOW COLUMNS FROM cheque_receipts LIKE 'direction'");
+    if($column && mysqli_num_rows($column) === 0){
+        mysqli_query($conn, "ALTER TABLE cheque_receipts ADD COLUMN direction VARCHAR(3) NOT NULL DEFAULT 'in' AFTER source_type");
+    }
+}
+
+// A cheque we issued (direction 'out'), waiting in Wallets -> Cheques to be passed or bounced.
+function cheque_issue_record($conn, $user_id, $branch_id, $wallet_id, $txn_no, $doc_type, $reference_id, $customer_id, $amount, $details)
+{
+    $stmt = mysqli_prepare($conn, "INSERT INTO cheque_receipts
+        (user_id, branch_id, wallet_id, transaction_id, txn_no, source_type, direction, reference_id, customer_id, amount, cheque_no, cheque_date, bank_name)
+        VALUES (?, ?, ?, 0, ?, ?, 'out', ?, ?, ?, ?, ?, ?)");
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $wallet_id = (int)$wallet_id;
+    $reference_id = (int)$reference_id;
+    $customer_id = (int)$customer_id;
+    $amount = round((float)$amount, 2);
+    $txn_no = (string)$txn_no;
+    $doc_type = (string)$doc_type;
+    mysqli_stmt_bind_param($stmt, 'iiissiidsss', $user_id, $branch_id, $wallet_id, $txn_no, $doc_type, $reference_id, $customer_id, $amount, $details['cheque_no'], $details['cheque_date'], $details['bank_name']);
+    if(!mysqli_stmt_execute($stmt)){
+        throw new Exception('The cheque could not be saved.');
     }
 }
 
@@ -289,6 +328,11 @@ function cheque_customer_for($conn, $user_id, $doc_type, $reference_id)
         $row = mysqli_fetch_row(mysqli_query($conn, "SELECT customer_id FROM invoices WHERE id={$reference_id} AND user_id={$user_id} LIMIT 1"));
         return (int)($row[0] ?? 0);
     }
+    // Debit/Credit Voucher: the voucher's customer (0 for a vendor).
+    if($doc_type === 'dc_voucher'){
+        $row = mysqli_fetch_row(mysqli_query($conn, "SELECT party_id FROM dc_vouchers WHERE id={$reference_id} AND user_id={$user_id} AND party_type='customer' LIMIT 1"));
+        return (int)($row[0] ?? 0);
+    }
     if($doc_type === 'booking'){
         $row = mysqli_fetch_row(mysqli_query($conn, "SELECT customer_id FROM booking_invoices WHERE id={$reference_id} AND user_id={$user_id} LIMIT 1"));
         return (int)($row[0] ?? 0);
@@ -322,7 +366,8 @@ function cheque_after_transaction($conn, $transaction_id, $txn_no, $user_id, $br
 
     $customer_id = cheque_customer_for($conn, $user_id, $doc_type, $reference_id);
     // A cheque is followed up with its customer: Instant Customer (no customer) cannot pay by cheque.
-    if($customer_id <= 0){
+    // (A Debit/Credit Voucher always has its party: a vendor's cheque has no customer.)
+    if($customer_id <= 0 && $doc_type !== 'dc_voucher'){
         throw new Exception('Instant Customer cannot pay by Cheque. Enter the customer (name and phone) or choose another wallet.');
     }
     $stmt = mysqli_prepare($conn, "INSERT INTO cheque_receipts

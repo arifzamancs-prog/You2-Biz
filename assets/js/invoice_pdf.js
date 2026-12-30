@@ -87,10 +87,10 @@
                 var sheet = doc.querySelector('main.page') || doc.querySelector('.page') || doc.body;
                 return window.html2canvas(sheet, {
                     scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false,
-                    // the print page's buttons and the pad editor are not part of the invoice
+                    // the print page's buttons (and anything marked no-print) and the pad editor are not part of the invoice
                     ignoreElements: function (node) {
                         var cls = node.classList;
-                        return !!cls && (cls.contains('toolbar') || cls.contains('inv-set') || cls.contains('inv-box-tool'));
+                        return !!cls && (cls.contains('toolbar') || cls.contains('inv-set') || cls.contains('inv-box-tool') || cls.contains('no-print'));
                     }
                 });
             })

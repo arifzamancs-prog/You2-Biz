@@ -20,6 +20,8 @@ require_once '../includes/wallet_helper.php';
 require_once '../includes/printing_helper.php';
 require_once '../includes/pricing_plan_visibility_helper.php';
 require_once '../includes/product_category_helper.php';
+require_once '../includes/associate_company_helper.php';
+$associate_company_id = associate_company_id($conn);
 require_once '../includes/company_group_helper.php';
 require_once '../includes/multi_branch_helper.php';
 require_once '../includes/air_ticket_helper.php';
@@ -2754,6 +2756,16 @@ document.addEventListener('DOMContentLoaded', function () {
                                         onclick="return toggleCompanyProfileEdit(this);">
                                         Edit Profile
                                     </button>
+                                    <?php // Create Invoice: this company as a customer of the Associate Company (associate_invoice.php). ?>
+                                    <?php if((int)$row['id'] !== (int)$associate_company_id){ ?>
+                                    <button
+                                        type="button"
+                                        class="btn btn-outline-primary btn-sm associate-invoice-btn"
+                                        data-company="<?= (int)$row['id']; ?>"
+                                        data-name="<?= htmlspecialchars($row['name']); ?>">
+                                        <i class="fas fa-file-invoice mr-1"></i> Create Invoice
+                                    </button>
+                                    <?php } ?>
                                     <button
                                         type="submit"
                                         name="form_action"
@@ -3497,6 +3509,13 @@ document.addEventListener("DOMContentLoaded", function(){
 // Live Support (company card button): settings for assets/js/live_support_admin.js.
 $page_script .= '<script>window.LS_ADMIN=' . json_encode(['url' => app_path('super_admin/live_support.php'), 'csrf' => $_SESSION['admin_access_csrf']], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
     . '<script src="' . htmlspecialchars(app_path('assets/js/live_support_admin.js') . '?v=' . (int)@filemtime(__DIR__ . '/../assets/js/live_support_admin.js')) . '"></script>';
+
+// Create Invoice (company card): the popup, and the invoice PDF download (assets/js/invoice_pdf.js).
+$sa_asset_v = static fn($file) => app_path($file) . '?v=' . (int)@filemtime(dirname(__DIR__) . '/' . $file);
+$page_script .= '<script>window.ASSOCIATE_INVOICE=' . json_encode(['url' => app_path('super_admin/associate_invoice.php'), 'csrf' => $_SESSION['admin_access_csrf']], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';'
+    . 'window.INVOICE_PDF=' . json_encode(['libs' => [$sa_asset_v('assets/vendor/html2canvas.min.js'), $sa_asset_v('assets/vendor/jspdf.umd.min.js')]], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
+    . '<script src="' . htmlspecialchars($sa_asset_v('assets/js/invoice_pdf.js')) . '"></script>'
+    . '<script src="' . htmlspecialchars($sa_asset_v('assets/js/associate_invoice.js')) . '"></script>';
 
 // Company Settings: each option on one line. An Active / Inactive option becomes an on/off switch
 // that saves at once (it sets the select and sends its form, as the ✓ did); Company Type keeps a

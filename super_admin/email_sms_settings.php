@@ -7,6 +7,7 @@ require_once '../includes/branding_helper.php';
 require_once '../includes/smtp_mailer.php';
 require_once '../includes/sms_helper.php';
 require_once '../includes/air_ticket_helper.php';
+require_once '../includes/associate_company_helper.php';
 
 require_super_admin_user();
 
@@ -180,6 +181,10 @@ if($_SERVER['REQUEST_METHOD'] === 'POST'){
         'site_favicon_file' => $site_favicon_file,
         'bill_receive_qr_file' => $bill_receive_qr_file,
     ];
+    // Associate Company: saved only when the ID is a company.
+    if(isset($_POST['associate_company_id']) && associate_company_row($conn, (int)$_POST['associate_company_id'])){
+        $save_settings['associate_company_id'] = (string)(int)$_POST['associate_company_id'];
+    }
 
 $previous_default_avatar = basename(trim((string)system_setting($conn, 'company_default_avatar_file', 'you2biz.png')));
 
@@ -429,6 +434,28 @@ require_once '../includes/sidebar.php';
                             </div>
 
                             <div class="settings-foot"><div class="alert alert-light border settings-ph">Signup SMS and Marketing SMS will use this system SMS gateway configuration.</div><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
+                        </div>
+                    </div>
+
+                    <?php $associate_company = associate_company_row($conn); ?>
+                    <div class="card">
+                        <div class="card-header">
+                            <h3 class="card-title">Associate Company</h3>
+                        </div>
+                        <div class="card-body">
+                            <div class="form-group mb-0">
+                                <label>Associate Company</label>
+                                <?php // Searched while typing (name, ID, phone or email): super_admin/associate_invoice.php?companies= ?>
+                                <select name="associate_company_id" id="associate-company-select" class="form-control" data-url="<?= htmlspecialchars(app_path('super_admin/associate_invoice.php')); ?>">
+                                    <?php if($associate_company){ ?>
+                                        <option value="<?= (int)$associate_company['id']; ?>" selected><?= htmlspecialchars($associate_company['name'] . ' [ID: ' . (int)$associate_company['id'] . ']'); ?></option>
+                                    <?php }else{ ?>
+                                        <option value="" selected>No company has ID <?= (int)associate_company_id($conn); ?>: search and choose one</option>
+                                    <?php } ?>
+                                </select>
+                                <small class="form-text text-muted">The company the Super Admin works for: Super Admin → a company → <strong>Create Invoice</strong> makes that company its customer and creates the invoice here.</small>
+                            </div>
+                            <div class="settings-foot"><button type="submit" class="btn btn-primary btn-sm"><i class="fas fa-save"></i> Save</button></div>
                         </div>
                     </div>
 
@@ -708,5 +735,24 @@ document.addEventListener('DOMContentLoaded', function () {
 </script>
 
 <?php // Save without a page reload. ?>
+<?php
+// Associate Company: a company search box (select2, results while typing).
+$page_script = ($page_script ?? '') . <<<'ASSOC'
+<script>
+jQuery(function ($) {
+    var box = $('#associate-company-select');
+    if (!box.length || !$.fn.select2) return;
+    box.select2({
+        theme: 'bootstrap4', width: '100%', placeholder: 'Search company by name, ID, phone or email',
+        ajax: {
+            url: box.data('url'), dataType: 'json', delay: 250,
+            data: function (params) { return {companies: params.term || ''}; },
+            processResults: function (data) { return {results: (data && data.results) || []}; }
+        }
+    });
+});
+</script>
+ASSOC;
+?>
 <?php $page_script = ($page_script ?? '') . '<script src="' . htmlspecialchars(app_path('assets/js/settings_form_ajax.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/settings_form_ajax.js')) . '"></script>'; ?>
 <?php require_once '../includes/footer.php'; ?>
