@@ -23,6 +23,17 @@
             return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
         });
     }
+    // A request that hangs (a network hiccup) is given up after ms, so the next round can go: without
+    // this one stuck request stopped the rounds, and Support had to reopen "User's window".
+    function fetchT(url, opts, ms) {
+        if (!window.AbortController) return fetch(url, opts);
+        var ctl = new AbortController();
+        setTimeout(function () { try { ctl.abort(); } catch (e) {} }, ms || 15000);
+        var o = {};
+        for (var k in opts) o[k] = opts[k];
+        o.signal = ctl.signal;
+        return fetch(url, o);
+    }
     function post(url, data) {
         var body = new URLSearchParams();
         for (var key in data) if (Object.prototype.hasOwnProperty.call(data, key)) body.append(key, data[key]);
@@ -262,7 +273,16 @@
     }
     // One request at a time; a click or a scroll asks for the next one at once (soon), so the other
     // side sees it within a moment instead of at the next round.
-    var busy = false, again = false, scrollTimer = null;
+    var busy = false, again = false, scrollTimer = null, tickAt = 0;
+    // Watchdog: a round or the picture that has not moved for a while is started again, whatever
+    // stopped it (a request the browser never finished, a timer the browser dropped …).
+    setInterval(function () {
+        if (ending || !bar) return;
+        var now = Date.now();
+        if (tickAt && now - tickAt > 25000) { busy = false; tick(); }
+        if (VIEW.open && VIEW.pollAt && now - VIEW.pollAt > 20000) viewPoll();
+        if (LV.sending && LV.sendAt && now - LV.sendAt > 30000) { LV.sending = false; LV.headSent = ''; LV.lastHtml = ''; LV.dirty = true; lvSoon(); }
+    }, 5000);
     function soon() {
         if (ending || !bar) return;
         if (busy) { again = true; return; }
@@ -300,7 +320,8 @@
         lvTick();
         busy = true;
         again = false;
-        fetch(base + 'sync.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: JSON.stringify(body), headers: {'Content-Type': 'application/json'}})
+        tickAt = Date.now();
+        fetchT(base + 'sync.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: JSON.stringify(body), headers: {'Content-Type': 'application/json'}}, 9000)
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) { if (d && bar) show(d); })
             .catch(function () {})
@@ -438,6 +459,7 @@
             if (head !== LV.headSent) { payload.head = head; LV.headSent = head; }
         } catch (e) { return; }
         LV.sending = true;
+        LV.sendAt = Date.now();
         lvPost(JSON.stringify(payload))
             .catch(function () { LV.headSent = ''; LV.lastHtml = ''; LV.dirty = true; })
             .then(function () { LV.sending = false; if (LV.dirty) lvSoon(); });
@@ -448,7 +470,7 @@
         var send = function (body, gz) {
             var headers = {'Content-Type': 'application/json'};
             if (gz) headers['X-LS-Gzip'] = '1';
-            return fetch(base + 'view.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: body, headers: headers});
+            return fetchT(base + 'view.php', {method: 'POST', credentials: 'same-origin', cache: 'no-store', body: body, headers: headers}, 20000);
         };
         if (!window.CompressionStream || !window.Response) return send(json, false);
         try {
@@ -497,7 +519,8 @@
     function viewPoll() {
         clearTimeout(VIEW.timer);
         if (!VIEW.open || ending) return;
-        fetch(base + 'view.php?s=' + S.id + '&side=' + S.side + '&t=' + encodeURIComponent(S.t) + '&v=' + encodeURIComponent(VIEW.version) + '&hh=' + encodeURIComponent(VIEW.hh), {credentials: 'same-origin', cache: 'no-store'})
+        VIEW.pollAt = Date.now();
+        fetchT(base + 'view.php?s=' + S.id + '&side=' + S.side + '&t=' + encodeURIComponent(S.t) + '&v=' + encodeURIComponent(VIEW.version) + '&hh=' + encodeURIComponent(VIEW.hh), {credentials: 'same-origin', cache: 'no-store'}, 10000)
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
                 if (!d || d.ended) return;

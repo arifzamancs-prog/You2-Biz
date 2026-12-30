@@ -159,6 +159,8 @@ if (!empty($net_only)) {
     </tbody>
 </table>
 
+<?php // The totals block: Move Objects moves it and scales it (width and height together) from its corner. ?>
+<div class="bill-sum-wrap"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'billsum'); ?>>
 <table class="bill-sum">
     <?php foreach ($bill_lines as $bill_index => $bill_line) { ?>
     <tr>
@@ -188,6 +190,7 @@ if (!empty($net_only)) {
     </tr>
     <?php } ?>
 </table>
+</div>
 <script>
 // The summary's amount column takes the exact width of the Total (BDT) column above.
 (function () {

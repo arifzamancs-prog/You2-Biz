@@ -145,8 +145,9 @@ function invoice_pad_clean_stamps($list)
     // sign1-3: the signature lines; thanks: the thank-you note with Powered by; powered: Powered by
     // alone (Quotation / Challan).
     // scm: the SCM Name box of an invoice made from a challan; summary: the price block (Net Amount,
-    // Paid, Due… / Grand Total); items: the products table (SL, Product, Qty…).
-    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items', 'ctotal'] as $key) {
+    // Paid, Due… / Grand Total); items: the products table (SL, Product, Qty…); billsum: the totals
+    // block of the Traditional (bill) style.
+    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items', 'ctotal', 'billsum'] as $key) {
         $item = $list[$key] ?? null;
         if (!is_array($item)) continue;
         $num = fn($k, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$k] ?? null) ? (float)$item[$k] : $default)), 1);

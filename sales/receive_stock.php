@@ -76,13 +76,53 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
             }
         }
         if (!$distribution_ids) throw new RuntimeException('Add a product and enter at least one quantity.');
+        // Branch > Branch sent by the company admin: received at the destination at once (all of
+        // it, in the same save), so the stock is there to sell without a Receive step. Sends to or
+        // from the Warehouse, and managers' sends, still wait for Receive.
+        $auto_receive = is_admin_user() && !is_manager_user()
+            && $send_from_id !== $warehouse_location_id && $to_branch_id !== $warehouse_location_id;
+        if ($auto_receive) {
+            foreach (array_unique(array_map('intval', $distribution_ids)) as $distribution_id) {
+                $pending = mysqli_fetch_row(mysqli_query($conn, "SELECT 1 FROM stock_distributions WHERE id={$distribution_id} AND user_id={$user_id} AND status='pending' LIMIT 1"));
+                if ($pending) fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, 0, $to_branch_id, null, false);
+            }
+        }
         mysqli_commit($conn);
         $send_transaction = false;
-        $_SESSION['stock_receive_message'] = 'Stock sent' . ($send_from_id !== $branch_id ? ' from ' . $location_label($send_from_id) : '') . ' to ' . $location_label($to_branch_id) . '. It will be added there once they receive it.';
+        $_SESSION['stock_receive_message'] = 'Stock sent' . ($send_from_id !== $branch_id ? ' from ' . $location_label($send_from_id) : '') . ' to ' . $location_label($to_branch_id) . ($auto_receive ? ' and received there: it is in their stock now.' : '. It will be added there once they receive it.');
         header('Location: receive_stock.php');
         exit;
     } catch (Throwable $e) {
         if ($send_transaction) mysqli_rollback($conn);
+        $error = $e->getMessage();
+    }
+}
+
+// Product Sent -> Edit: a send not received yet gets a new destination and quantities (0 takes a
+// product out). Branch > Branch by the company admin is then received at once, as on Send.
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '') === 'sent_edit') {
+    $edit_transaction = false;
+    try {
+        $edit_quantities = $_POST['edit_quantity'] ?? [];
+        $to_branch_id = (int)($_POST['to_branch_id'] ?? 0);
+        if (!is_array($edit_quantities) || !$edit_quantities) throw new RuntimeException('Reload this page and try again.');
+        if (!isset($locations[$to_branch_id])) throw new RuntimeException('Select where the stock goes.');
+        mysqli_begin_transaction($conn);
+        $edit_transaction = true;
+        $kept_ids = fifo_inventory_edit_distributions($conn, $user_id, $edit_quantities, $to_branch_id);
+        $edit_from = (int)(mysqli_fetch_row(mysqli_query($conn, 'SELECT from_branch_id FROM stock_distributions WHERE id=' . (int)($kept_ids[0] ?? 0)))[0] ?? 0);
+        $edit_auto = $kept_ids && is_admin_user() && !is_manager_user() && $edit_from !== $warehouse_location_id && $to_branch_id !== $warehouse_location_id;
+        if ($edit_auto) {
+            foreach ($kept_ids as $kept_id) fifo_inventory_receive_distribution($conn, $user_id, $kept_id, 0, $to_branch_id, null, false);
+        }
+        mysqli_commit($conn);
+        $edit_transaction = false;
+        $_SESSION['stock_receive_message'] = !$kept_ids ? 'Send cancelled: the stock is back in this location.'
+            : ('Send changed: ' . $location_label($to_branch_id) . ($edit_auto ? ', received there.' : ', waiting for them to receive it.'));
+        header('Location: receive_stock.php');
+        exit;
+    } catch (Throwable $e) {
+        if ($edit_transaction) mysqli_rollback($conn);
         $error = $e->getMessage();
     }
 }
@@ -336,7 +376,9 @@ require_once '../includes/sidebar.php';
                 <td><?= htmlspecialchars($group['code_summary']); ?></td>
                 <td><?= number_format($group['quantity'], 0); ?></td>
                 <td><span class="badge badge-warning">Pending</span><small class="d-block text-muted">Awaiting receipt</small></td>
-                <td><a href="../warehouse/print_distribution.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-sm btn-outline-primary"><i class="fas fa-print mr-1"></i>Print</a></td>
+                <?php $edit_lines = array_map(static fn($item) => ['id' => (int)$item['id'], 'name' => (string)$item['product_name'], 'variant' => (string)$item['variant_name'], 'qty' => (float)$item['quantity']], $group['items']); ?>
+                <td class="text-nowrap"><a href="../warehouse/print_distribution.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-sm btn-outline-primary"><i class="fas fa-print mr-1"></i>Print</a>
+                    <button type="button" class="btn btn-sm btn-outline-warning sent-edit-btn" data-from="<?= (int)$row['from_branch_id']; ?>" data-to="<?= (int)$row['to_branch_id']; ?>" data-ref="<?= htmlspecialchars((string)($row['reference_no'] ?? '')); ?>" data-lines="<?= htmlspecialchars(json_encode($edit_lines), ENT_QUOTES, 'UTF-8'); ?>"><i class="fas fa-edit mr-1"></i>Edit</button></td>
             </tr>
         <?php } ?>
         <?php if (!$sent_groups) { ?><tr><td colspan="9" class="text-center text-muted py-4">No product sent request is pending from this location.</td></tr><?php } ?>
@@ -843,5 +885,42 @@ if (selectedRequest) {
     const receiveButton = selectedRequest.querySelector('button[type="submit"]');
     if (receiveButton) receiveButton.focus();
 }
+</script>
+<?php // Product Sent -> Edit: destination and quantities of a send not received yet. ?>
+<div class="modal fade" id="sent-edit-modal" tabindex="-1" role="dialog" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <form method="post" class="modal-content" autocomplete="off">
+            <input type="hidden" name="action" value="sent_edit">
+            <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-edit mr-2"></i>Edit Send <small class="text-muted" id="sent-edit-ref"></small></h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
+            <div class="modal-body">
+                <div class="form-group"><label class="mb-1">To</label>
+                    <select name="to_branch_id" id="sent-edit-to" class="form-control" required>
+                        <?php foreach ($locations as $location_id => $location) { ?><option value="<?= (int)$location_id; ?>"><?= htmlspecialchars($location_label($location_id) . ' (' . $location_kind($location_id) . ')'); ?></option><?php } ?>
+                    </select></div>
+                <table class="table table-sm table-bordered mb-1"><thead class="thead-light"><tr><th>Product</th><th style="width:130px">Quantity</th></tr></thead><tbody id="sent-edit-lines"></tbody></table>
+                <small class="text-muted">0 takes a product out of this send (all 0: the send is cancelled). The stock comes back to this location first, then the new quantity is sent.</small>
+            </div>
+            <div class="modal-footer py-2"><button type="button" class="btn btn-secondary" data-dismiss="modal">Close</button><button type="submit" class="btn btn-warning"><i class="fas fa-save mr-1"></i>Save Changes</button></div>
+        </form>
+    </div>
+</div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    if (!window.jQuery) return;
+    var $ = window.jQuery;
+    $(document).on('click', '.sent-edit-btn', function () {
+        var btn = $(this), lines = btn.data('lines') || [], body = $('#sent-edit-lines').empty(), from = String(btn.data('from'));
+        $('#sent-edit-ref').text(btn.data('ref') || '');
+        $('#sent-edit-to option').each(function () { $(this).prop('disabled', this.value === from).toggle(this.value !== from); });
+        $('#sent-edit-to').val(String(btn.data('to')));
+        lines.forEach(function (line) {
+            var row = $('<tr>');
+            row.append($('<td>').text(line.name + (line.variant ? ' (' + line.variant + ')' : '')));
+            row.append($('<td>').append($('<input type="number" min="0" step="1" class="form-control form-control-sm" required>').attr('name', 'edit_quantity[' + line.id + ']').val(line.qty)));
+            body.append(row);
+        });
+        $('#sent-edit-modal').modal('show');
+    });
+});
 </script>
 <?php require_once '../includes/footer.php'; ?>

@@ -157,6 +157,92 @@ function fifo_inventory_distribute($conn, $user_id, $to_branch, $product_id, $qu
     } catch (Throwable $e) { if ($manage_transaction) mysqli_rollback($conn); throw $e; }
 }
 
+/*
+ * Product Send/Receive -> Product Sent -> Edit: a send that is not received yet gets a new
+ * destination and new quantities ($quantities: distribution id => qty; 0 takes the line out).
+ * Each line's stock goes back to the batches it came from, then the new quantity is taken again
+ * (oldest first) from the same location; its Reference stays. Lines with serials cannot be edited
+ * (the serials picked would no longer match). Inside the caller's transaction.
+ * Returns the ids of the lines that are left.
+ */
+function fifo_inventory_edit_distributions($conn, $user_id, array $quantities, $to_branch)
+{
+    $user_id = (int)$user_id;
+    $to_branch = (int)$to_branch;
+    $ids = array_values(array_filter(array_map('intval', array_keys($quantities))));
+    if (!$ids) throw new RuntimeException('Nothing to edit.');
+    $rows = [];
+    $result = mysqli_query($conn, 'SELECT * FROM stock_distributions WHERE user_id=' . $user_id . ' AND id IN (' . implode(',', $ids) . ') FOR UPDATE');
+    while ($result && ($row = mysqli_fetch_assoc($result))) $rows[(int)$row['id']] = $row;
+    if (count($rows) !== count($ids)) throw new RuntimeException('This send was not found.');
+    $from_branch = (int)reset($rows)['from_branch_id'];
+    foreach ($rows as $row) {
+        if (($row['status'] ?? '') !== 'pending') throw new RuntimeException('This send is already received, so it cannot be edited.');
+        if ((int)$row['from_branch_id'] !== $from_branch) throw new RuntimeException('This send was not found.');
+    }
+    $warehouse_manager = stock_can_manage_warehouse($conn) && (!is_manager_user() || manager_has_permission('warehouse'));
+    $own_location = !is_agent_user() && $from_branch === (int)selected_branch_id($conn, true);
+    if (!$warehouse_manager && !$own_location) throw new RuntimeException('You can only edit stock sent from your own branch.');
+    $target = mysqli_fetch_assoc(mysqli_query($conn, "SELECT id FROM branches WHERE id={$to_branch} AND user_id={$user_id} AND status='active'"));
+    if (!$target || $to_branch === $from_branch) throw new RuntimeException('Select where the stock goes.');
+    $serials = mysqli_query($conn, "SHOW TABLES LIKE 'product_serials'");
+    if ($serials && mysqli_num_rows($serials) > 0 && mysqli_fetch_row(mysqli_query($conn, 'SELECT 1 FROM product_serials WHERE distribution_id IN (' . implode(',', $ids) . ") AND status='in_transit' LIMIT 1"))) {
+        throw new RuntimeException('This send has product serials, so it cannot be edited. Let it be received, then send the difference.');
+    }
+
+    $kept = [];
+    foreach ($rows as $id => $row) {
+        $quantity = $quantities[$id];
+        if (!is_numeric($quantity) || (float)$quantity < 0 || floor((float)$quantity) !== (float)$quantity) throw new RuntimeException('Enter a whole quantity (0 takes the product out).');
+        $quantity = (float)$quantity;
+        // The stock sent goes back to the batches it was taken from.
+        $items = mysqli_query($conn, "SELECT source_batch_id, quantity FROM stock_distribution_items WHERE distribution_id={$id} FOR UPDATE");
+        while ($items && ($item = mysqli_fetch_assoc($items))) {
+            $back = (float)$item['quantity'];
+            $batch_id = (int)$item['source_batch_id'];
+            $stmt = mysqli_prepare($conn, 'UPDATE stock_batches SET remaining_quantity=remaining_quantity+? WHERE id=? AND user_id=?');
+            mysqli_stmt_bind_param($stmt, 'dii', $back, $batch_id, $user_id);
+            mysqli_stmt_execute($stmt);
+        }
+        mysqli_query($conn, "DELETE FROM stock_distribution_items WHERE distribution_id={$id}");
+        if ($quantity <= 0) {
+            mysqli_query($conn, "DELETE FROM stock_distributions WHERE id={$id} AND user_id={$user_id} AND status='pending'");
+            continue;
+        }
+        $product_id = (int)$row['product_id'];
+        $variant_name = (string)($row['variant_name'] ?? '');
+        $variant_sql = mysqli_real_escape_string($conn, $variant_name);
+        $reserved = mysqli_fetch_assoc(mysqli_query($conn, "SELECT COALESCE(SUM(ii.quantity),0) AS qty FROM invoice_items ii INNER JOIN invoices i ON i.id=ii.invoice_id WHERE i.user_id={$user_id} AND i.branch_id={$from_branch} AND i.accounting_status='pending' AND ii.product_id={$product_id} AND COALESCE(ii.variant_name,'')='{$variant_sql}' AND ii.quantity>0"));
+        $available = fifo_inventory_get_available_stock($conn, $user_id, $product_id, $from_branch, $variant_name) - (float)$reserved['qty'];
+        if ($quantity > $available + 0.0001) throw new RuntimeException('Not enough stock left to send ' . rtrim(rtrim(number_format($quantity, 2, '.', ''), '0'), '.') . ($variant_name !== '' ? ' (' . $variant_name . ')' : '') . '.');
+        $batches = mysqli_query($conn, "SELECT id, remaining_quantity, unit_cost FROM stock_batches WHERE user_id={$user_id} AND product_id={$product_id} AND branch_id={$from_branch} AND variant_name='{$variant_sql}' AND remaining_quantity>0 ORDER BY COALESCE(batch_date,DATE(created_at)),id FOR UPDATE");
+        $needed = $quantity;
+        $total_cost = 0;
+        while ($batches && ($batch = mysqli_fetch_assoc($batches))) {
+            if ($needed < 0.0001) break;
+            $take = min($needed, (float)$batch['remaining_quantity']);
+            $cost = (float)$batch['unit_cost'];
+            $batch_id = (int)$batch['id'];
+            $stmt = mysqli_prepare($conn, 'UPDATE stock_batches SET remaining_quantity=remaining_quantity-? WHERE id=? AND remaining_quantity>=?');
+            mysqli_stmt_bind_param($stmt, 'did', $take, $batch_id, $take);
+            mysqli_stmt_execute($stmt);
+            if (mysqli_stmt_affected_rows($stmt) !== 1) throw new RuntimeException('Stock changed; try again.');
+            $zero = 0;
+            $stmt = mysqli_prepare($conn, 'INSERT INTO stock_distribution_items(distribution_id,source_batch_id,destination_batch_id,quantity,unit_cost) VALUES (?,?,?,?,?)');
+            mysqli_stmt_bind_param($stmt, 'iiidd', $id, $batch_id, $zero, $take, $cost);
+            mysqli_stmt_execute($stmt);
+            $total_cost += $take * $cost;
+            $needed -= $take;
+        }
+        if ($needed > 0.0001) throw new RuntimeException('The send could not be changed.');
+        $stmt = mysqli_prepare($conn, 'UPDATE stock_distributions SET to_branch_id=?, quantity=?, total_cost=? WHERE id=?');
+        mysqli_stmt_bind_param($stmt, 'iddi', $to_branch, $quantity, $total_cost, $id);
+        mysqli_stmt_execute($stmt);
+        $kept[] = $id;
+    }
+    return $kept;
+}
+
 // $manage_transaction false: inside the caller's transaction (Sale with Any Branch).
 function fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, $damaged_quantity = 0, $receiving_branch_id = null, $received_serial_ids = null, $manage_transaction = true)
 {
