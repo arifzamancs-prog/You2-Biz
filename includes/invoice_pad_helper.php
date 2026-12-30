@@ -147,11 +147,14 @@ function invoice_pad_clean_stamps($list)
     // scm: the SCM Name box of an invoice made from a challan; summary: the price block (Net Amount,
     // Paid, Due… / Grand Total); items: the products table (SL, Product, Qty…); billsum: the totals
     // block of the Traditional (bill) style.
-    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items', 'ctotal', 'billsum'] as $key) {
+    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items', 'ctotal', 'billsum', 'billgrid'] as $key) {
         $item = $list[$key] ?? null;
         if (!is_array($item)) continue;
         $num = fn($k, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$k] ?? null) ? (float)$item[$k] : $default)), 1);
         $clean[$key] = ['x' => $num('x', in_array($key, ['seal', 'paid'], true) ? -100 : -200, 400, 40), 'y' => $num('y', in_array($key, ['seal', 'paid'], true) ? -100 : -300, 600, 200), 'w' => $num('w', 5, 400, 30)];
+        // k: a part made shorter / taller only (billgrid: the bill products table): its rows and
+        // text scale, so every invoice, long or short, gets the same row size.
+        if (is_numeric($item['k'] ?? null)) $clean[$key]['k'] = round(max(0.35, min(1.6, (float)$item['k'])), 3);
     }
     // heading_off: the print's heading (Sales Invoice, Quotation, Purchase…) is removed; its date,
     // number and barcode stay.

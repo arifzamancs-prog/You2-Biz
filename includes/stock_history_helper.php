@@ -74,12 +74,14 @@ function stock_history_moves($conn, $user_id, $branch_id, $from_date, array $pro
         // no purchase returns yet
     }
 
-    // out: My Stock → branch stock adjustment (a positive quantity takes stock out, a negative one adds)
+    // out: My Stock → branch stock adjustment. A positive quantity ADDS stock: that comes in as its
+    // own batch (counted with the batches above), so only a negative quantity (stock taken out) is
+    // counted here. (Counting the added ones too showed them twice: in and out.)
     try {
         $adjust_branch = $branch_id > 0 ? " AND a.branch_id={$branch_id}" : '';
-        $res = mysqli_query($conn, "SELECT ai.product_id, COALESCE(ai.variant_name,'') variant_name, DATE(a.created_at) d, SUM(ai.quantity) qty
+        $res = mysqli_query($conn, "SELECT ai.product_id, COALESCE(ai.variant_name,'') variant_name, DATE(a.created_at) d, SUM(-ai.quantity) qty
             FROM branch_stock_adjustment_items ai JOIN branch_stock_adjustments a ON a.id=ai.adjustment_id
-            WHERE a.user_id={$user_id} AND ai.product_id IN ({$ids}) AND a.created_at >= '{$from} 00:00:00'{$adjust_branch}
+            WHERE a.user_id={$user_id} AND ai.product_id IN ({$ids}) AND ai.quantity < 0 AND a.created_at >= '{$from} 00:00:00'{$adjust_branch}
             GROUP BY ai.product_id, variant_name, d");
         while ($res && ($r = mysqli_fetch_assoc($res))) $add($r['product_id'], $r['variant_name'], $r['d'], 'out', $r['qty']);
     } catch (Throwable $e) {
@@ -210,7 +212,8 @@ function stock_history_entries($conn, $user_id, $branch_id, $product_id, $varian
     } catch (Throwable $e) {
     }
 
-    // Out (or in, when negative): My Stock → stock adjustment
+    // Out: My Stock → stock adjustment that took stock out (a negative quantity). One that added stock
+    // (positive) is its own batch, already listed above as "Stock Adjustment" in.
     try {
         $adjust_branch = $branch_id > 0 ? " AND a.branch_id={$branch_id}" : '';
         $res = mysqli_query($conn, "SELECT a.created_at, a.id, a.reference_no, ai.quantity, ai.variant_name, a.note
@@ -218,7 +221,8 @@ function stock_history_entries($conn, $user_id, $branch_id, $product_id, $varian
             WHERE a.user_id={$user_id} AND ai.product_id={$product_id} AND a.created_at BETWEEN '{$from} 00:00:00' AND '{$to} 23:59:59'{$adjust_branch}" . $variant_sql('ai.variant_name'));
         while ($res && ($r = mysqli_fetch_assoc($res))) {
             $qty = (float)$r['quantity'];
-            $add($r['created_at'], $r['created_at'], 'Stock Adjustment', $r['reference_no'] ?: 'ADJ-' . $r['id'], $r['note'] ?? '', $qty < 0 ? -$qty : 0, $qty > 0 ? $qty : 0, $r['variant_name']);
+            if ($qty >= 0) continue;
+            $add($r['created_at'], $r['created_at'], 'Stock Adjustment', $r['reference_no'] ?: 'ADJ-' . $r['id'], $r['note'] ?? '', 0, -$qty, $r['variant_name']);
         }
     } catch (Throwable $e) {
     }

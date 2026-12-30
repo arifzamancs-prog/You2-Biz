@@ -240,3 +240,84 @@ function supplier_opening_due_unpay($conn, $user_id, array $payment)
     mysqli_query($conn, "UPDATE supplier_opening_dues SET paid_amount=GREATEST(0, paid_amount-{$amount}), due_amount=due_amount+{$amount},
         status=CASE WHEN GREATEST(0, paid_amount) <= 0.009 THEN 'due' ELSE 'partial' END WHERE id={$entry_id} AND user_id=" . (int)$user_id);
 }
+
+// Previous Due / Advance list → Edit / Delete of one entry. Why it cannot be changed here ('' = it
+// can): one made from a Debit/Credit Voucher is changed there; a paid one (part or all) is not
+// deleted (delete the payment first) and its amount cannot go below what was paid.
+function supplier_opening_due_block_reason($conn, $user_id, array $entry, $for_delete)
+{
+    $user_id = (int)$user_id;
+    $id = (int)$entry['id'];
+    $dc = mysqli_query($conn, "SHOW TABLES LIKE 'dc_vouchers'");
+    if ($dc && mysqli_num_rows($dc) > 0) {
+        $voucher = mysqli_fetch_row(mysqli_query($conn, "SELECT voucher_no FROM dc_vouchers WHERE user_id={$user_id} AND party_type='vendor' AND posted=1 AND posted_due_id={$id} LIMIT 1"));
+        if ($voucher) return 'Made from Debit/Credit Voucher ' . $voucher[0] . ': change it there.';
+    }
+    if ($for_delete) {
+        $paid = (int)mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM supplier_payments WHERE user_id={$user_id} AND opening_due_id={$id}"))[0];
+        if ($paid > 0 || abs((float)$entry['paid_amount']) > 0.004) return 'Already paid (part or all): delete its payment from the ledger first.';
+    }
+    return '';
+}
+
+// A vendor's previous due / advance entries, newest first, each with why it cannot be edited or
+// deleted ('' = it can).
+function supplier_opening_due_entries_for_edit($conn, $user_id, $supplier_id)
+{
+    $rows = [];
+    $result = mysqli_query($conn, 'SELECT id, due_no, entry_date, amount, paid_amount, due_amount, notes FROM supplier_opening_dues WHERE user_id=' . (int)$user_id . ' AND supplier_id=' . (int)$supplier_id . ' ORDER BY entry_date DESC, id DESC');
+    while ($result && ($row = mysqli_fetch_assoc($result))) {
+        $rows[] = [
+            'id' => (int)$row['id'],
+            'no' => (string)$row['due_no'],
+            'date' => (string)$row['entry_date'],
+            'type' => (float)$row['amount'] < 0 ? 'advance' : 'due',
+            'amount' => abs((float)$row['amount']),
+            'paid' => (float)$row['paid_amount'],
+            'notes' => (string)($row['notes'] ?? ''),
+            'edit_block' => supplier_opening_due_block_reason($conn, $user_id, $row, false),
+            'delete_block' => supplier_opening_due_block_reason($conn, $user_id, $row, true),
+        ];
+    }
+    return $rows;
+}
+
+// Changes one entry: type, amount, date, note. A paid due keeps its payments: it stays a due and
+// its amount is not less than what was paid.
+function supplier_opening_due_update($conn, $user_id, $id, $type, $amount, $date, $notes)
+{
+    $user_id = (int)$user_id;
+    $id = (int)$id;
+    $entry = mysqli_fetch_assoc(mysqli_query($conn, "SELECT * FROM supplier_opening_dues WHERE id={$id} AND user_id={$user_id} LIMIT 1 FOR UPDATE"));
+    if (!$entry) throw new RuntimeException('The entry was not found.');
+    $reason = supplier_opening_due_block_reason($conn, $user_id, $entry, false);
+    if ($reason !== '') throw new RuntimeException($reason);
+    $amount = round(abs((float)$amount), 2);
+    if (!is_finite($amount) || $amount < 0.01) throw new RuntimeException('Amount cannot be zero.');
+    if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$date)) throw new RuntimeException('Invalid date.');
+    $paid = round((float)$entry['paid_amount'], 2);
+    if ($type === 'advance') {
+        if ($paid > 0.004) throw new RuntimeException('Already paid (part or all): it cannot be made an advance.');
+        $signed = -$amount;
+    } else {
+        if ($amount < $paid - 0.004) throw new RuntimeException('BDT ' . number_format($paid, 2) . ' of it is already paid: the amount cannot be less than that.');
+        $signed = $amount;
+    }
+    $due = round($signed - ($signed > 0 ? $paid : 0), 2);
+    $status = $signed < 0 ? 'advance' : ($paid <= 0.004 ? 'due' : ($due <= 0.004 ? 'paid' : 'partial'));
+    $notes = mb_substr(trim((string)$notes), 0, 1000);
+    $stmt = mysqli_prepare($conn, 'UPDATE supplier_opening_dues SET entry_date=?, amount=?, due_amount=?, status=?, notes=? WHERE id=? AND user_id=?');
+    mysqli_stmt_bind_param($stmt, 'sddssii', $date, $signed, $due, $status, $notes, $id, $user_id);
+    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('Could not save the entry.');
+}
+
+function supplier_opening_due_delete($conn, $user_id, $id)
+{
+    $user_id = (int)$user_id;
+    $id = (int)$id;
+    $entry = mysqli_fetch_assoc(mysqli_query($conn, "SELECT * FROM supplier_opening_dues WHERE id={$id} AND user_id={$user_id} LIMIT 1 FOR UPDATE"));
+    if (!$entry) throw new RuntimeException('The entry was not found.');
+    $reason = supplier_opening_due_block_reason($conn, $user_id, $entry, true);
+    if ($reason !== '') throw new RuntimeException($reason);
+    mysqli_query($conn, "DELETE FROM supplier_opening_dues WHERE id={$id} AND user_id={$user_id}");
+}

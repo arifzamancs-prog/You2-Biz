@@ -1239,14 +1239,19 @@ table{
     white-space:nowrap;
 }
 
+/* Table headings (SL, Product, Qty...): plain, no black fill and not bold; a line above and
+   below keeps them apart from the rows. */
 th{
-    background:#111827;
-    color:#fff;
+    background:none;
+    color:#111827;
     font-size:12px;
+    font-weight:normal;
     letter-spacing:.3px;
     padding:9px 8px;
     text-align:left;
     text-transform:uppercase;
+    border-top:1px solid #111827;
+    border-bottom:1px solid #111827;
 }
 
 td{

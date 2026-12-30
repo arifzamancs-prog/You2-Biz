@@ -137,9 +137,10 @@ if($detail_product_id > 0){
     $detail_product = mysqli_fetch_assoc(mysqli_stmt_get_result($detail_stmt)) ?: null;
 }
 if($detail_product){
-    $detail_sql = "SELECT i.id AS invoice_id, i.invoice_no, i.invoice_date, i.customer_name, ii.variant_name, ii.quantity, ii.unit_price, ii.total_price
+    $detail_sql = "SELECT i.id AS invoice_id, i.invoice_no, i.invoice_date, i.customer_id, i.customer_name, c.phone AS customer_phone, ii.variant_name, ii.quantity, ii.unit_price, ii.total_price
         FROM invoice_items ii
         INNER JOIN invoices i ON i.id = ii.invoice_id
+        LEFT JOIN customers c ON c.id = i.customer_id AND c.user_id = i.user_id
         WHERE i.user_id=? AND ii.product_id=? AND COALESCE(i.accounting_status,'posted')='posted'" . $report_branch_sql('i') . "
         AND i.invoice_date BETWEEN ? AND ?" . ($detail_variant !== null ? " AND COALESCE(ii.variant_name,'')=?" : '') . "
         ORDER BY i.invoice_date DESC, i.id DESC";
@@ -156,6 +157,32 @@ if($detail_product){
         $detail_amount += (float)$detail_row['total_price'];
     }
 }
+// Who bought it: one line per customer (a walk-in customer without an account: by name), how many
+// times (invoices), how many and for how much (returns taken off), first and last time.
+$detail_buyers = [];
+foreach($detail_rows as $detail_row){
+    $buyer_id = (int)($detail_row['customer_id'] ?? 0);
+    $buyer_name = trim((string)$detail_row['customer_name']);
+    $buyer_key = $buyer_id > 0 ? 'c' . $buyer_id : 'n' . mb_strtolower($buyer_name !== '' ? $buyer_name : 'Walk-in Customer');
+    if(!isset($detail_buyers[$buyer_key])){
+        $detail_buyers[$buyer_key] = ['id' => $buyer_id, 'name' => $buyer_name !== '' ? $buyer_name : 'Walk-in Customer', 'phone' => (string)($detail_row['customer_phone'] ?? ''), 'invoices' => [], 'returned' => 0.0, 'qty' => 0.0, 'amount' => 0.0, 'first' => $detail_row['invoice_date'], 'last' => $detail_row['invoice_date']];
+    }
+    $buyer = &$detail_buyers[$buyer_key];
+    $line_qty = (float)$detail_row['quantity'];
+    if($line_qty > 0){
+        $buyer['invoices'][(int)$detail_row['invoice_id']] = true;
+        if($detail_row['invoice_date'] < $buyer['first']) $buyer['first'] = $detail_row['invoice_date'];
+        if($detail_row['invoice_date'] > $buyer['last']) $buyer['last'] = $detail_row['invoice_date'];
+    }else{
+        $buyer['returned'] += -$line_qty;
+    }
+    $buyer['qty'] += $line_qty;
+    $buyer['amount'] += (float)$detail_row['total_price'];
+    unset($buyer);
+}
+// Most often first, then most bought.
+uasort($detail_buyers, fn($a, $b) => [count($b['invoices']), $b['qty'], $a['name']] <=> [count($a['invoices']), $a['qty'], $b['name']]);
+$detail_buyer_times = array_sum(array_map(fn($b) => count($b['invoices']), $detail_buyers));
 // One product: its present stock now (all branches, from the FIFO batches; below zero = sold at zero
 // stock and not filled yet), with the value at cost.
 $detail_stock = [];
@@ -164,18 +191,20 @@ $detail_stock_value = 0.0;
 if($detail_product){
     // A product sold without a variant that keeps its stock by variant: its whole stock.
     $detail_stock_variant = ($detail_variant === '' && array_filter(array_keys($history_now[$detail_product_id] ?? []), fn($v) => (string)$v !== '')) ? null : $detail_variant;
-    $stock_sql = "SELECT b.id AS branch_id, b.branch_name, SUM(sb.remaining_quantity) AS qty, SUM(CASE WHEN sb.remaining_quantity > 0 THEN sb.remaining_quantity * sb.unit_cost ELSE 0 END) AS value
-        FROM stock_batches sb
-        INNER JOIN branches b ON b.id = sb.branch_id AND b.user_id = sb.user_id
-        WHERE sb.user_id=? AND sb.product_id=?" . ($detail_stock_variant !== null ? " AND COALESCE(sb.variant_name,'')=?" : '') . "
-        GROUP BY b.id, b.branch_name
-        HAVING ABS(SUM(sb.remaining_quantity)) > 0.0001
-        ORDER BY b.branch_name";
+    // Every branch (Head Office first), those without this product at 0; a closed branch only
+    // while it still holds some.
+    $stock_sql = "SELECT b.id AS branch_id, b.branch_name, b.is_head_office, COALESCE(b.status,'active') AS status, COALESCE(SUM(sb.remaining_quantity),0) AS qty, COALESCE(SUM(CASE WHEN sb.remaining_quantity > 0 THEN sb.remaining_quantity * sb.unit_cost ELSE 0 END),0) AS value
+        FROM branches b
+        LEFT JOIN stock_batches sb ON sb.branch_id = b.id AND sb.user_id = b.user_id AND sb.product_id=?" . ($detail_stock_variant !== null ? " AND COALESCE(sb.variant_name,'')=?" : '') . "
+        WHERE b.user_id=?
+        GROUP BY b.id, b.branch_name, b.is_head_office, b.status
+        HAVING COALESCE(b.status,'active')='active' OR ABS(COALESCE(SUM(sb.remaining_quantity),0)) > 0.0001
+        ORDER BY b.is_head_office DESC, b.branch_name";
     $stock_stmt = mysqli_prepare($conn, $stock_sql);
     if($detail_stock_variant !== null){
-        mysqli_stmt_bind_param($stock_stmt, 'iis', $user_id, $detail_product_id, $detail_stock_variant);
+        mysqli_stmt_bind_param($stock_stmt, 'isi', $detail_product_id, $detail_stock_variant, $user_id);
     }else{
-        mysqli_stmt_bind_param($stock_stmt, 'ii', $user_id, $detail_product_id);
+        mysqli_stmt_bind_param($stock_stmt, 'ii', $detail_product_id, $user_id);
     }
     mysqli_stmt_execute($stock_stmt);
     $detail_stock = mysqli_fetch_all(mysqli_stmt_get_result($stock_stmt), MYSQLI_ASSOC);
@@ -259,12 +288,29 @@ $report_title = ($detail_product ? 'Product Sales Report: ' . $detail_title : 'P
                 <div class="d-flex flex-wrap align-items-center mb-3 p-2 border rounded bg-light" style="gap:.5rem">
                     <strong class="mr-1"><i class="fas fa-boxes mr-1 text-primary"></i>Present Stock:</strong>
                     <span class="badge badge-<?= $detail_stock_total > 0 ? 'success' : ($detail_stock_total < 0 ? 'danger' : 'secondary'); ?>" style="font-size:.9rem"><?= $h($stock_qty_text($detail_stock_total)); ?> pcs</span>
-                    <?php foreach($detail_stock as $stock_row){ ?>
+                    <?php $held = array_filter($detail_stock, fn($r) => abs((float)$r['qty']) > 0.0001); foreach($held as $stock_row){ ?>
                     <span class="badge badge-light border" style="font-size:.85rem"><?= $h($stock_row['branch_name']); ?>: <strong class="<?= (float)$stock_row['qty'] < 0 ? 'text-danger' : ''; ?>"><?= $h($stock_qty_text($stock_row['qty'])); ?></strong></span>
                     <?php } ?>
-                    <?php if(!$detail_stock){ ?><span class="text-muted small">Out of stock</span><?php } ?>
+                    <?php if(!$held){ ?><span class="text-muted small">Out of stock</span><?php } ?>
                     <span class="ml-auto small text-muted">Stock value (cost): <strong class="text-dark"><?= $h(number_format($detail_stock_value, 2)); ?></strong></span>
                 </div>
+                <?php // Present stock by branch: how many each branch has now, and all together. ?>
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-warehouse mr-1 text-primary"></i>Present stock by branch <small class="text-muted font-weight-normal">(now, every branch)</small></h6>
+                <table class="table table-bordered table-sm mb-4 psr-branch-stock">
+                    <thead class="thead-light"><tr><th style="width:1%">SL</th><th>Branch</th><th class="text-right">Stock (pcs)</th><th class="text-right">Stock value (cost)</th></tr></thead>
+                    <tbody>
+                    <?php $branch_sl = 0; foreach($detail_stock as $stock_row){ $branch_sl++; $branch_qty = (float)$stock_row['qty']; ?>
+                    <tr<?= abs($branch_qty) <= 0.0001 ? ' class="text-muted"' : ''; ?>>
+                        <td><?= $branch_sl; ?></td>
+                        <td><?= $h($stock_row['branch_name']); ?><?php if((int)$stock_row['is_head_office'] === 1){ ?> <span class="badge badge-info">HO</span><?php } ?><?php if($stock_row['status'] !== 'active'){ ?> <span class="badge badge-secondary">Inactive</span><?php } ?></td>
+                        <td class="text-right font-weight-bold<?= $branch_qty < 0 ? ' text-danger' : ''; ?>"><?= $h($stock_qty_text($branch_qty)); ?></td>
+                        <td class="text-right"><?= $h(number_format((float)$stock_row['value'], 2)); ?></td>
+                    </tr>
+                    <?php } ?>
+                    <?php if(!$detail_stock){ ?><tr><td colspan="4" class="text-center text-muted">No branch found.</td></tr><?php } ?>
+                    </tbody>
+                    <tfoot><tr class="font-weight-bold" style="background:#f8f9fa"><td colspan="2">Total</td><td class="text-right<?= $detail_stock_total < 0 ? ' text-danger' : ''; ?>"><?= $h($stock_qty_text($detail_stock_total)); ?></td><td class="text-right"><?= $h(number_format($detail_stock_value, 2)); ?></td></tr></tfoot>
+                </table>
                 <?php // Day by day: what was sold each day and what was left after it. ?>
                 <?php $detail_has_variants = array_filter(array_keys($history_now[$detail_product_id] ?? []), fn($v) => (string)$v !== ''); $detail_history = stock_history_line($history_now, $history_moves, $detail_product_id, $detail_variant === '' && $detail_has_variants ? null : $detail_variant, $from_date, $to_date); ?>
                 <h6 class="font-weight-bold mb-2"><i class="fas fa-calendar-day mr-1 text-primary"></i>Day by day stock<?= $report_branch_name !== '' ? ' — ' . $h($report_branch_name) : ''; ?></h6>
@@ -307,6 +353,31 @@ $report_title = ($detail_product ? 'Product Sales Report: ' . $detail_title : 'P
                     <?php } if(!$detail_moves){ ?><tr><td colspan="<?= $move_show_variant ? 8 : 7; ?>" class="text-center text-muted">No stock came in or went out in the selected date range.</td></tr><?php } ?>
                     </tbody>
                     <tfoot><tr><th colspan="<?= $move_show_variant ? 5 : 4; ?>" class="text-right">Total / Closing stock</th><th class="text-right text-success"><?= $h($qty_text($move_in)); ?></th><th class="text-right text-danger"><?= $h($qty_text($move_out)); ?></th><th class="text-right"><?= $h($qty_text($move_balance)); ?></th></tr></tfoot>
+                </table>
+                <?php // Who bought it: how many customers, each one how many times. ?>
+                <h6 class="font-weight-bold mb-2"><i class="fas fa-users mr-1 text-primary"></i>Customers who bought it
+                    <span class="font-weight-normal">: <strong><?= count($detail_buyers); ?></strong> customer<?= count($detail_buyers) === 1 ? '' : 's'; ?>, <strong><?= $detail_buyer_times; ?></strong> time<?= $detail_buyer_times === 1 ? '' : 's'; ?></span>
+                    <small class="text-muted font-weight-normal">(in the selected date range)</small></h6>
+                <table class="table table-bordered table-sm table-striped mb-4 psr-buyers">
+                    <thead class="thead-light"><tr><th style="width:1%">SL</th><th>Customer</th><th class="text-right" title="How many invoices it was bought on">Times bought</th><th class="text-right">Qty</th><th class="text-right" title="Returned (credit notes / sales returns)">Returned</th><th class="text-right">Amount</th><th>First bought</th><th>Last bought</th></tr></thead>
+                    <tbody>
+                    <?php $buyer_sl = 0; foreach($detail_buyers as $buyer){ $buyer_sl++; ?>
+                    <tr>
+                        <td><?= $buyer_sl; ?></td>
+                        <td><?php if($buyer['id'] > 0){ ?><a href="../customers/customer_ledger.php?id=<?= (int)$buyer['id']; ?>" title="Customer ledger"><?= $h($buyer['name']); ?></a><?php }else{ echo $h($buyer['name']); } ?><?php if(trim($buyer['phone']) !== ''){ ?> <span class="text-muted small">(<?= $h($buyer['phone']); ?>)</span><?php } ?></td>
+                        <td class="text-right font-weight-bold"><?= count($buyer['invoices']); ?></td>
+                        <td class="text-right"><?= $h($qty_text($buyer['qty'])); ?></td>
+                        <td class="text-right"><?= $buyer['returned'] > 0.0001 ? '<span class="text-danger">' . $h($qty_text($buyer['returned'])) . '</span>' : '-'; ?></td>
+                        <td class="text-right"><?= number_format($buyer['amount'], 2); ?></td>
+                        <td><?= count($buyer['invoices']) ? $h(app_date($buyer['first'])) : '-'; ?></td>
+                        <td><?= count($buyer['invoices']) ? $h(app_date($buyer['last'])) : '-'; ?></td>
+                    </tr>
+                    <?php } ?>
+                    <?php if(!$detail_buyers){ ?><tr><td colspan="8" class="text-center text-muted">No customer bought this product in the selected date range.</td></tr><?php } ?>
+                    </tbody>
+                    <?php if($detail_buyers){ ?>
+                    <tfoot><tr class="font-weight-bold" style="background:#f8f9fa"><td colspan="2">Total: <?= count($detail_buyers); ?> customer<?= count($detail_buyers) === 1 ? '' : 's'; ?></td><td class="text-right"><?= $detail_buyer_times; ?></td><td class="text-right"><?= $h($qty_text($detail_qty)); ?></td><td class="text-right"><?php $all_returned = array_sum(array_column($detail_buyers, 'returned')); echo $all_returned > 0.0001 ? $h($qty_text($all_returned)) : '-'; ?></td><td class="text-right"><?= number_format($detail_amount, 2); ?></td><td colspan="2"></td></tr></tfoot>
+                    <?php } ?>
                 </table>
                 <h6 class="font-weight-bold mb-2"><i class="fas fa-file-invoice mr-1 text-primary"></i>Invoices</h6>
                 <table id="example1" class="table table-bordered table-striped">

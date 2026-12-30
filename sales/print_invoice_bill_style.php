@@ -66,12 +66,14 @@ if (!empty($net_only)) {
 .bill-buyer td.colon,.bill-no td.colon{padding:2px 8px;width:1%}
 .bill-buyer{width:auto}
 .bill-no{width:auto;align-self:flex-start}
+/* --rk: the table made shorter / taller (Move Objects): rows and text scale, the width stays. */
+.bill-grid-wrap{--rk:1}
 .bill-grid{width:100%;border-collapse:collapse;margin-top:12px}
-.bill-grid th{background:none;color:#111;border:1px solid #111;font-size:15px;font-weight:bold;letter-spacing:0;text-transform:none;text-align:center;padding:8px 6px;white-space:nowrap}
-.bill-grid td{border:1px solid #111;padding:6px 8px;vertical-align:top}
+.bill-grid th{background:none;color:#111;border:1px solid #111;font-size:calc(15px * var(--rk));font-weight:bold;letter-spacing:0;text-transform:none;text-align:center;padding:calc(8px * var(--rk)) 6px;white-space:nowrap}
+.bill-grid td{border:1px solid #111;padding:calc(6px * var(--rk)) 8px;vertical-align:top;font-size:calc(15px * var(--rk))}
 .bill-grid td.num{text-align:right;white-space:nowrap}
 .bill-grid td.qty{text-align:center}
-.bill-grid tr.bill-empty td{height:30px}
+.bill-grid tr.bill-empty td{height:calc(30px * var(--rk))}
 .bill-grid tr.bill-total td{text-align:center;font-weight:bold}
 .bill-grid tr.bill-total td.num{text-align:right}
 .bill-sum{width:100%;border-collapse:collapse}
@@ -121,6 +123,8 @@ if (!empty($net_only)) {
     </table>
 </section>
 
+<?php // The products table: Move Objects moves it whole; its corner makes it shorter / taller (rows and text), its width stays. ?>
+<div class="bill-grid-wrap"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'billgrid', 'rows'); ?>>
 <table class="bill-grid"<?= invoice_pad_ui_cols_attr($invoice_pad_ui, 'bill'); ?>>
     <thead>
     <tr>
@@ -158,6 +162,7 @@ if (!empty($net_only)) {
     </tr>
     </tbody>
 </table>
+</div>
 
 <?php // The totals block: Move Objects moves it and scales it (width and height together) from its corner. ?>
 <div class="bill-sum-wrap"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'billsum'); ?>>

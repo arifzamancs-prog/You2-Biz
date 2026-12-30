@@ -56,11 +56,12 @@ function invoice_pad_ui($conn, $company_id, $kind, $allowed, array $plain_box, a
 function invoice_pad_ui_part_attr(array $ui, $key, $resizable = false)
 {
     $place = $ui['on'] ? ($ui['pad']['stamps'][$key] ?? null) : null;
-    // Resize: an image part (banner) gets its own width; a block (title, status) is scaled to w.
-    $resize = $resizable ? 'img' : 'scale';
+    // Resize: an image part (banner) gets its own width; a block (title, status) is scaled to w;
+    // 'rows' (a table): made shorter / taller (rows and text scaled by k), its width kept.
+    $resize = $resizable === 'rows' ? 'rows' : ($resizable ? 'img' : 'scale');
     // A moved banner slot shrinks to its picture, so the handle sits at the picture's corner.
     return ' data-move="' . htmlspecialchars($key) . '" data-resize="' . $resize . '"'
-        . ($place ? ' data-moved="1" data-w="' . $place['w'] . '" style="position:relative;left:' . $place['x'] . 'mm;top:' . $place['y'] . 'mm;z-index:3' . ($resizable ? ';flex:0 0 auto;align-items:flex-start' : '') . '"' : '');
+        . ($place ? ' data-moved="1" data-w="' . $place['w'] . '" style="position:relative;left:' . $place['x'] . 'mm;top:' . $place['y'] . 'mm;z-index:3' . ($resize === 'img' ? ';flex:0 0 auto;align-items:flex-start' : '') . (isset($place['k']) ? ';--rk:' . (float)$place['k'] : '') . '"' : '');
 }
 
 // The print's heading (Sales Invoice, Quotation, Purchase…): Move Objects shows × on it to remove
@@ -229,6 +230,7 @@ button.inv-btn:disabled{opacity:.5;cursor:default}
 .page.arranging .page-body{opacity:.55}
 .page.arranging [data-moved]{outline:1px dashed #2563eb;outline-offset:2px;cursor:move;touch-action:none;user-select:none}
 .inv-part-resize{display:none;position:absolute;right:-9px;bottom:-9px;align-items:center;justify-content:center;color:#fff;background:#2563eb;border-radius:50%;width:18px;height:18px;font-size:12px;line-height:1;cursor:nwse-resize;z-index:4}
+[data-resize="rows"] > .inv-part-resize{cursor:ns-resize}
 .page.arranging .inv-part-resize{display:flex}
 @media print{.inv-part-resize{display:none !important}}
 .page.arranging .inv-pad-obj{pointer-events:auto;cursor:move;outline:1px dashed #2563eb;touch-action:none}
@@ -693,12 +695,25 @@ table[data-cols] th[data-col]{position:relative}
             var o = stamps[el.getAttribute('data-move')];
             if (!o) return;
             e.preventDefault();
-            partDrag = { el: el, o: o, resize: !!e.target.closest('.inv-part-resize'), img: el.querySelector('img'), sx: e.clientX, sy: e.clientY, x: o.x, y: o.y, w: o.w, mm: page.getBoundingClientRect().width / sheetW };
+            partDrag = { el: el, o: o, resize: !!e.target.closest('.inv-part-resize'), img: el.querySelector('img'), sx: e.clientX, sy: e.clientY, x: o.x, y: o.y, w: o.w, k: o.k, h0: el.getBoundingClientRect().height, mm: page.getBoundingClientRect().width / sheetW };
             el.setPointerCapture(e.pointerId);
         });
         pageBody.addEventListener('pointermove', function (e) {
             if (!partDrag) return;
             var d = partDrag, r = function (v) { return Math.round(v * 10) / 10; };
+            if (d.resize && d.el.getAttribute('data-resize') === 'rows') {
+                // A table: shorter / taller from its corner (up / down); its rows and text are scaled
+                // (k) until it is that tall, the width stays.
+                var want = Math.max(10, d.h0 + e.clientY - d.sy), lo = 0.35, hi = 1.6;
+                for (var i = 0; i < 14; i++) {
+                    var k = (lo + hi) / 2;
+                    d.el.style.setProperty('--rk', k.toFixed(4));
+                    if (d.el.getBoundingClientRect().height > want) hi = k; else lo = k;
+                }
+                d.o.k = Math.round(lo * 1000) / 1000;
+                d.el.style.setProperty('--rk', d.o.k);
+                return;
+            }
             if (d.resize) {
                 // Banner: wider / narrower from its corner; the height follows the picture.
                 // A block (title, status) is scaled to the new width.
@@ -715,7 +730,7 @@ table[data-cols] th[data-col]{position:relative}
         });
         var endPartDrag = function () {
             if (!partDrag) return;
-            var moved = partDrag.o.x !== partDrag.x || partDrag.o.y !== partDrag.y || partDrag.o.w !== partDrag.w;
+            var moved = partDrag.o.x !== partDrag.x || partDrag.o.y !== partDrag.y || partDrag.o.w !== partDrag.w || partDrag.o.k !== partDrag.k;
             partDrag = null;
             if (moved) saveObjects();
         };

@@ -701,9 +701,7 @@ function calculateGrandTotal(){
 
     $("#grand_total").val(grand.toFixed(2));
 
-    if(!paidAmountManuallyChanged){
-        $("#paid_amount").val(grand.toFixed(2));
-    }
+    // Paid Amount is not filled in from the total: it stays 0 (all due) until it is typed.
 
     calculateDue();
 }
