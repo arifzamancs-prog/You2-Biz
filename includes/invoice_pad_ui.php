@@ -43,7 +43,11 @@ function invoice_pad_ui($conn, $company_id, $kind, $allowed, array $plain_box, a
         'box' => $image ? ['top' => $pad['top'], 'side' => $pad['side'], 'bottom' => $pad['bottom']] : $plain_box,
         'stamps_shown' => (bool)$stamps_shown,
         'layer_stamps' => $layer_stamps,
-        'sheet' => ['w' => round(max(50, (float)$sheet['w']), 1), 'h' => round(max(50, (float)$sheet['h']), 1)],
+        'sheet' => ($sheet = ['w' => round(max(50, (float)$sheet['w']), 1), 'h' => round(max(50, (float)$sheet['h']), 1)]),
+        // Page size (Invoice Settings): the paper printed on. The sheet keeps its own size (all
+        // places are in its mm) and is zoomed to fit the paper whole, proportions kept.
+        'paper' => ($paper = $allowed && !empty($pad['stamps']['paper']) ? $pad['stamps']['paper'] : $sheet),
+        'zoom' => round(min($paper['w'] / $sheet['w'], $paper['h'] / $sheet['h']), 4),
     ];
 }
 
@@ -124,7 +128,13 @@ window.invPadScale = function () {
 document.addEventListener('DOMContentLoaded', window.invPadScale);
 </script>
 <style>
-@page{size:<?= $ui['sheet']['w']; ?>mm <?= $ui['sheet']['h']; ?>mm;margin:0}
+@page{size:<?= $ui['paper']['w']; ?>mm <?= $ui['paper']['h']; ?>mm;margin:0}
+<?php if(abs($ui['zoom'] - 1) > 0.0005){ // Page size other than the sheet: the whole sheet zoomed to fit the paper. ?>
+.page{zoom:<?= $ui['zoom']; ?>}
+/* Zoomed: the pad and its objects stay inside the zoomed sheet (position fixed would place them
+   by the paper, unzoomed, so they would not sit where they are on screen). */
+@media print{.page{margin:0 auto !important}.inv-pad-layer{position:absolute !important}}
+<?php } ?>
 .page{position:relative;padding:<?= $ui['box']['top']; ?>mm <?= $ui['box']['side']; ?>mm <?= $ui['box']['bottom']; ?>mm;overflow:hidden}
 .page-body{position:relative;z-index:1}
 /* Signatures, thank-you and powered-by sit at the foot of the sheet whatever the content's
@@ -295,6 +305,21 @@ function invoice_pad_ui_panel(array $ui)
             <option value="5">Larger</option>
             <option value="6">Heading</option>
         </select>
+    </div>
+    <?php // Page size: the paper printed on; the layout is scaled to fit it, keeping its proportions. ?>
+    <?php $paper_on = !empty($ui['pad']['stamps']['paper']); $paper_now = $ui['paper']; $paper_sizes = ['210x297' => 'A4', '148x210' => 'A5', '216x279' => 'Letter', '216x356' => 'Legal', '182x257' => 'B5']; $paper_key = $paper_on ? rtrim(rtrim(number_format($paper_now['w'], 1, '.', ''), '0'), '.') . 'x' . rtrim(rtrim(number_format($paper_now['h'], 1, '.', ''), '0'), '.') : ''; ?>
+    <div class="inv-group">
+        <span class="inv-group-head">Page</span>
+        <select class="inv-size" id="inv-paper" title="Page size: the invoice is scaled to fit it">
+            <option value=""<?= !$paper_on ? ' selected' : ''; ?>>Default (<?= $ui['sheet']['w'] . '×' . $ui['sheet']['h']; ?> mm)</option>
+            <?php foreach($paper_sizes as $size => $name){ ?><option value="<?= $size; ?>"<?= $paper_key === $size ? ' selected' : ''; ?>><?= $name; ?> (<?= str_replace('x', '×', $size); ?> mm)</option><?php } ?>
+            <option value="custom"<?= $paper_on && !isset($paper_sizes[$paper_key]) ? ' selected' : ''; ?>>Custom…</option>
+        </select>
+        <span id="inv-paper-custom" style="<?= $paper_on && !isset($paper_sizes[$paper_key]) ? '' : 'display:none;'; ?>align-items:center;gap:4px">
+            <input type="number" id="inv-paper-w" class="inv-size" style="width:70px" min="50" max="600" step="1" value="<?= $paper_now['w']; ?>" title="Width (mm)"> ×
+            <input type="number" id="inv-paper-h" class="inv-size" style="width:70px" min="50" max="900" step="1" value="<?= $paper_now['h']; ?>" title="Height (mm)"> mm
+            <button type="button" class="inv-btn" id="inv-paper-apply">Apply</button>
+        </span>
     </div>
     <?php if($ui['kind'] === 'invoice'){ ?>
     <div class="inv-group">
@@ -786,6 +811,27 @@ table[data-cols] th[data-col]{position:relative}
             saveObjects();
         });
     });
+    // Page size: saved at once, then the page reloads with the sheet scaled to the new paper.
+    var paperSel = document.getElementById('inv-paper'), paperCustom = document.getElementById('inv-paper-custom');
+    if (paperSel) {
+        var savePaper = function (w, h) {
+            if (w && h) stamps.paper = {w: w, h: h}; else delete stamps.paper;
+            send(objectsData(), 'Saving…', function () { reload(false); });
+        };
+        paperSel.addEventListener('change', function () {
+            var v = paperSel.value;
+            paperCustom.style.display = v === 'custom' ? 'inline-flex' : 'none';
+            if (v === 'custom') return;
+            if (!v) { savePaper(0, 0); return; }
+            var p = v.split('x');
+            savePaper(+p[0], +p[1]);
+        });
+        document.getElementById('inv-paper-apply').addEventListener('click', function () {
+            var w = +document.getElementById('inv-paper-w').value, h = +document.getElementById('inv-paper-h').value;
+            if (!(w >= 50 && w <= 600 && h >= 50 && h <= 900)) { alert('Enter a width of 50–600 mm and a height of 50–900 mm.'); return; }
+            savePaper(w, h);
+        });
+    }
     // Traditional Style (Sales Invoice): saved at once, then the page reloads in the chosen layout.
     var billStyle = document.getElementById('inv-bill-style');
     if (billStyle) {

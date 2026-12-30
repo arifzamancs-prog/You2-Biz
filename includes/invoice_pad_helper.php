@@ -194,6 +194,11 @@ function invoice_pad_clean_stamps($list)
     if (!empty($list['net_only'])) {
         $clean['net_only'] = 1;
     }
+    // paper: the page size chosen in Invoice Settings (mm). The layout stays as made for its own
+    // sheet and is scaled to fit this paper, keeping its proportions.
+    if (!empty($list['paper']) && is_array($list['paper']) && is_numeric($list['paper']['w'] ?? null) && is_numeric($list['paper']['h'] ?? null)) {
+        $clean['paper'] = ['w' => round(max(50, min(600, (float)$list['paper']['w'])), 1), 'h' => round(max(50, min(900, (float)$list['paper']['h'])), 1)];
+    }
     return $clean;
 }
 
