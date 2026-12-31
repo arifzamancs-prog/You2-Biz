@@ -52,7 +52,6 @@ foreach ($rows as $row) {
     $paid += (float)$row['paid_amount'];
     $due += (float)$row['due_amount'];
 }
-<<<<<<< HEAD
 // Right now: each customer's balance, as the Customer Ledger and the Previous Due/Advance list.
 $balance_rows = mysqli_fetch_all(mysqli_query($conn, "SELECT * FROM (
         SELECT c.id AS customer_id, c.customer_code, c.customer_name, c.phone, c.address,
@@ -71,11 +70,9 @@ $now_due = array_values(array_filter($balance_rows, fn($r) => (float)$r['balance
 $now_advance = array_values(array_filter($balance_rows, fn($r) => (float)$r['balance'] < -0.009));
 $now_due_sum = array_sum(array_map(fn($r) => (float)$r['balance'], $now_due));
 $now_advance_sum = -array_sum(array_map(fn($r) => (float)$r['balance'], $now_advance));
-=======
 // Net: what is still due after the customers' advances (below zero: more advance than due).
 $net = round($due - $advance_total, 2);
 $net_label = $net < 0 ? 'Net Advance' : 'Net Due';
->>>>>>> 6ddedf9fedf80abdcd69681097443c200be6ea75
 $company_profile = printing_company_profile_data($conn);
 $money = static function ($value) { $value = round((float)$value, 2); return number_format($value, abs($value - round($value)) < 0.005 ? 0 : 2); };
 ?>
@@ -142,23 +139,14 @@ $money = static function ($value) { $value = round((float)$value, 2); return num
 </div></form>
 </div></div>
 
-<<<<<<< HEAD
-<?php // Summary: what was entered as previous due, what is paid of it, what is still due, and the advances. ?>
-<div class="row pd-summary pd-entries">
-    <div class="col-6 col-lg-3"><div class="small-box bg-info mb-3"><div class="inner"><h3><?= $h($money($total)) ?></h3><p>Previous Due (<?= $due_entries ?> entr<?= $due_entries === 1 ? 'y' : 'ies' ?>)</p></div><div class="icon"><i class="fas fa-file-invoice"></i></div></div></div>
-    <div class="col-6 col-lg-3"><div class="small-box bg-success mb-3"><div class="inner"><h3><?= $h($money($paid)) ?></h3><p>Paid</p></div><div class="icon"><i class="fas fa-hand-holding-usd"></i></div></div></div>
-    <div class="col-6 col-lg-3"><div class="small-box <?= $due > 0.009 ? 'bg-danger' : 'bg-secondary' ?> mb-3"><div class="inner"><h3><?= $h($money($due)) ?></h3><p>Still Due</p></div><div class="icon"><i class="fas fa-hourglass-half"></i></div></div></div>
-    <div class="col-6 col-lg-3"><div class="small-box bg-teal mb-3" style="background:#0f766e!important;color:#fff"><div class="inner"><h3><?= $h($money($advance_total)) ?></h3><p>Advance (<?= $advance_entries ?> entr<?= $advance_entries === 1 ? 'y' : 'ies' ?>)</p></div><div class="icon"><i class="fas fa-wallet"></i></div></div></div>
-=======
 <?php // Summary: what was entered as previous due, what is paid of it, what is left of it, the advances,
 // and the net (due left − advance). ?>
-<div class="row pd-summary">
+<div class="row pd-summary pd-entries">
     <div class="col-6 col-md-4 col-xl"><div class="small-box bg-info mb-3"><div class="inner"><h3><?= $h($money($total)) ?></h3><p>Previous Due (<?= $due_entries ?> entr<?= $due_entries === 1 ? 'y' : 'ies' ?>)</p></div><div class="icon"><i class="fas fa-file-invoice"></i></div></div></div>
     <div class="col-6 col-md-4 col-xl"><div class="small-box bg-success mb-3"><div class="inner"><h3><?= $h($money($paid)) ?></h3><p>Paid</p></div><div class="icon"><i class="fas fa-hand-holding-usd"></i></div></div></div>
     <div class="col-6 col-md-4 col-xl"><div class="small-box <?= $due > 0.009 ? 'bg-danger' : 'bg-secondary' ?> mb-3"><div class="inner"><h3><?= $h($money($due)) ?></h3><p>Due Left (before advance)</p></div><div class="icon"><i class="fas fa-hourglass-half"></i></div></div></div>
     <div class="col-6 col-md-4 col-xl"><div class="small-box bg-teal mb-3" style="background:#0f766e!important;color:#fff"><div class="inner"><h3><?= $h($money($advance_total)) ?></h3><p>Advance (<?= $advance_entries ?> entr<?= $advance_entries === 1 ? 'y' : 'ies' ?>)</p></div><div class="icon"><i class="fas fa-wallet"></i></div></div></div>
     <div class="col-12 col-md-8 col-xl"><div class="small-box mb-3" style="background:<?= $net < 0 ? '#0f766e' : '#7f1d1d' ?>!important;color:#fff"><div class="inner"><h3><?= $h($money(abs($net))) ?></h3><p><?= $h($net_label) ?> (Due Left − Advance)</p></div><div class="icon"><i class="fas fa-balance-scale"></i></div></div></div>
->>>>>>> 6ddedf9fedf80abdcd69681097443c200be6ea75
 </div>
 
 <div class="card pd-entries"><div class="card-body">
