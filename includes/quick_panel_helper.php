@@ -180,6 +180,23 @@ function quick_panel_search($conn, $query)
                     'sales/view_invoice.php?id=' . (int)$row['id'], $return ? 'fas fa-undo-alt' : 'fas fa-file-invoice', $return ? '#e8590c' : '#d6336c', $same($row['invoice_no']));
             }
         },
+        // Quotations and Delivery Challans (Sales → Quotation/Challan): by number, Custom No. or PO No.
+        'sales_documents' => function () use ($conn, $company_id, $like, $query, $limit, $add, $same) {
+            if (!current_user_can_open_path('sales/sales_document_print.php')) return;
+            $scope = branch_scope_sql($conn, 'd');
+            $rows = quick_panel_rows($conn,
+                "SELECT d.id, d.doc_type, d.doc_no, d.custom_no, d.doc_date, d.customer_name, d.grand_total
+                 FROM sales_documents d WHERE d.user_id=? {$scope} AND (d.doc_no LIKE ? OR d.custom_no LIKE ? OR d.po_no LIKE ?)
+                 ORDER BY (d.doc_no=? OR d.custom_no=?) DESC, d.id DESC LIMIT {$limit}",
+                'isssss', [$company_id, $like, $like, $like, $query, $query]);
+            foreach ($rows as $row) {
+                $challan = ($row['doc_type'] ?? '') === 'challan';
+                $add($challan ? 'Delivery Challan' : 'Quotation', $row['doc_no'],
+                    ($row['customer_name'] ?: '') . ' · ' . quick_panel_date($row['doc_date']) . ($challan ? '' : ' · ' . quick_panel_money($row['grand_total'])),
+                    'sales/sales_document_print.php?id=' . (int)$row['id'], $challan ? 'fas fa-truck' : 'fas fa-file-signature', $challan ? '#2f9e44' : '#1971c2',
+                    $same($row['doc_no']) || $same($row['custom_no']));
+            }
+        },
         // Invoices of the service / project modules.
         'booking_invoices' => function () use ($conn, $company_id, $like, $query, $limit, $add, $same) {
             if (!current_user_can_open_path('create_invoice/print.php')) return;
