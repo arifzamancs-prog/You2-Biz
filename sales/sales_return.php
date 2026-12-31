@@ -12,6 +12,25 @@ if(is_agent_user() || !sales_return_enabled($conn, $cid)){
 }
 
 sales_return_schema($conn);
+
+// Action → Del: the return is undone and removed (stock out again, cash back into the wallet,
+// dues owed again), as Credit Note → History → Del does. Blocked when the stock was sold again,
+// the advance was used or it paid for an exchange.
+if($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delete_return'){
+    $conn->begin_transaction();
+    try{
+        $deleted_no = sales_return_delete($conn, $cid, (int)($_POST['refund_id'] ?? 0));
+        $conn->commit();
+        $_SESSION['sales_return_flash'] = 'Return ' . $deleted_no . ' deleted: its stock, money and dues are back as before.';
+    }catch(Throwable $e){
+        $conn->rollback();
+        if(!($e instanceof RuntimeException)) error_log($e->getMessage());
+        $_SESSION['sales_return_error'] = $e instanceof RuntimeException ? $e->getMessage() : 'The return could not be deleted. Nothing was changed.';
+    }
+    header('Location: sales_return.php');
+    exit;
+}
+
 $branch_scope = selected_branch_id($conn, false);
 $find = trim((string)($_GET['invoice_no'] ?? ''));
 $find_error = '';
@@ -111,6 +130,8 @@ $recent = sales_refund_query(
 )->get_result()->fetch_all(MYSQLI_ASSOC);
 $message = $_SESSION['sales_return_error'] ?? '';
 unset($_SESSION['sales_return_error']);
+$flash = $_SESSION['sales_return_flash'] ?? '';
+unset($_SESSION['sales_return_flash']);
 
 function sales_return_list_h($value)
 {
@@ -131,6 +152,9 @@ require_once '../includes/sidebar.php';
 
 <div class="card-body">
 
+<?php if($flash !== ''){ ?>
+    <div class="alert alert-success"><?= sales_return_list_h($flash); ?></div>
+<?php } ?>
 <?php if($message !== ''){ ?>
     <div class="alert alert-danger"><?= sales_return_list_h($message); ?></div>
 <?php } ?>
@@ -228,6 +252,17 @@ if($multi_saved){
                 <?php // Edit: a return of products, exchanges too (not the old cash-only refund). ?>
                 <?php if((float)$row['return_value'] > 0 && !is_agent_user() && empty($row['free_mode'])){ ?>
                 <a href="sales_return_create.php?edit=<?= (int)$row['id']; ?>" class="btn btn-warning btn-sm">Edit</a>
+                <?php } ?>
+                <?php // Del: grey with the reason when the return can no longer be undone. ?>
+                <?php $del_block = sales_return_delete_block_reason($conn, $cid, $row); $del_no = (string)($row['credit_no'] ?: ('#' . $row['id'])); ?>
+                <?php if($del_block === ''){ ?>
+                <form method="post" class="d-inline" onsubmit="return confirm(<?= sales_return_list_h(json_encode('Delete return ' . $del_no . '? Its stock goes out again, the cash refund goes back into the wallet and the dues it paid are owed again.')); ?>);">
+                    <input type="hidden" name="action" value="delete_return">
+                    <input type="hidden" name="refund_id" value="<?= (int)$row['id']; ?>">
+                    <button type="submit" class="btn btn-danger btn-sm">Del</button>
+                </form>
+                <?php }else{ ?>
+                <span class="d-inline-block" tabindex="0" title="<?= sales_return_list_h($del_block); ?>"><button type="button" class="btn btn-danger btn-sm" disabled style="pointer-events:none">Del</button></span>
                 <?php } ?>
             </td>
         </tr>
