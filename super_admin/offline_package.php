@@ -194,14 +194,58 @@ $readme = "You2 Biz — Offline version\r\nCompany: {$company['name']} (ID {$com
     . "5. Open http://localhost/phpmyadmin, create a database named you2biz_offline (utf8mb4) and import database.sql into it.\r\n"
     . "6. (includes/db.php already points to you2biz_offline, user root, no password. Change it only if MySQL has a password.)\r\n"
     . "7. Open http://localhost/you2biz and log in with the company's usual email and password.\r\n"
-    . "8. Put start-you2biz.bat on the desktop: it starts XAMPP and opens You2 Biz.\r\n"
+    . "8. Put start-you2biz.bat on the desktop: it starts Apache and MySQL (hidden) and opens You2 Biz in its own window, without the browser's address bar.\r\n"
     . "9. Admin > Backup: a backup is made every day; download one now and then to a USB stick.\r\n\r\n"
     . "Rows copied: " . array_sum($counts) . " in " . count(array_filter($counts)) . " tables; files: " . count($added) . ".\r\n";
 $zip->addFromString('README-OFFLINE.txt', $readme);
-$zip->addFromString('start-you2biz.bat', "@echo off\r\nrem Starts XAMPP's Apache and MySQL (if not running) and opens You2 Biz.\r\n"
-    . "tasklist /FI \"IMAGENAME eq httpd.exe\" | find /I \"httpd.exe\" >nul || start \"\" /min \"C:\\xampp\\apache_start.bat\"\r\n"
-    . "tasklist /FI \"IMAGENAME eq mysqld.exe\" | find /I \"mysqld.exe\" >nul || start \"\" /min \"C:\\xampp\\mysql_start.bat\"\r\n"
-    . "timeout /t 4 /nobreak >nul\r\nstart \"\" http://localhost/you2biz/\r\n");
+// The desktop launcher: XAMPP's Apache and MySQL start hidden (no black windows), it waits until
+// the site answers, then You2 Biz opens in its own app window (Edge / Chrome --app: no address
+// bar, no tabs). The VBScript part is carried inside the .bat (lines "::v") and written to %TEMP%.
+$launcher = <<<'BAT'
+@echo off
+rem You2 Biz (offline): starts Apache and MySQL hidden and opens the app in its own window.
+set "V=%TEMP%\you2biz-start.vbs"
+break > "%V%"
+for /f "tokens=1* delims= " %%a in ('findstr /b "::v" "%~f0"') do >>"%V%" echo(%%b
+start "" wscript //nologo "%V%"
+exit /b
+::v Dim sh, fso, wmi, root, url, http, ok, i, b, browsers, profile, splash
+::v Set sh = CreateObject("WScript.Shell")
+::v Set fso = CreateObject("Scripting.FileSystemObject")
+::v Set wmi = GetObject("winmgmts:\\.\root\cimv2")
+::v root = "C:\xampp"
+::v url = "http://localhost/you2biz/"
+::v sh.CurrentDirectory = root
+::v If wmi.ExecQuery("SELECT * FROM Win32_Process WHERE Name='httpd.exe'").Count = 0 Then sh.Run """" & root & "\apache\bin\httpd.exe""", 0, False
+::v If wmi.ExecQuery("SELECT * FROM Win32_Process WHERE Name='mysqld.exe'").Count = 0 Then sh.Run """" & root & "\mysql\bin\mysqld.exe"" --defaults-file=""" & root & "\mysql\bin\my.ini"" --standalone", 0, False
+::v ' Wait (up to 30 seconds) until the login page answers with the database up.
+::v For i = 1 To 60
+::v ok = False
+::v On Error Resume Next
+::v Set http = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+::v http.setTimeouts 1000, 1000, 2000, 3000
+::v http.Open "GET", url & "login.php", False
+::v http.Send
+::v If Err.Number = 0 Then ok = (http.Status = 200 And InStr(http.responseText, "Database Connection Failed") = 0)
+::v Err.Clear
+::v On Error GoTo 0
+::v If ok Then Exit For
+::v WScript.Sleep 500
+::v Next
+::v ' Its own window: Edge (always on Windows 10 / 11) or Chrome in app mode, with its own profile.
+::v ' It opens on a tiny built-in page titled "You2 Biz" first, so the title bar never shows the address.
+::v splash = "data:text/html,<title>You2 Biz</title><body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:Segoe UI,Arial,sans-serif;color:gray'>Loading You2 Biz...<script>location.replace('" & url & "')</script></body>"
+::v profile = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\You2Biz\app"
+::v browsers = Array(sh.ExpandEnvironmentStrings("%ProgramFiles(x86)%") & "\Microsoft\Edge\Application\msedge.exe", sh.ExpandEnvironmentStrings("%ProgramFiles%") & "\Microsoft\Edge\Application\msedge.exe", sh.ExpandEnvironmentStrings("%ProgramFiles%") & "\Google\Chrome\Application\chrome.exe", sh.ExpandEnvironmentStrings("%ProgramFiles(x86)%") & "\Google\Chrome\Application\chrome.exe", sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\Google\Chrome\Application\chrome.exe")
+::v For Each b In browsers
+::v If fso.FileExists(b) Then
+::v sh.Run """" & b & """ --app=""" & splash & """ --user-data-dir=""" & profile & """ --start-maximized --no-first-run --no-default-browser-check", 1, False
+::v WScript.Quit
+::v End If
+::v Next
+::v sh.Run url, 1, False
+BAT;
+$zip->addFromString('start-you2biz.bat', str_replace("\n", "\r\n", str_replace("\r\n", "\n", $launcher)) . "\r\n");
 $zip->close();
 
 // ---- Download, then clean up ----

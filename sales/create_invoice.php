@@ -1625,7 +1625,7 @@ if($(this).val()=="instant"){
             row.find(".variant-choice-list").empty();
             row.removeData("has-variants");
             row.removeData("is-stock-product");
-            row.find(".stock").val("");
+            row.find(".stock").val("").removeAttr("title");
             row.find(".price").val("");
             row.find(".qty").val(1);
             row.find(".line_total").val("");
@@ -1654,7 +1654,9 @@ if($(this).val()=="instant"){
         if(res.success && String(row.find(".product").val() || "") === String(product_id)){
 
             row.find(".stock")
-                .val(res.product.is_stock_product ? res.product.available_stock : "Unlimited");
+                .val(res.product.is_stock_product ? res.product.available_stock : "Unlimited")
+                // Mouse on Stock: the Purchase Price of the product.
+                .attr("title", "Purchase Price: BDT " + (parseFloat(res.product.purchase_price) || 0).toFixed(2));
 
             let variant = row.find(".product-variant");
             variant.html("");

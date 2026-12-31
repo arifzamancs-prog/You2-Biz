@@ -199,6 +199,14 @@ if (
 <?php $navbar_license = $GLOBALS['you2biz_license_state'] ?? null; if (is_array($navbar_license) && !empty($navbar_license['ok']) && (int)$navbar_license['days_left'] <= 15) { ?>
 <div class="alert alert-warning text-center mb-0 py-1 rounded-0" role="status"><i class="fas fa-key mr-1"></i>The license ends on <strong><?= htmlspecialchars(date('d-m-Y', strtotime($navbar_license['expiry']))); ?></strong> (<?= (int)$navbar_license['days_left']; ?> day<?= (int)$navbar_license['days_left'] === 1 ? '' : 's'; ?> left). Get a new key: Admin → License.</div>
 <?php } ?>
+<?php // Admin → Login as a staff member (staff_login_helper.php): back to the admin with one click. ?>
+<?php if(!empty($_SESSION['staff_login']) && !empty($_SESSION['staff_login_backup'])){ ?>
+<div class="admin-access-banner staff-login-banner" role="status">
+    <i class="fas fa-user-tie mr-2"></i>Admin access: you are working as staff <strong><?= htmlspecialchars((string)$_SESSION['staff_login']['name']); ?></strong>.
+    <a href="<?= htmlspecialchars(app_path('user_management/end_staff_login.php')); ?>" class="btn btn-sm btn-dark ml-2"><i class="fas fa-sign-out-alt mr-1"></i>Return to Admin</a>
+</div>
+<style>.staff-login-banner{position:fixed;left:0;right:0;bottom:0;z-index:1060;background:#17a2b8;color:#fff;font-size:.9rem;padding:6px 12px;text-align:center;box-shadow:0 -2px 8px rgba(0,0,0,.15)}body{padding-bottom:46px}@media print{.staff-login-banner{display:none}}</style>
+<?php } ?>
 <?php // Live Support shows its own bar (assets/js/live_support.js) instead of this one. ?>
 <?php if(!empty($_SESSION['admin_access']) && !empty($_SESSION['super_admin_backup']) && empty($_SESSION['admin_access']['live_support'])){ ?>
 <div class="admin-access-banner" role="status">

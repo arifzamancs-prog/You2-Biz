@@ -7,6 +7,7 @@ require_once '../includes/customer_portal_helper.php';
 require_once '../includes/staff_helper.php';
 require_once '../includes/branch_helper.php';
 require_once '../includes/project_package_helper.php';
+require_once '../includes/staff_login_helper.php';
 
 require_admin_user();
 ensure_manager_access_columns($conn);
@@ -1024,6 +1025,8 @@ require_once '../includes/sidebar.php';
                                 <td><?= htmlspecialchars(app_datetime($row['last_login'] ?? null)); ?></td>
                                 <td><?= htmlspecialchars(app_datetime($row['created_at'])); ?></td>
                                 <td>
+                                    <?php // Admin: one-click login as this staff member (no password). ?>
+                                    <?= staff_login_button_html((int)$row['id'], (string)$row['name'], $row['status'] === 'active'); ?>
                                     <a
                                         href="index.php?edit=<?= $row['id']; ?>"
                                         class="btn btn-sm btn-info" title="Edit Access" aria-label="Edit Access">

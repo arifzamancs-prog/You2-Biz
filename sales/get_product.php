@@ -38,6 +38,9 @@ if($product){
         ? (float)$product['available_stock']
         : null;
     $product['variants'] = product_variant_names($conn, $product_id, $user_id);
+    // Purchase Price: shown when the mouse is on the line's Stock box.
+    $cost_row = mysqli_fetch_row(mysqli_query($conn, 'SELECT purchase_price FROM products WHERE id=' . (int)$product_id . ' AND user_id=' . (int)$user_id . ' LIMIT 1'));
+    $product['purchase_price'] = round((float)($cost_row[0] ?? 0), 2);
     // Sell at Zero Stock (Super Admin setting): the line may go beyond the stock, and the stock
     // shown includes what was already sold without stock (below zero).
     $product['negative_stock_allowed'] = $product['is_stock_product'] && negative_stock_product_allowed($conn, $user_id, $product_id);

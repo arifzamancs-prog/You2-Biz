@@ -9,6 +9,9 @@
  */
 
 require_once __DIR__ . '/product_purchase_details_helper.php';
+// The company type check: loaded here, so a page that asks before loading it (Edit Product) still
+// gets the right answer (the answer is kept for the request).
+if (!function_exists('project_package_company_type')) require_once __DIR__ . '/project_package_helper.php';
 
 function product_location_enabled($conn, $user_id)
 {

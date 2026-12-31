@@ -108,7 +108,8 @@ function refresh_current_manager_permissions($conn)
     mysqli_stmt_bind_param($stmt, 'i', $login_user_id);
     mysqli_stmt_execute($stmt);
     $manager = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
-    if(!$manager || ($manager['status'] ?? '') !== 'active'){
+    // An inactive login is signed out, except one the admin opened (Login as staff: staff_login_helper.php).
+    if(!$manager || (($manager['status'] ?? '') !== 'active' && empty($_SESSION['staff_login']))){
         session_unset(); session_destroy(); header('Location: ' . app_path('login.php')); exit;
     }
 

@@ -724,6 +724,8 @@ $chart_this_year = (int)$chart_today->format('Y');
 $chart_year_from = ($chart_this_year - 4) . '-01-01';
 $chart_series = [
     'sales' => ['label' => 'Sales', 'color' => '#28a745'],
+    // Receive = what was received of those sales: each invoice's total − its due (sale 100, due 10 → 90).
+    'receive' => ['label' => 'Receive', 'color' => '#20c997'],
     'purchase' => ['label' => 'Purchase', 'color' => '#ffc107'],
     'expense' => ['label' => 'Expense', 'color' => '#dc3545'],
     // Profit = Sales − (Purchase + Expense) of each bar (worked out below, not read from a table).
@@ -762,9 +764,12 @@ if ($dashboard_travel_plane && function_exists('travel_sales_by_period')) {
 }
 
 if ($dashboard_uses_sales_invoices && !$dashboard_travel_plane) {
+    // The same invoices as Sales (no returns), less what is still due on them.
+    $chart_sources['receive'] = ["SELECT {period} AS period, COALESCE(SUM(total_amount - due_amount),0) AS total FROM invoices WHERE user_id=? {$invoice_scope} AND accounting_status='posted'{$sale_only_sql} AND invoice_date >= ? GROUP BY period", 'invoice_date'];
     $chart_sources['customer_due'] = ["SELECT {period} AS period, COALESCE(SUM(due_amount),0) AS total FROM invoices WHERE user_id=? {$invoice_scope} AND accounting_status='posted' AND invoice_date >= ? GROUP BY period", 'invoice_date'];
 } else {
-    unset($chart_series['customer_due']);
+    // Only sales invoices have a due, so Receive is shown with them only.
+    unset($chart_series['customer_due'], $chart_series['receive']);
 }
 
 // Sales by Staff (AJAX): sales per staff between two dates, for the selected branch (or all).

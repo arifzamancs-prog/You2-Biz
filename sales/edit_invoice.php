@@ -1235,7 +1235,9 @@ function loadProduct(row, keepPrice){
             if(res.success && String(row.find(".product").val() || "") === String(product_id) && (row.find('.product-variant').val() || '') === variant_name){
 
                 row.find(".stock")
-                   .val(res.product.is_stock_product ? res.product.available_stock : "Unlimited");
+                   .val(res.product.is_stock_product ? res.product.available_stock : "Unlimited")
+                   // Mouse on Stock: the Purchase Price of the product.
+                   .attr("title", "Purchase Price: BDT " + (parseFloat(res.product.purchase_price) || 0).toFixed(2));
 
                 const variants=res.product.variants || [];
                 row.data("has-variants", variants.length > 0);
