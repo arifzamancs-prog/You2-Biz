@@ -1020,7 +1020,7 @@ body{
     background:#eef1f5;
     color:#1f2933;
     font-family:Arial, Helvetica, sans-serif;
-    font-size:13px;
+    font-size:15px;
     line-height:1.45;
 }
 
@@ -1181,7 +1181,7 @@ body{
 
 .panel-title{
     color:#111827;
-    font-size:12px;
+    font-size:14px;
     font-weight:bold;
     letter-spacing:.5px;
     margin-bottom:10px;
@@ -1244,7 +1244,7 @@ table{
 th{
     background:none;
     color:#111827;
-    font-size:12px;
+    font-size:14px;
     font-weight:normal;
     letter-spacing:.3px;
     padding:9px 8px;
