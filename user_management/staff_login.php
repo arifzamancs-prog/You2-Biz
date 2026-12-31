@@ -27,6 +27,19 @@ if (!$manager) {
     header('Location: ' . $back . '?error=' . urlencode('Staff login not found.'));
     exit;
 }
+// The company admin's own login must give the staff password; Super Admin does not.
+$pass_ok = !staff_login_needs_password() || password_verify((string)($_POST['staff_password'] ?? ''), (string)($manager['password'] ?? ''));
+// The password box checks first (check_only), so a wrong password is shown right in the box.
+if (!empty($_POST['check_only'])) {
+    header('Content-Type: application/json');
+    echo json_encode(['ok' => $pass_ok, 'message' => $pass_ok ? '' : 'Wrong password.']);
+    exit;
+}
+if (!$pass_ok) {
+    $wrong_back = strpos((string)parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''), PHP_URL_PATH), '/staff/index.php') !== false ? app_path('staff/index.php') : $back;
+    header('Location: ' . $wrong_back . '?error=' . urlencode('Wrong password for ' . $manager['name'] . '.'));
+    exit;
+}
 $company = mysqli_fetch_assoc(mysqli_query($conn, "SELECT * FROM users WHERE id={$company_id} LIMIT 1")) ?: [];
 
 // Keep the admin session (with a Super Admin backup inside it, if any), start a clean staff session.

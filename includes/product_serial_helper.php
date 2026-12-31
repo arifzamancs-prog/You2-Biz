@@ -239,7 +239,9 @@ function product_serial_add($conn, $user_id, $product_id, $variant_name, array $
     }
 }
 
-// Opening / purchase: one serial per piece. $groups = [variant => [serials]], $quantities = [variant => qty].
+// Opening / purchase: at most one serial per piece. Serials are optional: fewer (or none) may be
+// entered and the rest is stocked without a serial (user, 2026-12-31); more than the quantity is refused.
+// $groups = [variant => [serials]], $quantities = [variant => qty].
 function product_serial_check_counts(array $groups, array $quantities, $label)
 {
     foreach ($groups as $variant => $serials) {
@@ -249,8 +251,8 @@ function product_serial_check_counts(array $groups, array $quantities, $label)
     }
     foreach ($quantities as $variant => $qty) {
         $count = count($groups[$variant] ?? []);
-        if ($count !== (int)$qty) {
-            throw new RuntimeException($label . ($variant !== '' ? ' (' . $variant . ')' : '') . ': enter ' . (int)$qty . ' serial' . ((int)$qty === 1 ? '' : 's') . ' (one per piece); ' . $count . ' entered.');
+        if ($count > (int)$qty) {
+            throw new RuntimeException($label . ($variant !== '' ? ' (' . $variant . ')' : '') . ': ' . $count . ' serials entered but quantity is ' . (int)$qty . '. Remove the extra serials or raise the quantity.');
         }
     }
 }
@@ -518,7 +520,7 @@ function product_serial_box_script()
     hidden.value = values.join('\n');
     var count = box.querySelector('.ps-count'), need = box.dataset.need === undefined || box.dataset.need === '' ? null : parseInt(box.dataset.need, 10);
     count.textContent = values.length + (need === null ? '' : ' / ' + need) + ' serial';
-    count.classList.toggle('bad', need !== null && values.length !== need);
+    count.classList.toggle('bad', need !== null && values.length > need);
     box.dispatchEvent(new CustomEvent('ps:change', {bubbles: true}));
   }
   function add(box, value){
@@ -555,8 +557,8 @@ function product_serial_box_script()
   };
   window.psBoxSetNeed = function(box, need){ box.dataset.need = need === null ? '' : String(need); if (box.querySelector('.ps-hidden')) sync(box); };
   window.psBoxClear = function(box){ box.querySelectorAll('.ps-tag').forEach(function(t){ t.remove(); }); if (box.querySelector('.ps-hidden')) sync(box); };
-  // Before a form is sent: a serial still typed in a box is added, and every visible box
-  // must hold exactly as many serials as its quantity (checked here so nothing typed is lost).
+  // Before a form is sent: a serial still typed in a box is added. Serials are optional (fewer or
+  // none is fine); a box may not hold more serials than its quantity.
   document.addEventListener('submit', function(e){
     var form = e.target, bad = null;
     form.querySelectorAll('.ps-box[data-ready]').forEach(function(box){
@@ -564,11 +566,11 @@ function product_serial_box_script()
       if (input && input.value.trim() !== '') { if (add(box, input.value)) input.value = ''; }
       if (box.offsetParent === null || box.dataset.optional === '1') return;
       var need = box.dataset.need === undefined || box.dataset.need === '' ? null : parseInt(box.dataset.need, 10);
-      if (need !== null && list(box).length !== need && !bad) bad = {box: box, need: need, have: list(box).length};
+      if (need !== null && list(box).length > need && !bad) bad = {box: box, need: need, have: list(box).length};
     });
     if (bad) {
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      bad.box.querySelector('.ps-msg').textContent = 'Enter ' + bad.need + ' serial' + (bad.need === 1 ? '' : 's') + ' (one per piece); ' + bad.have + ' entered.';
+      bad.box.querySelector('.ps-msg').textContent = bad.have + ' serials entered but quantity is ' + bad.need + '. Remove the extra serials.';
       bad.box.scrollIntoView({behavior: 'smooth', block: 'center'});
       var input = bad.box.querySelector('.ps-input'); if (input) input.focus();
     }
