@@ -11,7 +11,15 @@ function fifo_inventory_is_enabled()
 
 function fifo_inventory_item_branch($conn, $user_id, $item_id)
 {
-    $stmt = mysqli_prepare($conn, 'SELECT i.branch_id FROM invoice_items ii INNER JOIN invoices i ON i.id=ii.invoice_id WHERE ii.id=? AND i.user_id=? LIMIT 1');
+    // Sale with Any Branch at zero stock: a line sold straight from another branch (source_direct)
+    // takes its stock there.
+    static $has_direct = null;
+    if ($has_direct === null) {
+        $column = mysqli_query($conn, "SHOW COLUMNS FROM invoice_items LIKE 'source_direct'");
+        $has_direct = $column && mysqli_num_rows($column) > 0;
+    }
+    $branch_sql = $has_direct ? 'CASE WHEN ii.source_direct=1 AND ii.source_branch_id>0 THEN ii.source_branch_id ELSE i.branch_id END' : 'i.branch_id';
+    $stmt = mysqli_prepare($conn, 'SELECT ' . $branch_sql . ' AS branch_id FROM invoice_items ii INNER JOIN invoices i ON i.id=ii.invoice_id WHERE ii.id=? AND i.user_id=? LIMIT 1');
     mysqli_stmt_bind_param($stmt, 'ii', $item_id, $user_id);
     mysqli_stmt_execute($stmt);
     $id = (int)(mysqli_fetch_assoc(mysqli_stmt_get_result($stmt))['branch_id'] ?? 0);

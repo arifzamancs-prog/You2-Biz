@@ -6,6 +6,9 @@
  * that stock to the invoice's branch as a received Product Send (a record at both branches),
  * then it is sold as usual. Editing the invoice brings more or sends back what is no longer
  * sold, each time with a new record; deleting it sends everything back.
+ * Sell at Zero Stock on (Super Admin): a branch with 0 or below-zero stock can be chosen too. A
+ * line that branch cannot fill is sold straight from it (invoice_items.source_direct = 1): its
+ * stock goes out there (below zero for what it does not have), with no Product Send.
  */
 
 require_once __DIR__ . '/fifo_inventory_helper.php';
@@ -21,6 +24,11 @@ function sale_any_branch_schema($conn)
     $result = mysqli_query($conn, "SHOW COLUMNS FROM invoice_items LIKE 'source_branch_id'");
     if ($result && mysqli_num_rows($result) === 0) {
         mysqli_query($conn, "ALTER TABLE invoice_items ADD COLUMN source_branch_id INT NOT NULL DEFAULT 0");
+    }
+    // 1: the line is sold straight from source_branch_id (Sell at Zero Stock), nothing was moved.
+    $result = mysqli_query($conn, "SHOW COLUMNS FROM invoice_items LIKE 'source_direct'");
+    if ($result && mysqli_num_rows($result) === 0) {
+        mysqli_query($conn, "ALTER TABLE invoice_items ADD COLUMN source_direct TINYINT(1) NOT NULL DEFAULT 0");
     }
 }
 
@@ -80,12 +88,33 @@ function sale_any_branch_saved_map($conn, $invoice_id)
 {
     sale_any_branch_schema($conn);
     $map = [];
-    $result = mysqli_query($conn, 'SELECT product_id, variant_name, quantity, source_branch_id FROM invoice_items WHERE invoice_id=' . (int)$invoice_id . ' AND source_branch_id>0 AND quantity>0');
+    $result = mysqli_query($conn, 'SELECT product_id, variant_name, quantity, source_branch_id FROM invoice_items WHERE invoice_id=' . (int)$invoice_id . ' AND source_branch_id>0 AND quantity>0 AND source_direct=0');
     while ($result && ($row = mysqli_fetch_assoc($result))) {
         $map_key = (int)$row['source_branch_id'] . '|' . (int)$row['product_id'] . '|' . trim((string)($row['variant_name'] ?? ''));
         $map[$map_key] = ($map[$map_key] ?? 0) + (float)$row['quantity'];
     }
     return $map;
+}
+
+// Sell at Zero Stock: the lines (map keys) their branch cannot fill (with what this invoice
+// brought from it before, $old_map) are taken out of $map, to be sold straight from that branch.
+function sale_any_branch_split_direct($conn, $user_id, array &$map, array $old_map = [])
+{
+    require_once __DIR__ . '/negative_stock_helper.php';
+    $direct = [];
+    foreach ($map as $map_key => $qty) {
+        [$source, $product_id, $variant] = explode('|', $map_key, 3);
+        if (!negative_stock_product_allowed($conn, (int)$user_id, (int)$product_id)) continue;
+        $available = 0.0;
+        foreach (sale_any_branch_stock($conn, $user_id, (int)$product_id, $variant) as $branch) {
+            if ($branch['id'] === (int)$source) $available = (float)$branch['stock'];
+        }
+        if ($available + (float)($old_map[$map_key] ?? 0) + 0.0001 < (float)$qty) {
+            $direct[] = $map_key;
+            unset($map[$map_key]);
+        }
+    }
+    return $direct;
 }
 
 // Brings / sends back the difference between the old and the new lines (old: what is at the
@@ -104,11 +133,13 @@ function sale_any_branch_apply($conn, $user_id, $invoice_branch, array $old_map,
 }
 
 // Saves each line's source branch (lines are in the order they were inserted).
-function sale_any_branch_mark_item($conn, $invoice_item_id, $source_branch, $own_branch)
+// $direct_keys: the lines sold straight from their branch (sale_any_branch_split_direct).
+function sale_any_branch_mark_item($conn, $invoice_item_id, $source_branch, $own_branch, array $direct_keys = [], $product_id = 0, $variant_name = '')
 {
     $source_branch = (int)$source_branch;
     if ($source_branch <= 0 || $source_branch === (int)$own_branch) return;
-    mysqli_query($conn, 'UPDATE invoice_items SET source_branch_id=' . $source_branch . ' WHERE id=' . (int)$invoice_item_id);
+    $direct = in_array($source_branch . '|' . (int)$product_id . '|' . trim((string)$variant_name), $direct_keys, true) ? 1 : 0;
+    mysqli_query($conn, 'UPDATE invoice_items SET source_branch_id=' . $source_branch . ', source_direct=' . $direct . ' WHERE id=' . (int)$invoice_item_id);
 }
 
 // The branches and how many of the product (variant) each can sell now.
@@ -119,6 +150,8 @@ function sale_any_branch_stock($conn, $user_id, $product_id, $variant_name = '')
     $variant_sql = mysqli_real_escape_string($conn, trim((string)$variant_name));
     $variant_filter = trim((string)$variant_name) !== '' ? " AND variant_name='{$variant_sql}'" : '';
     $item_filter = trim((string)$variant_name) !== '' ? " AND COALESCE(ii.variant_name,'')='{$variant_sql}'" : '';
+    require_once __DIR__ . '/negative_stock_helper.php';
+    $negative_ok = negative_stock_product_allowed($conn, $user_id, $product_id);
     $rows = [];
     $result = mysqli_query($conn, "SELECT b.id, b.branch_name, b.branch_code, b.is_head_office,
             (SELECT COALESCE(SUM(remaining_quantity),0) FROM stock_batches WHERE user_id={$user_id} AND branch_id=b.id AND product_id={$product_id}{$variant_filter}) AS on_hand,
@@ -131,6 +164,10 @@ function sale_any_branch_stock($conn, $user_id, $product_id, $variant_name = '')
             'id' => (int)$row['id'],
             'name' => ((int)$row['is_head_office'] === 1 ? 'Head Office' : (string)$row['branch_name']) . (trim((string)$row['branch_code']) !== '' ? ' [' . $row['branch_code'] . ']' : ''),
             'available' => max(0, (float)$row['on_hand'] - (float)$row['reserved']),
+            // The stock there now, as it is (0 or below zero too): shown to an admin.
+            'stock' => round((float)$row['on_hand'] - (float)$row['reserved'], 4),
+            // Sell at Zero Stock for this product: it can be sold from here at 0 / below zero too.
+            'negative_ok' => $negative_ok,
         ];
     }
     return $rows;
@@ -142,11 +179,19 @@ function sale_any_branch_script($table_selector, $own_branch_id)
 {
     $table = json_encode((string)$table_selector);
     $own = (int)$own_branch_id;
+    // An admin sees every branch with its stock now, also at 0 or below zero (those it cannot
+    // bring from are shown, not chosen); others see the branches that have some.
+    $show_all = function_exists('is_admin_user') && is_admin_user() ? 'true' : 'false';
     return <<<HTML
 <style>
 .any-branch-list{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
 .any-branch-choice{display:inline-flex;align-items:center;gap:5px;margin:0;padding:2px 7px;border:1px solid #ced4da;border-radius:4px;background:#fff;cursor:pointer;font-weight:400;font-size:.82rem}
 .any-branch-choice.is-empty{opacity:.55}
+.any-branch-choice.is-negative span{color:#dc3545}
+.any-branch-choice.is-locked{cursor:default}
+.any-branch-list.is-picked .any-branch-choice:not(.is-picked){display:none}
+.any-branch-more{display:none;align-self:center;font-size:.78rem;cursor:pointer;color:#0d6efd;text-decoration:underline;margin-left:2px}
+.any-branch-list.is-picked .any-branch-more{display:inline}
 .any-branch-choice input{margin:0;accent-color:#0d6efd}
 .any-branch-choice input:checked+span{font-weight:700;color:#0d6efd}
 </style>
@@ -154,6 +199,7 @@ function sale_any_branch_script($table_selector, $own_branch_id)
 (function(){
     const tableSelector = {$table};
     const ownBranch = {$own};
+    const showAll = {$show_all};
     let sequence = 0;
     function sourceInput(row){
         let input = row.find("input.any-branch-source");
@@ -184,17 +230,26 @@ function sale_any_branch_script($table_selector, $own_branch_id)
             const chosen = parseInt(input.val(), 10) || ownBranch;
             const group = "any_branch_" + (++sequence);
             (Array.isArray(list) ? list : []).forEach(function(branch){
-                if(branch.id !== ownBranch && branch.id !== chosen && branch.available <= 0) return;
-                const label = $("<label>").addClass("any-branch-choice").toggleClass("is-empty", branch.available <= 0).attr("title", branch.id === ownBranch ? "This invoice's branch" : "Brought from this branch (a Product Send record is made)");
-                const radio = $("<input>", {type: "radio", name: group, value: branch.id}).prop("checked", branch.id === chosen);
+                if(!showAll && branch.id !== ownBranch && branch.id !== chosen && branch.available <= 0) return;
+                const shown = showAll && typeof branch.stock === "number" ? branch.stock : branch.available;
+                // Admin: a branch with nothing to bring is shown only (its radio cannot be ticked).
+                const locked = showAll && branch.id !== ownBranch && branch.id !== chosen && branch.available <= 0 && !branch.negative_ok;
+                const label = $("<label>").addClass("any-branch-choice").toggleClass("is-empty", shown <= 0).toggleClass("is-negative", shown < 0).toggleClass("is-locked", locked)
+                    .attr("title", branch.id === ownBranch ? "This invoice's branch" : (locked ? "No stock to bring from this branch" : (branch.available <= 0 ? "Sold from this branch at zero stock (its stock goes below zero)" : "Brought from this branch (a Product Send record is made)")));
+                const radio = $("<input>", {type: "radio", name: group, value: branch.id}).prop("checked", branch.id === chosen).prop("disabled", locked);
                 radio.on("change", function(){
                     input.val(branch.id === ownBranch ? "" : String(branch.id));
-                    row.find(".stock").val(branch.available);
+                    row.find(".stock").val(shown);
+                    // One branch picked: the others are hidden (Change branch shows them again).
+                    box.find(".any-branch-choice").removeClass("is-picked");
+                    label.addClass("is-picked");
+                    box.addClass("is-picked");
                 });
-                label.append(radio).append($("<span>").text(branch.name + " [" + branch.available + "]"));
+                label.append(radio).append($("<span>").text(branch.name + " [" + shown + "]"));
                 box.append(label);
-                if(branch.id === chosen && chosen !== ownBranch) row.find(".stock").val(branch.available);
+                if(branch.id === chosen && chosen !== ownBranch) row.find(".stock").val(shown);
             });
+            $("<span>").addClass("any-branch-more").text("Change branch").on("click", function(){ box.removeClass("is-picked"); }).appendTo(box);
         }, "json");
     }
     $(document).on("change", tableSelector + " select.product", function(){

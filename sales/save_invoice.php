@@ -666,7 +666,10 @@ try{
     $any_branch_sources = [];
     if(!$exchange_return && sale_any_branch_enabled($conn, (int)$user_id)){
         $any_branch_sources = (array)($_POST['source_branch_id'] ?? []);
-        sale_any_branch_apply($conn, (int)$user_id, (int)$branch_id, [], sale_any_branch_line_map($product_ids, $qtys, $variant_names, $any_branch_sources, (int)$branch_id), $invoice_no);
+        $any_branch_map = sale_any_branch_line_map($product_ids, $qtys, $variant_names, $any_branch_sources, (int)$branch_id);
+        // Sell at Zero Stock: lines their branch cannot fill are sold straight from it (not moved).
+        $any_branch_direct = sale_any_branch_split_direct($conn, (int)$user_id, $any_branch_map);
+        sale_any_branch_apply($conn, (int)$user_id, (int)$branch_id, [], $any_branch_map, $invoice_no);
     }
     // Create Invoice(DO): the lines must be the DOs' products and quantities; their stock comes here first.
     if($do_purchase_ids && !$exchange_return){
@@ -973,7 +976,7 @@ foreach($product_ids as $key => $product_id){
     }
 
     $invoice_item_id = mysqli_insert_id($conn);
-    if($any_branch_sources && $qty > 0) sale_any_branch_mark_item($conn, $invoice_item_id, $any_branch_sources[$key] ?? 0, (int)$branch_id);
+    if($any_branch_sources && $qty > 0) sale_any_branch_mark_item($conn, $invoice_item_id, $any_branch_sources[$key] ?? 0, (int)$branch_id, $any_branch_direct ?? [], $product_id, $variant_name);
 
     // Warranty and serial of this sold line (Inventory & Sales).
     if($invoice_warranty_enabled){
