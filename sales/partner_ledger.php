@@ -114,13 +114,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pay')
         try {
             $payment_ids = [];
             $txn_no = partner_shop_pay($conn, $user_id, $branch_id, $partner, $_POST['amount'] ?? 0, (int)($_POST['wallet_id'] ?? 0), $_POST['note'] ?? '', $payment_ids);
+            // A discount the partner gave on this payment: off what you owe, no cash (same payment no).
+            $pay_discount = round(max(0, (float)($_POST['discount'] ?? 0)), 2);
+            if ($pay_discount > 0) {
+                partner_shop_discount_add($conn, $user_id, $branch_id, $partner, 'received', $pay_discount, $txn_no, $_POST['note'] ?? '');
+            }
             mysqli_commit($conn);
             if (!empty($_POST['print_voucher']) && $payment_ids) {
                 // Save & Print: one voucher for the whole payment (it may cover several purchases).
                 header('Location: ' . app_path('suppliers/print_payment_voucher.php') . '?id=' . $payment_ids[0] . '&lines=' . implode(',', $payment_ids));
                 exit;
             }
-            $_SESSION['partner_success'] = 'Payment saved (' . $txn_no . ').';
+            $_SESSION['partner_success'] = 'Payment saved (' . $txn_no . ')' . ($pay_discount > 0 ? ' with a discount of BDT ' . number_format($pay_discount, 2) : '') . '.';
             header('Location: partner_ledger.php?id=' . $partner_id);
             exit;
         } catch (Throwable $e) {
@@ -131,7 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'pay')
 }
 
 // Settle: what you owe and what they owe, cleared against each other (no wallet money moves).
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['settle', 'settle_undo', 'receipt_delete', 'opening_edit', 'opening_delete', 'payline_edit', 'payline_delete'], true)) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['settle', 'settle_undo', 'discount_undo', 'receipt_delete', 'opening_edit', 'opening_delete', 'payline_edit', 'payline_delete'], true)) {
     if (!$can_pay) {
         $message = 'Change this partner\'s records from its own branch.';
     } else {
@@ -140,6 +145,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             if ($_POST['action'] === 'receipt_delete') {
                 // The whole receipt goes: its dues come back and the wallet goes down.
                 $receipt = trim((string)($_POST['receipt_no'] ?? ''));
+                // Its discount goes with it.
+                partner_shop_discount_undo_by_ref($conn, $user_id, $partner, $receipt, 'given');
                 $deleted = partner_shop_receipt_delete($conn, $user_id, $partner, $receipt);
                 $_SESSION['partner_success'] = 'Receipt ' . $receipt . ' (BDT ' . number_format($deleted['amount'], 2) . ') deleted: the due is back and the wallet went down.';
             } elseif ($_POST['action'] === 'payline_delete' || $_POST['action'] === 'payline_edit') {
@@ -154,6 +161,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array($_POST['action'] ?? '', ['
             } elseif ($_POST['action'] === 'opening_delete') {
                 partner_shop_opening_due_change($conn, $user_id, $partner, (int)($_POST['opening_id'] ?? 0));
                 $_SESSION['partner_success'] = 'Opening due deleted.';
+            } elseif ($_POST['action'] === 'discount_undo') {
+                $undone = partner_shop_discount_undo($conn, $user_id, $partner, (int)($_POST['discount_id'] ?? 0));
+                $_SESSION['partner_success'] = 'Discount ' . $undone['discount_no'] . ' undone: BDT ' . number_format((float)$undone['amount'], 2) . ' is due again.';
             } elseif ($_POST['action'] === 'settle') {
                 $settle_no = partner_shop_settle($conn, $user_id, $branch_id, $partner, $_POST['amount'] ?? 0, $_POST['note'] ?? '');
                 $_SESSION['partner_success'] = 'Settled (' . $settle_no . '): both dues went down by BDT ' . number_format(round((float)($_POST['amount'] ?? 0), 2), 2) . '. No wallet money moved.';
@@ -238,13 +248,18 @@ $receipt_info = [];
 $result = mysqli_query($conn, "SELECT cp.receipt_no, SUM(cp.amount) AS amount,
         (SELECT t.wallet_id FROM transactions t WHERE t.user_id=cp.user_id AND t.transaction_type='receive_payment' AND (t.txn_no=cp.receipt_no OR t.txn_no LIKE CONCAT(cp.receipt_no, '-%')) ORDER BY t.id LIMIT 1) AS wallet_id
     FROM customer_payments cp WHERE cp.user_id={$user_id} AND cp.customer_id=" . (int)$partner['customer_id'] . " AND COALESCE(cp.receipt_no, '')<>'' GROUP BY cp.receipt_no");
-while ($result && ($info = mysqli_fetch_assoc($result))) $receipt_info[$info['receipt_no']] = ['amount' => round((float)$info['amount'], 2), 'wallet_id' => (int)$info['wallet_id']];
+while ($result && ($info = mysqli_fetch_assoc($result))) $receipt_info[$info['receipt_no']] = ['amount' => round((float)$info['amount'], 2), 'wallet_id' => (int)$info['wallet_id'], 'discount' => 0.0];
+// The discount that came with each receipt (Edit shows it and may change it).
+if (partner_shop_discount_table_exists($conn)) {
+    $result = mysqli_query($conn, "SELECT ref_no, SUM(amount) AS amount FROM partner_discounts WHERE user_id={$user_id} AND partner_id={$partner_id} AND direction='given' AND ref_no<>'' GROUP BY ref_no");
+    while ($result && ($info = mysqli_fetch_assoc($result))) if (isset($receipt_info[$info['ref_no']])) $receipt_info[$info['ref_no']]['discount'] = round((float)$info['amount'], 2);
+}
 
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
 
-$type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 'Received' => 'success', 'Opening Due' => 'secondary', 'Opening Advance' => 'success', 'Advance Refund' => 'info', 'Settled' => 'dark'];
+$type_badges = ['Brought' => 'warning', 'Paid' => 'info', 'Given' => 'primary', 'Received' => 'success', 'Opening Due' => 'secondary', 'Opening Advance' => 'success', 'Advance Refund' => 'info', 'Settled' => 'dark', 'Discount Given' => 'danger', 'Discount Received' => 'success'];
 ?>
 
 <style>
@@ -349,12 +364,12 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
         <div class="row">
             <div class="col-md-4 mb-2"><div class="partner-stat">
                 <small>Brought from them</small><strong><?= number_format($balance['brought'], 2); ?></strong>
-                <small>Paid to them: <?= number_format($balance['paid'], 2); ?><?= $balance['settled'] > 0 ? ' · Settled: ' . number_format($balance['settled'], 2) : ''; ?></small>
+                <small>Paid to them: <?= number_format($balance['paid'], 2); ?><?= $balance['settled'] > 0 ? ' · Settled: ' . number_format($balance['settled'], 2) : ''; ?><?= $balance['discount_received'] > 0 ? ' · Discount: ' . number_format($balance['discount_received'], 2) : ''; ?></small>
                 <small class="text-danger font-weight-bold">You owe: <?= number_format($balance['we_owe'], 2); ?></small>
             </div></div>
             <div class="col-md-4 mb-2"><div class="partner-stat">
                 <small>Given to them</small><strong><?= number_format($balance['given'], 2); ?></strong>
-                <small>Received from them: <?= number_format($balance['received'], 2); ?><?= $balance['settled'] > 0 ? ' · Settled: ' . number_format($balance['settled'], 2) : ''; ?></small>
+                <small>Received from them: <?= number_format($balance['received'], 2); ?><?= $balance['settled'] > 0 ? ' · Settled: ' . number_format($balance['settled'], 2) : ''; ?><?= $balance['discount_given'] > 0 ? ' · Discount: ' . number_format($balance['discount_given'], 2) : ''; ?></small>
                 <small class="text-success font-weight-bold">They owe: <?= number_format($balance['they_owe'], 2); ?></small>
             </div></div>
             <div class="col-md-4 mb-2"><div class="partner-stat">
@@ -868,8 +883,10 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                 <input type="hidden" name="partner_id" value="<?= (int)$partner_id; ?>">
                 <?php if ($receive_error !== '') { ?><div class="alert alert-danger py-2"><?= htmlspecialchars($receive_error); ?></div><?php } ?>
                 <div class="row">
-                    <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1">Amount</label><input type="number" step="0.01" min="0.01" max="<?= htmlspecialchars(number_format($balance['they_owe'], 2, '.', '')); ?>" name="amount" class="form-control" value="<?= htmlspecialchars(number_format($balance['they_owe'], 2, '.', '')); ?>" required></div></div>
-                    <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1">Receive To Wallet</label>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1">Amount</label><input type="number" step="0.01" min="0.01" max="<?= htmlspecialchars(number_format($balance['they_owe'], 2, '.', '')); ?>" name="amount" class="form-control partner-disc-amount" value="<?= htmlspecialchars(number_format($balance['they_owe'], 2, '.', '')); ?>" required></div></div>
+                    <?php // Discount: taken off what they owe without cash (Amount + Discount clears the due). ?>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1">Discount</label><input type="number" step="0.01" min="0" name="discount" class="form-control partner-disc" data-owe="<?= htmlspecialchars(number_format($balance['they_owe'], 2, '.', '')); ?>" value="0" placeholder="0.00"></div></div>
+                    <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1">Receive To Wallet</label>
                         <select name="receive_wallet_id" class="form-control" required>
                             <option value="">Select wallet</option>
                             <?php foreach ($wallets as $wallet) { ?><option value="<?= (int)$wallet['id']; ?>"><?= htmlspecialchars($wallet['wallet_name']); ?> (<?= number_format((float)$wallet['balance'], 2); ?>)</option><?php } ?>
@@ -879,7 +896,7 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                 </div>
                 <button type="submit" class="btn btn-success btn-sm"><i class="fas fa-check mr-1"></i>Save Payment</button>
                 <button type="submit" name="print_receipt" value="1" class="btn btn-primary btn-sm"><i class="fas fa-print mr-1"></i>Save &amp; Print</button>
-                <small class="text-muted ml-2">Clears what this partner owes you, oldest first.</small>
+                <small class="text-muted ml-2">Clears what this partner owes you, oldest first. A discount is taken off too, without cash (Discount Given).</small>
             </form>
         </div>
         <?php } ?>
@@ -904,8 +921,10 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
             <form method="post" class="border rounded p-3 bg-light" autocomplete="off">
                 <input type="hidden" name="action" value="pay">
                 <div class="row">
-                    <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1">Amount</label><input type="number" step="0.01" min="0.01" max="<?= htmlspecialchars(number_format($balance['we_owe'], 2, '.', '')); ?>" name="amount" class="form-control" value="<?= htmlspecialchars(number_format($balance['we_owe'], 2, '.', '')); ?>" required></div></div>
-                    <div class="col-md-4"><div class="form-group mb-2"><label class="mb-1">Pay From Wallet</label>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1">Amount</label><input type="number" step="0.01" min="0.01" max="<?= htmlspecialchars(number_format($balance['we_owe'], 2, '.', '')); ?>" name="amount" class="form-control partner-disc-amount" value="<?= htmlspecialchars(number_format($balance['we_owe'], 2, '.', '')); ?>" required></div></div>
+                    <?php // Discount the partner gives you: taken off what you owe without cash (Discount Received). ?>
+                    <div class="col-md-2"><div class="form-group mb-2"><label class="mb-1">Discount</label><input type="number" step="0.01" min="0" name="discount" class="form-control partner-disc" data-owe="<?= htmlspecialchars(number_format($balance['we_owe'], 2, '.', '')); ?>" value="0" placeholder="0.00"></div></div>
+                    <div class="col-md-3"><div class="form-group mb-2"><label class="mb-1">Pay From Wallet</label>
                         <select name="wallet_id" class="form-control" required>
                             <option value="">Select wallet</option>
                             <?php foreach ($wallets as $wallet) { ?><option value="<?= (int)$wallet['id']; ?>"><?= htmlspecialchars($wallet['wallet_name']); ?> (<?= number_format((float)$wallet['balance'], 2); ?>)</option><?php } ?>
@@ -915,7 +934,7 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                 </div>
                 <button type="submit" class="btn btn-danger btn-sm"><i class="fas fa-check mr-1"></i>Save Payment</button>
                 <button type="submit" name="print_voucher" value="1" class="btn btn-primary btn-sm"><i class="fas fa-print mr-1"></i>Save &amp; Print</button>
-                <small class="text-muted ml-2">Clears what you owe this partner, oldest first.</small>
+                <small class="text-muted ml-2">Clears what you owe this partner, oldest first. A discount they give is taken off too, without cash (Discount Received).</small>
             </form>
         </div>
         <?php } ?>
@@ -962,6 +981,12 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                                     <input type="hidden" name="settlement_id" value="<?= (int)$row['settlement_id']; ?>">
                                     <button type="submit" class="btn btn-outline-dark btn-sm" title="Undo this settlement">Undo</button>
                                 </form>
+                            <?php } elseif (!empty($row['discount_id']) && $can_pay) { ?>
+                                <form method="post" class="d-inline" onsubmit="return confirm('Undo discount <?= htmlspecialchars($row['ref']); ?>? The amount is due again.');">
+                                    <input type="hidden" name="action" value="discount_undo">
+                                    <input type="hidden" name="discount_id" value="<?= (int)$row['discount_id']; ?>">
+                                    <button type="submit" class="btn btn-outline-danger btn-sm" title="Undo this discount">Undo</button>
+                                </form>
                             <?php } else {
                                 // Edit: invoices and purchases on their own edit pages; receipts and the opening due here.
                                 $receipt_no = (string)($row['receipt_no'] ?? '');
@@ -972,7 +997,7 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                                 if ($can_pay && ($row['edit_url'] ?? '') !== '') { ?>
                                 <a href="<?= htmlspecialchars($row['edit_url']); ?>" class="btn btn-info btn-sm mb-1" title="Edit">Edit</a>
                                 <?php } elseif ($can_pay && $receipt_no !== '' && isset($receipt_info[$receipt_no])) { ?>
-                                <button type="button" class="btn btn-info btn-sm mb-1 partner-receipt-edit" title="Edit this receipt" data-receipt="<?= htmlspecialchars($receipt_no); ?>" data-amount="<?= number_format($receipt_info[$receipt_no]['amount'], 2, '.', ''); ?>" data-wallet="<?= (int)$receipt_info[$receipt_no]['wallet_id']; ?>">Edit</button>
+                                <button type="button" class="btn btn-info btn-sm mb-1 partner-receipt-edit" title="Edit this receipt" data-receipt="<?= htmlspecialchars($receipt_no); ?>" data-amount="<?= number_format($receipt_info[$receipt_no]['amount'], 2, '.', ''); ?>" data-discount="<?= number_format($receipt_info[$receipt_no]['discount'], 2, '.', ''); ?>" data-wallet="<?= (int)$receipt_info[$receipt_no]['wallet_id']; ?>">Edit</button>
                                 <?php } elseif ($can_pay && !empty($row['payline_id'])) { ?>
                                 <button type="button" class="btn btn-info btn-sm mb-1 partner-payline-edit" title="Edit this payment" data-id="<?= (int)$row['payline_id']; ?>" data-amount="<?= number_format(-(float)$row['they_owe'], 2, '.', ''); ?>">Edit</button>
                                 <?php } elseif ($can_pay && !empty($row['opening_id'])) { ?>
@@ -1088,7 +1113,10 @@ window.partnerVariantTiles = function (select, stockOf, hideZero) {
                 <input type="hidden" name="return_to" value="partner">
                 <input type="hidden" name="partner_id" value="<?= (int)$partner_id; ?>">
                 <input type="hidden" name="replace_receipt">
-                <div class="form-group mb-2"><label class="mb-1" for="partner-receipt-amount">Amount</label><input type="number" step="0.01" min="0.01" name="amount" id="partner-receipt-amount" class="form-control" required></div>
+                <div class="form-row">
+                    <div class="form-group col-7 mb-2"><label class="mb-1" for="partner-receipt-amount">Amount</label><input type="number" step="0.01" min="0.01" name="amount" id="partner-receipt-amount" class="form-control" required></div>
+                    <div class="form-group col-5 mb-2"><label class="mb-1" for="partner-receipt-discount">Discount</label><input type="number" step="0.01" min="0" name="discount" id="partner-receipt-discount" class="form-control" placeholder="0.00"></div>
+                </div>
                 <div class="form-group mb-2"><label class="mb-1" for="partner-receipt-wallet">Receive To Wallet</label>
                     <select name="receive_wallet_id" id="partner-receipt-wallet" class="form-control" required>
                         <option value="">Select wallet</option>
@@ -1143,12 +1171,20 @@ $page_script = '<style>#partner-ledger th,#partner-ledger td{width:auto}#partner
     // Edit a receipt: up to what they owe now plus this receipt itself.
     var theyOwe = ' . json_encode(round((float)$balance['they_owe'], 2)) . ';
     $(document).on("click", ".partner-receipt-edit", function () {
-        var modal = $("#partner-receipt-modal"), amount = parseFloat($(this).data("amount")) || 0;
+        var modal = $("#partner-receipt-modal"), amount = parseFloat($(this).data("amount")) || 0, discount = parseFloat($(this).data("discount")) || 0;
         modal.find(".modal-title span").text($(this).data("receipt"));
         modal.find("[name=replace_receipt]").val($(this).data("receipt"));
-        modal.find("[name=amount]").val(amount.toFixed(2)).attr("max", (Math.max(theyOwe, 0) + amount).toFixed(2));
+        modal.find("[name=amount]").val(amount.toFixed(2)).attr("max", (Math.max(theyOwe, 0) + amount + discount).toFixed(2));
+        modal.find("[name=discount]").val(discount > 0 ? discount.toFixed(2) : "");
         modal.find("[name=receive_wallet_id]").val(String($(this).data("wallet") || ""));
         modal.modal("show");
+    });
+    // Discount on Receive / Pay: the amount follows it (what is owed − discount), as the two
+    // together clear the due.
+    $(document).on("input", ".partner-disc", function () {
+        var owe = parseFloat($(this).data("owe")) || 0, disc = Math.max(0, parseFloat(this.value) || 0);
+        if (disc > owe) { disc = owe; this.value = owe.toFixed(2); }
+        $(this).closest("form").find(".partner-disc-amount").val(Math.max(owe - disc, 0).toFixed(2)).attr("max", Math.max(owe - disc, 0).toFixed(2));
     });
     // Edit the opening due: not below what is already received against it.
     $(document).on("click", ".partner-opening-edit", function () {

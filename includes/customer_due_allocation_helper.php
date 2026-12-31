@@ -850,7 +850,7 @@ function customer_invoice_foreign_payment_rows($conn, $user_id, $invoice_id, $lo
         $conn,
         "SELECT id, amount FROM customer_payments
          WHERE user_id=? AND invoice_id=?
-         AND ((COALESCE(receipt_no, '')<>'' AND receipt_no NOT LIKE 'PSET-%') OR note LIKE '%(Previous Due - %')"
+         AND ((COALESCE(receipt_no, '')<>'' AND receipt_no NOT LIKE 'PSET-%' AND receipt_no NOT LIKE 'PDIS-%') OR note LIKE '%(Previous Due - %')"
         . ($lock ? ' FOR UPDATE' : '')
     );
     $user_id = (int)$user_id;

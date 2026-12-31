@@ -55,7 +55,12 @@
         + 'padding:4px 6px 4px 14px;font-size:13px;box-shadow:0 4px 14px rgba(13,110,253,.35);display:flex;align-items:center;gap:8px;max-width:94vw;white-space:nowrap}'
         + '.ls-bar .ls-dot{width:8px;height:8px;border-radius:50%;background:#7CFC9A;box-shadow:0 0 0 3px rgba(124,252,154,.3)}'
         + '.ls-bar .ls-where{overflow:hidden;text-overflow:ellipsis;max-width:40vw;opacity:.95}'
-        + '.ls-ptr{position:fixed;left:0;top:0;z-index:19995;pointer-events:none;transition:transform .2s linear;display:none}'
+        + '.ls-ptr{position:fixed;left:0;top:0;z-index:19995;pointer-events:none;transition:transform .13s linear;display:none}'
+        // The user's pointer (and click rings) drawn on Support's copy of the user's window.
+        + '.ls-vptr{position:absolute;left:0;top:0;z-index:3;pointer-events:none;transition:transform .13s linear;display:none}'
+        + '.ls-vptr svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}'
+        + '.ls-vptr span{position:absolute;left:16px;top:18px;background:#0d6efd;color:#fff;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:9px;white-space:nowrap}'
+        + '.ls-vring{position:absolute;z-index:3;pointer-events:none;width:34px;height:34px;margin:-17px 0 0 -17px;border:3px solid #0d6efd;border-radius:50%;animation:ls-ring .8s ease-out forwards}'
         + '.ls-ptr svg{display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}'
         + '.ls-ptr span{position:absolute;left:16px;top:18px;background:#e8590c;color:#fff;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:9px;white-space:nowrap}'
         + '.ls-ring{position:fixed;z-index:19994;pointer-events:none;width:34px;height:34px;margin:-17px 0 0 -17px;border:3px solid #e8590c;border-radius:50%;animation:ls-ring .8s ease-out forwards}'
@@ -230,7 +235,10 @@
         if (listening) { if (agent) { try { if (sessionStorage.getItem('ls-view-' + S.id) !== '0') viewOpen(); } catch (e) { viewOpen(); } } tick(); return; }
         listening = true;
 
-        document.addEventListener('mousemove', function (e) { mouse = {x: e.clientX, y: e.clientY}; }, {passive: true});
+        document.addEventListener('mousemove', function (e) { mouse = {x: e.clientX, y: e.clientY}; active(); }, {passive: true});
+        // Typing and keys: the other side sees them within a moment (the rounds speed up).
+        document.addEventListener('keydown', function () { active(); }, true);
+        document.addEventListener('input', function () { active(); }, true);
         document.documentElement.addEventListener('mouseleave', function () { mouse = null; });
         document.addEventListener('click', function (e) {
             var s = spot(e.target, e.clientX, e.clientY);
@@ -238,6 +246,9 @@
             s.n = Date.now() * 10 + Math.floor(Math.random() * 10);
             s.at = Date.now();
             clicks.push(s);
+            // The user's click, as Support's copy of this window knows it (element number).
+            if (S.side === 'client' && LV.on) { var lc = lsiSpot(e.target, e.clientX, e.clientY); if (lc) { lc.n = s.n; lc.at = s.at; lclicks.push(lc); } }
+            lastAct = Date.now();
             soon(); // the other side sees the click at once, not at the next round
         }, true);
         document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') soon(); });
@@ -268,12 +279,33 @@
         viewClose();
         [bar, ptr, edge, VIEW.panel].forEach(function (n) { if (n) n.remove(); });
         bar = ptr = edge = null;
-        VIEW.panel = VIEW.frame = null;
+        VIEW.panel = VIEW.frame = VIEW.ptr = null;
         waitTurn();
     }
     // One request at a time; a click or a scroll asks for the next one at once (soon), so the other
     // side sees it within a moment instead of at the next round.
     var busy = false, again = false, scrollTimer = null, tickAt = 0;
+    // Smooth: while either side moves the mouse, types or scrolls, the rounds run fast (about 8 a
+    // second); when both are still they slow down again (no extra load while nobody does anything).
+    var lastAct = 0, otherAct = 0, lastSoon = 0, otherSig = '', lclicks = [];
+    function active() {
+        var now = Date.now();
+        lastAct = now;
+        if (now - lastSoon > 90) { lastSoon = now; soon(); }
+    }
+    function roundGap() {
+        if (document.visibilityState !== 'visible') return 4000;
+        var now = Date.now();
+        return (now - lastAct < 4000 || now - otherAct < 4000) ? 110 : 350;
+    }
+    // An element of this page under a point, by the number Support's copy of it knows (data-lsi).
+    function lsiSpot(target, x, y) {
+        var node = target, id = 0;
+        while (node && node.nodeType === 1 && !(id = LSI.ids.get(node) || 0)) node = node.parentElement;
+        if (!id || LSI.map.get(id) !== node) return null;
+        var r = node.getBoundingClientRect();
+        return {id: id, fx: r.width ? Math.round((x - r.left) / r.width * 1000) / 1000 : 0.5, fy: r.height ? Math.round((y - r.top) / r.height * 1000) / 1000 : 0.5, pg: LSI.pg};
+    }
     // Watchdog: a round or the picture that has not moved for a while is started again, whatever
     // stopped it (a request the browser never finished, a timer the browser dropped …).
     setInterval(function () {
@@ -289,6 +321,7 @@
         tick();
     }
     window.addEventListener('scroll', function () {
+        lastAct = Date.now();
         if (LV.on) { LV.dirty = true; lvSoon(); }
         if (scrollTimer) return;
         scrollTimer = setTimeout(function () { scrollTimer = null; soon(); }, 120);
@@ -310,6 +343,12 @@
             url: here(), title: document.title.replace(/\s*[|\-–]\s*You2.*$/i, ''), ptr: pointer, sy: scrollRatio(), lv: VIEW.open ? 1 : 0, br: S.br === undefined ? -1 : S.br,
             clicks: clicks.map(function (c) { return {n: c.n, p: c.p, x: c.x, y: c.y}; })
         }};
+        if (S.side === 'client' && LV.on) {
+            // Support sees this window as a copy: the pointer and clicks by element number on it.
+            lclicks = lclicks.filter(function (c) { return now - c.at < 3000; });
+            body.state.lp = visible && mouse ? lsiSpot(document.elementFromPoint(mouse.x, mouse.y), mouse.x, mouse.y) : null;
+            body.state.lc = lclicks.map(function (c) { return {n: c.n, id: c.id, fx: c.fx, fy: c.fy, pg: c.pg}; });
+        }
         if (S.side === 'agent') {
             // Remote control: working in the user's window, the pointer on it, the commands not yet old.
             RC.cmds = RC.cmds.filter(function (c) { return now - c.at < 10000; });
@@ -328,8 +367,8 @@
             .then(function () {
                 busy = false;
                 if (ending || !bar) return;
-                // Visible: a new round right after the last one (about 2–3 a second); hidden: slow.
-                timer = setTimeout(tick, again ? 0 : (document.visibilityState === 'visible' ? 350 : 4000));
+                // Visible: fast while someone is active, about 3 a second when still; hidden: slow.
+                timer = setTimeout(tick, again ? 0 : roundGap());
             });
     }
 
@@ -366,7 +405,7 @@
     var lvSoonTimer = null;
     function lvSoon() {
         if (lvSoonTimer) return;
-        lvSoonTimer = setTimeout(function () { lvSoonTimer = null; lvTick(); if (LV.dirty) lvSoon(); }, 150);
+        lvSoonTimer = setTimeout(function () { lvSoonTimer = null; lvTick(); if (LV.dirty) lvSoon(); }, 60);
     }
     function lvWanted(on) {
         if (on === LV.on) return;
@@ -438,7 +477,7 @@
         return parts.join('');
     }
     function lvTick() {
-        if (!LV.on || !LV.dirty || LV.sending || Date.now() - LV.last < 250 || document.visibilityState !== 'visible') return;
+        if (!LV.on || !LV.dirty || LV.sending || Date.now() - LV.last < 100 || document.visibilityState !== 'visible') return;
         LV.dirty = false;
         LV.last = Date.now();
         var root = lvRoot(), out = [], payload;
@@ -528,7 +567,7 @@
                 viewState();
             })
             .catch(function () {})
-            .then(function () { if (VIEW.open && !ending) VIEW.timer = setTimeout(viewPoll, document.visibilityState === 'visible' ? 250 : 3000); });
+            .then(function () { if (VIEW.open && !ending) VIEW.timer = setTimeout(viewPoll, document.visibilityState === 'visible' ? 120 : 3000); });
     }
     function viewState() {
         var box = VIEW.panel && VIEW.panel.querySelector('.ls-view-state');
@@ -633,6 +672,7 @@
         cover.addEventListener('mousemove', function (e) {
             var hit = rcHit(e.clientX, e.clientY);
             RC.rp = hit ? {id: hit.id, fx: Math.round(hit.fx * 1000) / 1000, fy: Math.round(hit.fy * 1000) / 1000, pg: (VIEW.data && VIEW.data.pg) || ''} : null;
+            active(); // the user sees Support's pointer move at once
         });
         cover.addEventListener('mouseleave', function () { RC.rp = null; });
         cover.addEventListener('mousedown', function (e) { e.preventDefault(); focusKbd(); });
@@ -688,6 +728,7 @@
             if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); rcSend({k: 'key', v: 'SelectAll'}); }
         });
         kbd.addEventListener('input', function () {
+            lastAct = Date.now();
             if (kbd.value !== '') { rcSend({k: 'text', v: kbd.value}); kbd.value = ''; }
         });
     }
@@ -938,11 +979,18 @@
         if (d.ended) return ended(d.ended);
         var where = bar.querySelector('.ls-where');
         var other = d.other, name = S.side === 'agent' ? S.other : 'Live Support', me = d.me || {nav: 0, scr: 0};
+        // The other side is moving / typing: keep the rounds fast so it is seen smoothly.
+        if (other) {
+            var sig = JSON.stringify([other.ptr, other.lp, other.rp, other.url, other.sy, (other.cmds || []).length, (other.lc || []).length, (other.clicks || []).length]);
+            if (sig !== otherSig) { otherSig = sig; otherAct = Date.now(); }
+        }
         // The agent watches this page (Live View): send its picture while they do.
         lvWanted(!!(other && other.lv && d.age !== null && d.age <= 8));
         // Remote control: the agent works in the user's window, so neither side follows the other's page.
         if (S.side === 'agent' && VIEW.open) {
             ptr.style.display = 'none';
+            // The user's own pointer and clicks, on the copy of their window.
+            vptrShow(other && d.age !== null && d.age <= 8 ? other : null);
             where.textContent = d.alive !== null && d.alive > 20 ? '· connection lost, waiting…'
                 : (!other || d.age === null ? '· waiting for ' + name + '…' : (d.age > 8 ? '· ' + name + '\'s screen is not open' : ''));
             return;
@@ -1017,6 +1065,41 @@
             setTimeout(function () { ring.remove(); }, 900);
         });
         firstReply = false;
+    }
+
+    // Agent, in the user's window: the user's pointer (blue, with their name) and a ring on each click.
+    var vSeen = {};
+    function vptrPoint(s) {
+        if (!s || !VIEW.frame || !VIEW.data || (s.pg && s.pg !== VIEW.data.pg)) return null;
+        var doc = null;
+        try { doc = VIEW.frame.contentDocument; } catch (e) {}
+        var node = doc && doc.querySelector('[data-lsi="' + parseInt(s.id, 10) + '"]');
+        if (!node) return null;
+        var r = node.getBoundingClientRect();
+        if (!r.width && !r.height) return null;
+        return {x: (parseFloat(VIEW.frame.style.left) || 0) + (r.left + s.fx * r.width) * VIEW.scale, y: (parseFloat(VIEW.frame.style.top) || 0) + (r.top + s.fy * r.height) * VIEW.scale};
+    }
+    function vptrShow(other) {
+        var body = VIEW.panel && VIEW.panel.querySelector('.ls-view-body');
+        if (!body) return;
+        if (!VIEW.ptr) {
+            VIEW.ptr = el('div', 'ls-vptr', '<svg width="20" height="22" viewBox="0 0 20 22"><path d="M2 1l15 11-6.5 1.2L14 20l-3 1.3-3.4-6.9L2 18z" fill="#0d6efd" stroke="#fff" stroke-width="1.5"/></svg><span>' + esc(S.other) + '</span>');
+            body.appendChild(VIEW.ptr);
+        }
+        var at = other ? vptrPoint(other.lp) : null;
+        VIEW.ptr.style.display = at ? 'block' : 'none';
+        if (at) VIEW.ptr.style.transform = 'translate(' + Math.round(at.x) + 'px,' + Math.round(at.y) + 'px)';
+        ((other && other.lc) || []).forEach(function (c) {
+            if (vSeen[c.n]) return;
+            vSeen[c.n] = 1;
+            var p = vptrPoint(c);
+            if (!p) return;
+            var r = el('div', 'ls-vring');
+            r.style.left = p.x + 'px';
+            r.style.top = p.y + 'px';
+            body.appendChild(r);
+            setTimeout(function () { r.remove(); }, 900);
+        });
     }
 
     function leaveAsAgent() {

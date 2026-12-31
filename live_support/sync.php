@@ -43,6 +43,18 @@ if (!empty($in['visible']) && is_array($in['state'] ?? null)) {
         'rp' => null,
         'cmds' => [],
     ];
+    // The user's pointer and clicks by element number, for Support's copy of the user's window.
+    if ($side === 'client') {
+        $clean['lp'] = null;
+        $clean['lc'] = [];
+        if (is_array($state['lp'] ?? null)) {
+            $clean['lp'] = ['id' => (int)($state['lp']['id'] ?? 0), 'fx' => (float)($state['lp']['fx'] ?? 0), 'fy' => (float)($state['lp']['fy'] ?? 0), 'pg' => mb_substr((string)($state['lp']['pg'] ?? ''), 0, 20)];
+        }
+        foreach (array_slice((array)($state['lc'] ?? []), -5) as $click) {
+            if (!is_array($click)) continue;
+            $clean['lc'][] = ['n' => (float)($click['n'] ?? 0), 'id' => (int)($click['id'] ?? 0), 'fx' => (float)($click['fx'] ?? 0), 'fy' => (float)($click['fy'] ?? 0), 'pg' => mb_substr((string)($click['pg'] ?? ''), 0, 20)];
+        }
+    }
     if ($side === 'agent' && is_array($state['rp'] ?? null)) {
         $clean['rp'] = ['id' => (int)($state['rp']['id'] ?? 0), 'fx' => (float)($state['rp']['fx'] ?? 0), 'fy' => (float)($state['rp']['fy'] ?? 0), 'pg' => mb_substr((string)($state['rp']['pg'] ?? ''), 0, 20)];
     }

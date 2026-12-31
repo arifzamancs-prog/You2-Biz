@@ -44,6 +44,24 @@ ensure_recycle_bin_table($conn); // before the transaction (CREATE TABLE would c
 mysqli_begin_transaction($conn);
 
 try{
+    // Partner Ledger: a discount the partner gave with this payment (same payment no) goes with it.
+    $discount_table = mysqli_query($conn, "SHOW TABLES LIKE 'partner_discounts'");
+    if($discount_table && mysqli_num_rows($discount_table) > 0){
+        $first_txn = mysqli_fetch_row(mysqli_query($conn, "SELECT txn_no FROM transactions WHERE user_id=" . (int)$user_id . " AND transaction_type='supplier_payment' AND reference_id=" . (int)$payment_ids[0] . " ORDER BY id LIMIT 1"));
+        $first_txn = trim((string)($first_txn[0] ?? ''));
+        if($first_txn !== ''){
+            require_once '../includes/partner_shop_helper.php';
+            $discount_stmt = mysqli_prepare($conn, "SELECT DISTINCT partner_id FROM partner_discounts WHERE user_id=? AND ref_no=? AND direction='received'");
+            mysqli_stmt_bind_param($discount_stmt, 'is', $user_id, $first_txn);
+            mysqli_stmt_execute($discount_stmt);
+            foreach(mysqli_fetch_all(mysqli_stmt_get_result($discount_stmt), MYSQLI_NUM) as $discount_row){
+                $discount_partner = partner_shop_get($conn, $user_id, (int)$discount_row[0]);
+                if($discount_partner){
+                    partner_shop_discount_undo_by_ref($conn, $user_id, $discount_partner, $first_txn, 'received');
+                }
+            }
+        }
+    }
     foreach($payment_ids as $payment_id){
         // Recycle Bin: everything this delete changes is kept so the admin can restore it.
         $recycle = recycle_bin_begin($conn, (int)$user_id, 'supplier_payment', (int)$payment_id);

@@ -60,6 +60,27 @@ function ensure_partner_shop_schema($conn, $user_id)
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         KEY idx_partner_settlement (user_id, partner_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    // Discount (Partner Ledger, 2026-12-31): taken off a due without money. given = on Receive (they
+    // owed us; a loss, "Discount Given"), received = on Pay (we owed them; a gain, "Discount Received").
+    // ref_no: the receipt / payment it came with (its Edit / Del takes the discount too).
+    mysqli_query($conn, "CREATE TABLE IF NOT EXISTS partner_discounts (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        branch_id INT NOT NULL DEFAULT 0,
+        partner_id INT NOT NULL,
+        direction VARCHAR(10) NOT NULL,
+        discount_no VARCHAR(50) NOT NULL,
+        ref_no VARCHAR(60) NOT NULL DEFAULT '',
+        amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+        discount_date DATE NOT NULL,
+        note VARCHAR(255) NULL,
+        supplier_payment_ids TEXT NULL,
+        customer_payment_ids TEXT NULL,
+        created_by INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        KEY idx_partner_discount (user_id, partner_id),
+        KEY idx_partner_discount_date (user_id, discount_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     // The public ledger link's columns, looked up in one query.
     $share_columns = [];
     $share_result = mysqli_query($conn, "SHOW COLUMNS FROM partner_shops WHERE Field IN ('share_token','share_code','share_hide_totals')");
@@ -335,15 +356,19 @@ function partner_shop_balances($conn, $user_id, array $partner)
     $they_owe = round($sales - $received, 2);
     // Settled amounts lower both dues without cash: shown apart from Paid / Received.
     $settled = partner_shop_settled_total($conn, $user_id, (int)$partner['id']);
+    // Discounts lower one due without cash: shown apart from Paid / Received too.
+    $discounts = partner_shop_discount_totals($conn, $user_id, (int)$partner['id']);
 
     return [
         'brought' => $brought,
-        'paid' => round($brought - $we_owe - $settled, 2),
+        'paid' => round($brought - $we_owe - $settled - $discounts['received'], 2),
         'we_owe' => $we_owe,
         'given' => round($sales, 2),
-        'received' => round($received - $settled, 2),
+        'received' => round($received - $settled - $discounts['given'], 2),
         'they_owe' => $they_owe,
         'settled' => $settled,
+        'discount_given' => $discounts['given'],
+        'discount_received' => $discounts['received'],
         'net' => round($they_owe - $we_owe, 2),
     ];
 }
@@ -435,7 +460,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
     $result = mysqli_query($conn, "SELECT sp.id, sp.purchase_id, sp.amount, sp.payment_date, sp.created_at, sp.note, sp.wallet_id, p.purchase_no, w.wallet_name,
             (SELECT t.txn_no FROM transactions t WHERE t.user_id=sp.user_id AND t.transaction_type='supplier_payment' AND t.reference_id=sp.id ORDER BY t.id LIMIT 1) AS txn_no
         FROM supplier_payments sp LEFT JOIN purchases p ON p.id=sp.purchase_id AND p.user_id=sp.user_id LEFT JOIN wallets w ON w.id=sp.wallet_id AND w.user_id=sp.user_id
-        WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id} AND COALESCE(sp.note, '') NOT LIKE 'Partner settlement PSET-%' ORDER BY sp.id");
+        WHERE sp.user_id={$user_id} AND sp.supplier_id={$supplier_id} AND COALESCE(sp.note, '') NOT LIKE 'Partner settlement PSET-%' AND COALESCE(sp.note, '') NOT LIKE 'Partner discount PDIS-%' ORDER BY sp.id");
     $pay_lines = $result ? mysqli_fetch_all($result, MYSQLI_ASSOC) : [];
     $pay_numbers = array_flip(array_filter(array_map(fn($line) => (string)$line['txn_no'], $pay_lines)));
     $pay_groups = [];
@@ -503,7 +528,7 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
               WHERE t.user_id=cp.user_id AND t.transaction_type='receive_payment' AND COALESCE(cp.receipt_no, '')<>''
               AND (t.txn_no=MAX(cp.receipt_no) OR t.txn_no LIKE CONCAT(MAX(cp.receipt_no), '-%')) ORDER BY t.id LIMIT 1) AS wallet_name
         FROM customer_payments cp LEFT JOIN invoices i ON i.id=cp.invoice_id AND i.user_id=cp.user_id
-        WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id} AND COALESCE(cp.receipt_no, '') NOT LIKE 'PSET-%'
+        WHERE cp.user_id={$user_id} AND cp.customer_id={$customer_id} AND COALESCE(cp.receipt_no, '') NOT LIKE 'PSET-%' AND COALESCE(cp.receipt_no, '') NOT LIKE 'PDIS-%'
           -- A return deducted from dues writes two lines that cancel out (plus on the returned
           -- invoice, minus on the credit note): the credit note line already shows the return,
           -- so these two are left out (the balance is the same).
@@ -543,6 +568,21 @@ function partner_shop_ledger_rows($conn, $user_id, array $partner)
             $rows[] = ['date' => $row['settle_date'], 'sort' => $row['created_at'], 'type' => 'Settled', 'ref' => $row['settle_no'], 'ref_url' => '', 'details' => $details,
                 'we_owe' => -(float)$row['amount'], 'they_owe' => -(float)$row['amount'], 'settlement_id' => (int)$row['id']]
                 + $no_delete('Use Undo to reverse this settlement.');
+        }
+    }
+
+    // Discount: one row, one due down by the amount (no money moved). Undo (or the Edit / Del of the
+    // receipt / payment it came with) reverses it.
+    if (partner_shop_discount_table_exists($conn)) {
+        $result = mysqli_query($conn, "SELECT id, discount_no, direction, ref_no, amount, discount_date, note, created_at FROM partner_discounts WHERE user_id={$user_id} AND partner_id={$partner_id}");
+        while ($result && ($row = mysqli_fetch_assoc($result))) {
+            $given = $row['direction'] === 'given';
+            $details = ($given ? 'Discount given to them' : 'Discount they gave you') . ' (no cash)'
+                . (trim((string)$row['ref_no']) !== '' ? ' with ' . $row['ref_no'] : '')
+                . (trim((string)$row['note']) !== '' ? ' — ' . trim((string)$row['note']) : '');
+            $rows[] = ['date' => $row['discount_date'], 'sort' => $row['created_at'], 'type' => $given ? 'Discount Given' : 'Discount Received', 'ref' => $row['discount_no'], 'ref_url' => '', 'details' => $details,
+                'we_owe' => $given ? 0.0 : -(float)$row['amount'], 'they_owe' => $given ? -(float)$row['amount'] : 0.0, 'discount_id' => (int)$row['id']]
+                + $no_delete('Use Undo to reverse this discount.');
         }
     }
 
@@ -873,6 +913,188 @@ function partner_shop_settle_undo($conn, $user_id, array $partner, $settlement_i
     return (string)$settlement['settle_no'];
 }
 
+function partner_shop_discount_table_exists($conn)
+{
+    static $exists = null;
+    if ($exists === null) {
+        $table = mysqli_query($conn, "SHOW TABLES LIKE 'partner_discounts'");
+        $exists = $table && mysqli_num_rows($table) > 0;
+    }
+    return $exists;
+}
+
+// ['given' => total, 'received' => total] of a partner's discounts.
+function partner_shop_discount_totals($conn, $user_id, $partner_id)
+{
+    $totals = ['given' => 0.0, 'received' => 0.0];
+    if (!partner_shop_discount_table_exists($conn)) return $totals;
+    $result = mysqli_query($conn, 'SELECT direction, COALESCE(SUM(amount),0) FROM partner_discounts WHERE user_id=' . (int)$user_id . ' AND partner_id=' . (int)$partner_id . ' GROUP BY direction');
+    while ($result && ($row = mysqli_fetch_row($result))) {
+        if (isset($totals[$row[0]])) $totals[$row[0]] = round((float)$row[1], 2);
+    }
+    return $totals;
+}
+
+/*
+ * Discount: $amount taken off one due of the partner without money moving.
+ *   given    — off what they owe you (with Receive from Partner): their invoices / opening dues,
+ *              oldest first, as customer payments with receipt_no "PDIS-…" and no wallet.
+ *   received — off what you owe them (with Pay): their purchases, oldest first, as vendor payments
+ *              with no wallet and the note "Partner discount PDIS-…" (no expense: no money left).
+ * Profit Report: given is taken off the profit (Discount Given), received is added (Discount Received).
+ * Call inside a transaction. Returns the discount number.
+ */
+function partner_shop_discount_add($conn, $user_id, $branch_id, array $partner, $direction, $amount, $ref_no = '', $note = '')
+{
+    $user_id = (int)$user_id;
+    $branch_id = (int)$branch_id;
+    $amount = round((float)$amount, 2);
+    $direction = $direction === 'received' ? 'received' : 'given';
+    if (!is_finite($amount) || $amount <= 0) throw new RuntimeException('Enter the discount amount.');
+    [$purchases, $entries] = partner_shop_open_dues($conn, $user_id, $partner);
+    $lines = $direction === 'given' ? $entries : $purchases;
+    $open = round(array_sum(array_map(static fn($line) => (float)$line['due_amount'], $lines)), 2);
+    if ($amount > $open + 0.004) {
+        throw new RuntimeException('The discount is more than ' . ($direction === 'given' ? 'they still owe you' : 'you still owe them') . ' (BDT ' . number_format($open, 2) . ').');
+    }
+
+    $discount_no = generate_short_unique_txn_no($conn, 'PDIS');
+    $note = trim(mb_substr((string)$note, 0, 200));
+    $text = partner_discount_note($discount_no) . ($note !== '' ? ' - ' . $note : '');
+    $date = date('Y-m-d');
+    $supplier_ids = [];
+    $customer_ids = [];
+    $left = $amount;
+    foreach ($lines as $line) {
+        if ($left <= 0.004) break;
+        $part = round(min($left, (float)$line['due_amount']), 2);
+        $left = round($left - $part, 2);
+        $paid = round((float)$line['paid_amount'] + $part, 2);
+        $due = max(0, round((float)$line['due_amount'] - $part, 2));
+        $status = $due <= 0.004 ? 'paid' : 'partial';
+        $line_id = (int)$line['id'];
+        if ($direction === 'received') {
+            $supplier_id = (int)$partner['supplier_id'];
+            $no_wallet = 0;
+            $stmt = mysqli_prepare($conn, 'UPDATE purchases SET paid_amount=?, due_amount=?, payment_status=? WHERE id=? AND user_id=?');
+            mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $line_id, $user_id);
+            mysqli_stmt_execute($stmt);
+            $stmt = mysqli_prepare($conn, 'INSERT INTO supplier_payments (branch_id, user_id, supplier_id, purchase_id, wallet_id, amount, payment_date, note) VALUES (?,?,?,?,?,?,?,?)');
+            mysqli_stmt_bind_param($stmt, 'iiiiidss', $branch_id, $user_id, $supplier_id, $line_id, $no_wallet, $part, $date, $text);
+            if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The discount could not be saved.');
+            $supplier_ids[] = (int)mysqli_insert_id($conn);
+        } else {
+            $customer_id = (int)$partner['customer_id'];
+            $line_branch = (int)$line['branch_id'] > 0 ? (int)$line['branch_id'] : $branch_id;
+            $invoice_id = $line['type'] === 'invoice' ? $line_id : null;
+            $opening_id = $line['type'] === 'invoice' ? null : $line_id;
+            $stmt = mysqli_prepare($conn, 'INSERT INTO customer_payments (branch_id, user_id, customer_id, invoice_id, opening_due_id, amount, payment_date, note, receipt_no) VALUES (?,?,?,?,?,?,?,?,?)');
+            mysqli_stmt_bind_param($stmt, 'iiiiidsss', $line_branch, $user_id, $customer_id, $invoice_id, $opening_id, $part, $date, $text, $discount_no);
+            if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The discount could not be saved.');
+            $customer_ids[] = (int)mysqli_insert_id($conn);
+            $stmt = $line['type'] === 'invoice'
+                ? mysqli_prepare($conn, 'UPDATE invoices SET paid_amount=?, due_amount=?, payment_status=? WHERE id=? AND user_id=?')
+                : mysqli_prepare($conn, 'UPDATE customer_opening_dues SET paid_amount=?, due_amount=?, status=? WHERE id=? AND user_id=?');
+            mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $line_id, $user_id);
+            mysqli_stmt_execute($stmt);
+        }
+    }
+
+    $partner_id = (int)$partner['id'];
+    $created_by = (int)($_SESSION['login_user_id'] ?? $user_id);
+    $ref_no = trim(mb_substr((string)$ref_no, 0, 60));
+    $supplier_json = json_encode($supplier_ids);
+    $customer_json = json_encode($customer_ids);
+    $stmt = mysqli_prepare($conn, 'INSERT INTO partner_discounts (user_id, branch_id, partner_id, direction, discount_no, ref_no, amount, discount_date, note, supplier_payment_ids, customer_payment_ids, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+    mysqli_stmt_bind_param($stmt, 'iiisssdssssi', $user_id, $branch_id, $partner_id, $direction, $discount_no, $ref_no, $amount, $date, $note, $supplier_json, $customer_json, $created_by);
+    if (!mysqli_stmt_execute($stmt)) throw new RuntimeException('The discount could not be saved.');
+    return $discount_no;
+}
+
+// Undo a discount: the due comes back exactly as it was. Call inside a transaction. Returns its row.
+function partner_shop_discount_undo($conn, $user_id, array $partner, $discount_id)
+{
+    $user_id = (int)$user_id;
+    $discount_id = (int)$discount_id;
+    $result = mysqli_query($conn, 'SELECT * FROM partner_discounts WHERE id=' . $discount_id . ' AND user_id=' . $user_id . ' AND partner_id=' . (int)$partner['id'] . ' LIMIT 1 FOR UPDATE');
+    $discount = $result ? mysqli_fetch_assoc($result) : null;
+    if (!$discount) throw new RuntimeException('Discount not found.');
+    $status_of = static fn($paid, $due) => $due <= 0.004 ? 'paid' : ($paid > 0.004 ? 'partial' : 'due');
+
+    $ids = array_filter(array_map('intval', json_decode((string)$discount['supplier_payment_ids'], true) ?: []));
+    if ($ids) {
+        $result = mysqli_query($conn, 'SELECT id, purchase_id, amount FROM supplier_payments WHERE user_id=' . $user_id . ' AND id IN (' . implode(',', $ids) . ') FOR UPDATE');
+        while ($result && ($payment = mysqli_fetch_assoc($result))) {
+            $purchase_id = (int)$payment['purchase_id'];
+            $purchase = mysqli_fetch_assoc(mysqli_query($conn, 'SELECT paid_amount, due_amount FROM purchases WHERE id=' . $purchase_id . ' AND user_id=' . $user_id . ' FOR UPDATE'));
+            if ($purchase) {
+                $paid = max(0, round((float)$purchase['paid_amount'] - (float)$payment['amount'], 2));
+                $due = round((float)$purchase['due_amount'] + (float)$payment['amount'], 2);
+                $status = $status_of($paid, $due);
+                $stmt = mysqli_prepare($conn, 'UPDATE purchases SET paid_amount=?, due_amount=?, payment_status=? WHERE id=? AND user_id=?');
+                mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $purchase_id, $user_id);
+                mysqli_stmt_execute($stmt);
+            }
+            mysqli_query($conn, 'DELETE FROM supplier_payments WHERE id=' . (int)$payment['id'] . ' AND user_id=' . $user_id);
+        }
+    }
+
+    $ids = array_filter(array_map('intval', json_decode((string)$discount['customer_payment_ids'], true) ?: []));
+    if ($ids) {
+        $result = mysqli_query($conn, 'SELECT id, invoice_id, opening_due_id, amount FROM customer_payments WHERE user_id=' . $user_id . ' AND id IN (' . implode(',', $ids) . ') FOR UPDATE');
+        while ($result && ($payment = mysqli_fetch_assoc($result))) {
+            $is_invoice = (int)$payment['invoice_id'] > 0;
+            $doc_id = $is_invoice ? (int)$payment['invoice_id'] : (int)$payment['opening_due_id'];
+            $table = $is_invoice ? 'invoices' : 'customer_opening_dues';
+            $status_column = $is_invoice ? 'payment_status' : 'status';
+            $doc = $doc_id > 0 ? mysqli_fetch_assoc(mysqli_query($conn, "SELECT paid_amount, due_amount FROM {$table} WHERE id={$doc_id} AND user_id={$user_id} FOR UPDATE")) : null;
+            if ($doc) {
+                $paid = max(0, round((float)$doc['paid_amount'] - (float)$payment['amount'], 2));
+                $due = round((float)$doc['due_amount'] + (float)$payment['amount'], 2);
+                $status = $status_of($paid, $due);
+                $stmt = mysqli_prepare($conn, "UPDATE {$table} SET paid_amount=?, due_amount=?, {$status_column}=? WHERE id=? AND user_id=?");
+                mysqli_stmt_bind_param($stmt, 'ddsii', $paid, $due, $status, $doc_id, $user_id);
+                mysqli_stmt_execute($stmt);
+            }
+            mysqli_query($conn, 'DELETE FROM customer_payments WHERE id=' . (int)$payment['id'] . ' AND user_id=' . $user_id);
+        }
+    }
+
+    mysqli_query($conn, 'DELETE FROM partner_discounts WHERE id=' . $discount_id . ' AND user_id=' . $user_id);
+    return $discount;
+}
+
+// The discounts that came with a receipt / payment ($ref_no), undone (its Edit / Del). Returns their total.
+function partner_shop_discount_undo_by_ref($conn, $user_id, array $partner, $ref_no, $direction = '')
+{
+    $ref_no = trim((string)$ref_no);
+    if ($ref_no === '' || !partner_shop_discount_table_exists($conn)) return 0.0;
+    $stmt = mysqli_prepare($conn, 'SELECT id, direction FROM partner_discounts WHERE user_id=? AND partner_id=? AND ref_no=?');
+    $user_id = (int)$user_id;
+    $partner_id = (int)$partner['id'];
+    mysqli_stmt_bind_param($stmt, 'iis', $user_id, $partner_id, $ref_no);
+    mysqli_stmt_execute($stmt);
+    $total = 0.0;
+    foreach (mysqli_fetch_all(mysqli_stmt_get_result($stmt), MYSQLI_ASSOC) as $row) {
+        if ($direction !== '' && $row['direction'] !== $direction) continue;
+        $undone = partner_shop_discount_undo($conn, $user_id, $partner, (int)$row['id']);
+        $total += (float)$undone['amount'];
+    }
+    return round($total, 2);
+}
+
+// The discount that came with a receipt / payment ($ref_no): its amount (0 when none).
+function partner_shop_discount_for_ref($conn, $user_id, $ref_no)
+{
+    $ref_no = trim((string)$ref_no);
+    if ($ref_no === '' || !partner_shop_discount_table_exists($conn)) return 0.0;
+    $stmt = mysqli_prepare($conn, 'SELECT COALESCE(SUM(amount),0) FROM partner_discounts WHERE user_id=? AND ref_no=?');
+    $user_id = (int)$user_id;
+    mysqli_stmt_bind_param($stmt, 'is', $user_id, $ref_no);
+    mysqli_stmt_execute($stmt);
+    return round((float)(mysqli_fetch_row(mysqli_stmt_get_result($stmt))[0] ?? 0), 2);
+}
+
 /*
  * Remove a receipt received from the partner (Receive from Partner): every due line it cleared
  * gets its due back and the money comes out of the wallet(s) it went into. With
@@ -885,7 +1107,7 @@ function partner_shop_receipt_delete($conn, $user_id, array $partner, $receipt_n
     $user_id = (int)$user_id;
     $customer_id = (int)$partner['customer_id'];
     $receipt_no = trim((string)$receipt_no);
-    if ($receipt_no === '' || strncmp($receipt_no, 'PSET-', 5) === 0) throw new RuntimeException('Receipt not found.');
+    if ($receipt_no === '' || strncmp($receipt_no, 'PSET-', 5) === 0 || strncmp($receipt_no, 'PDIS-', 5) === 0) throw new RuntimeException('Receipt not found.');
     $status_of = static fn($paid, $due) => $due <= 0.004 ? 'paid' : ($paid > 0.004 ? 'partial' : 'due');
 
     $stmt = mysqli_prepare($conn, 'SELECT id, invoice_id, opening_due_id, amount, payment_date FROM customer_payments WHERE user_id=? AND customer_id=? AND receipt_no=? FOR UPDATE');

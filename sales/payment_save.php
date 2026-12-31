@@ -36,6 +36,16 @@ $receive_multi_wallet = is_multi_wallet_value($_POST['receive_wallet_id'] ?? '')
 // CREATE TABLE must not run inside the transaction.
 ensure_wallet_splits_table($conn);
 ensure_cheque_tables($conn);
+// Partner Ledger: a discount may come with the receipt (taken off what the partner owes, no cash).
+$partner_discount = 0.0;
+if($return_partner_id > 0){
+    require_once __DIR__ . '/../includes/partner_shop_helper.php';
+    ensure_partner_shop_schema($conn, $user_id);
+    $partner_discount = round(max(0, (float)($_POST['discount'] ?? 0)), 2);
+    if(!is_finite($partner_discount)){
+        $partner_discount = 0.0;
+    }
+}
 
 mysqli_begin_transaction($conn);
 
@@ -71,6 +81,8 @@ try{
         if(!$replace_partner || (int)$replace_partner['customer_id'] !== (int)($_POST['customer_id'] ?? 0)){
             throw new Exception('Partner not found.');
         }
+        // Its discount goes too (the edit may give a new one).
+        partner_shop_discount_undo_by_ref($conn, $user_id, $replace_partner, $replace_receipt, 'given');
         $replaced = partner_shop_receipt_delete($conn, $user_id, $replace_partner, $replace_receipt, false);
         $receipt_no = $replace_receipt;
         $payment_date = $replaced['date'] !== '' ? $replaced['date'] : $payment_date;
@@ -152,6 +164,9 @@ try{
 
         if($amount > $total_due){
             throw new Exception("Payment cannot exceed Due Amount");
+        }
+        if($partner_discount > 0 && $amount + $partner_discount > $total_due + 0.004){
+            throw new Exception('Amount + Discount (' . number_format($amount + $partner_discount, 2) . ') is more than the partner owes (' . number_format($total_due, 2) . ').');
         }
 
         $sql = "SELECT id, branch_id, invoice_no, invoice_date, paid_amount, due_amount
@@ -484,6 +499,15 @@ try{
         $payment_date,
         $collect_branch_id
     );
+    }
+
+    // Partner Ledger: the discount, after the money (same receipt: its Edit / Del takes it too).
+    if($partner_discount > 0){
+        $discount_partner = partner_shop_get($conn, $user_id, $return_partner_id);
+        if(!$discount_partner || (int)$discount_partner['customer_id'] !== (int)($_POST['customer_id'] ?? 0)){
+            throw new Exception('Partner not found.');
+        }
+        partner_shop_discount_add($conn, $user_id, $collect_branch_id, $discount_partner, 'given', $partner_discount, $receipt_no, $extra_note);
     }
 
     mysqli_commit($conn);

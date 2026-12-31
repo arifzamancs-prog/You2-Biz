@@ -98,6 +98,12 @@ function partner_settlement_note($settle_no)
     return 'Partner settlement ' . $settle_no;
 }
 
+// Discount (Partner Ledger): marked the same way, "Partner discount PDIS-..." / receipt_no "PDIS-...".
+function partner_discount_note($discount_no)
+{
+    return 'Partner discount ' . $discount_no;
+}
+
 // Why a document (invoice / purchase / vendor payment) that is part of a settlement cannot be
 // changed or deleted here; '' when it is not.
 function partner_settlement_lock_message($conn, $user_id, $doc_type, $doc_id)
@@ -105,19 +111,26 @@ function partner_settlement_lock_message($conn, $user_id, $doc_type, $doc_id)
     $user_id = (int)$user_id;
     $doc_id = (int)$doc_id;
     if ($doc_id <= 0) return '';
-    $mark = "'Partner settlement PSET-%'";
-    if ($doc_type === 'invoice') {
-        $sql = "SELECT COUNT(*) FROM customer_payments WHERE user_id={$user_id} AND invoice_id={$doc_id} AND receipt_no LIKE 'PSET-%'";
-    } elseif ($doc_type === 'purchase') {
-        $sql = "SELECT COUNT(*) FROM supplier_payments WHERE user_id={$user_id} AND purchase_id={$doc_id} AND note LIKE {$mark}";
-    } elseif ($doc_type === 'supplier_payment') {
-        $sql = "SELECT COUNT(*) FROM supplier_payments WHERE user_id={$user_id} AND id={$doc_id} AND note LIKE {$mark}";
-    } else {
-        return '';
+    foreach (['PSET' => 'Partner settlement', 'PDIS' => 'Partner discount'] as $prefix => $words) {
+        $mark = "'" . $words . ' ' . $prefix . "-%'";
+        if ($doc_type === 'invoice') {
+            $sql = "SELECT COUNT(*) FROM customer_payments WHERE user_id={$user_id} AND invoice_id={$doc_id} AND receipt_no LIKE '{$prefix}-%'";
+        } elseif ($doc_type === 'purchase') {
+            $sql = "SELECT COUNT(*) FROM supplier_payments WHERE user_id={$user_id} AND purchase_id={$doc_id} AND note LIKE {$mark}";
+        } elseif ($doc_type === 'supplier_payment') {
+            $sql = "SELECT COUNT(*) FROM supplier_payments WHERE user_id={$user_id} AND id={$doc_id} AND note LIKE {$mark}";
+        } else {
+            return '';
+        }
+        $result = mysqli_query($conn, $sql);
+        $count = $result ? (int)(mysqli_fetch_row($result)[0] ?? 0) : 0;
+        if ($count > 0) {
+            return $prefix === 'PSET'
+                ? 'Part of this is settled with the Partner Shop (no cash). Undo that settlement on the Partner Ledger first.'
+                : 'A partner discount is on this (no cash). Undo that discount on the Partner Ledger first.';
+        }
     }
-    $result = mysqli_query($conn, $sql);
-    $count = $result ? (int)(mysqli_fetch_row($result)[0] ?? 0) : 0;
-    return $count > 0 ? 'Part of this is settled with the Partner Shop (no cash). Undo that settlement on the Partner Ledger first.' : '';
+    return '';
 }
 
 

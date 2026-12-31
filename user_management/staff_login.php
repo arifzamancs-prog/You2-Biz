@@ -1,6 +1,7 @@
 <?php
-// Admin → Login as a staff member (includes/staff_login_helper.php): no password needed, and the
-// staff login or profile may be inactive (user, 2026-12-31).
+// Login as a staff member (includes/staff_login_helper.php): Super Admin without a password; the
+// company admin with the staff member's Login ID and password. The staff login or profile may be
+// inactive (user, 2026-12-31).
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
 require_once '../includes/staff_login_helper.php';
@@ -27,17 +28,21 @@ if (!$manager) {
     header('Location: ' . $back . '?error=' . urlencode('Staff login not found.'));
     exit;
 }
-// The company admin's own login must give the staff password; Super Admin does not.
-$pass_ok = !staff_login_needs_password() || password_verify((string)($_POST['staff_password'] ?? ''), (string)($manager['password'] ?? ''));
+// The company admin's own login must give the staff Login ID ("name" or "name@company") and
+// password; Super Admin does not.
+$typed_id = strtolower(trim((string)($_POST['staff_username'] ?? '')));
+if ($typed_id !== '' && strpos($typed_id, '@') === false) $typed_id .= '@' . $company_id;
+$pass_ok = !staff_login_needs_password()
+    || ($typed_id === strtolower(trim((string)($manager['username'] ?? ''))) && password_verify((string)($_POST['staff_password'] ?? ''), (string)($manager['password'] ?? '')));
 // The password box checks first (check_only), so a wrong password is shown right in the box.
 if (!empty($_POST['check_only'])) {
     header('Content-Type: application/json');
-    echo json_encode(['ok' => $pass_ok, 'message' => $pass_ok ? '' : 'Wrong password.']);
+    echo json_encode(['ok' => $pass_ok, 'message' => $pass_ok ? '' : 'Wrong Login ID or password.']);
     exit;
 }
 if (!$pass_ok) {
     $wrong_back = strpos((string)parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''), PHP_URL_PATH), '/staff/index.php') !== false ? app_path('staff/index.php') : $back;
-    header('Location: ' . $wrong_back . '?error=' . urlencode('Wrong password for ' . $manager['name'] . '.'));
+    header('Location: ' . $wrong_back . '?error=' . urlencode('Wrong Login ID or password for ' . $manager['name'] . '.'));
     exit;
 }
 $company = mysqli_fetch_assoc(mysqli_query($conn, "SELECT * FROM users WHERE id={$company_id} LIMIT 1")) ?: [];

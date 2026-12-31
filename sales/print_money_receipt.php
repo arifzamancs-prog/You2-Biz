@@ -199,6 +199,16 @@ if($print_brand = branch_brand_print_identity($conn, (int)$user_id, (int)($recei
 }
 $show_general_company_logo = $general_printing && should_print_company_logo($conn) && $company_logo_url !== '';
 
+// Partner Ledger: a discount given with this receipt (taken off the due without cash).
+$receipt_discount = 0.0;
+$discount_table = mysqli_query($conn, "SHOW TABLES LIKE 'partner_discounts'");
+if($discount_table && mysqli_num_rows($discount_table) > 0){
+    $discount_stmt = mysqli_prepare($conn, "SELECT COALESCE(SUM(amount),0) FROM partner_discounts WHERE user_id=? AND ref_no=? AND direction='given'");
+    mysqli_stmt_bind_param($discount_stmt, 'is', $user_id, $receipt_no);
+    mysqli_stmt_execute($discount_stmt);
+    $receipt_discount = round((float)(mysqli_fetch_row(mysqli_stmt_get_result($discount_stmt))[0] ?? 0), 2);
+}
+
 // ?style=voucher (Partner Ledger): the same receipt in the Payment Voucher look.
 if(($_GET['style'] ?? '') === 'voucher'){
     $profile_email = $profile['email'] ?? '';
@@ -220,7 +230,7 @@ if(($_GET['style'] ?? '') === 'voucher'){
         $voucher_partner = partner_for_party($conn, $user_id, 0, $customer_id);
         if($voucher_partner){
             $voucher_net_before = partner_net_before($conn, $user_id, $voucher_partner, (string)($first_row[1] ?? date('Y-m-d H:i:s')), 0, 0, $first_id);
-            $voucher_net_after = round($voucher_net_before - (float)$receipt['amount'], 2);
+            $voucher_net_after = round($voucher_net_before - (float)$receipt['amount'] - $receipt_discount, 2);
         }
     }
 ?>
@@ -237,15 +247,18 @@ if(($_GET['style'] ?? '') === 'voucher'){
 <table class="details"><thead><tr><th>Description</th><th class="right">Amount</th></tr></thead><tbody>
 <?php foreach($lines as $line){ ?><tr><td>Due payment received for <?= htmlspecialchars($line['reference_no'] !== '' ? $line['reference_no'] : 'previous due'); ?></td><td class="right"><?= number_format((float)$line['amount'], 2); ?></td></tr><?php } ?>
 <tr><td><strong>Total Received</strong></td><td class="right amount">BDT <?= number_format((float)$receipt['amount'], 2); ?></td></tr>
+<?php if($receipt_discount > 0){ ?><tr><td>Discount given</td><td class="right">BDT <?= number_format($receipt_discount, 2); ?></td></tr><tr><td><strong>Total cleared</strong></td><td class="right"><strong>BDT <?= number_format((float)$receipt['amount'] + $receipt_discount, 2); ?></strong></td></tr><?php } ?>
 </tbody></table>
 <?php if(!empty($voucher_partner)){ ?><table class="details" style="width:50%;margin-left:auto;margin-top:14px"><tbody>
 <tr><td>Previous Balance</td><td class="right"><?= htmlspecialchars(partner_net_text($voucher_net_before)); ?></td></tr>
 <tr><td>Received Now</td><td class="right">BDT <?= number_format((float)$receipt['amount'], 2); ?></td></tr>
+<?php if($receipt_discount > 0){ ?><tr><td>Discount</td><td class="right">BDT <?= number_format($receipt_discount, 2); ?></td></tr><?php } ?>
 <tr><td><strong>Balance</strong></td><td class="right"><strong><?= htmlspecialchars(partner_net_text($voucher_net_after)); ?></strong></td></tr>
 </tbody></table><?php }elseif($voucher_previous_due !== null){ ?><table class="details" style="width:50%;margin-left:auto;margin-top:14px"><tbody>
 <tr><td>Previous Due</td><td class="right">BDT <?= number_format($voucher_previous_due, 2); ?></td></tr>
 <tr><td>Received Now</td><td class="right">BDT <?= number_format((float)$receipt['amount'], 2); ?></td></tr>
-<tr><td><strong>Remaining Due</strong></td><td class="right"><strong>BDT <?= number_format(max($voucher_previous_due - (float)$receipt['amount'], 0), 2); ?></strong></td></tr>
+<?php if($receipt_discount > 0){ ?><tr><td>Discount</td><td class="right">BDT <?= number_format($receipt_discount, 2); ?></td></tr><?php } ?>
+<tr><td><strong>Remaining Due</strong></td><td class="right"><strong>BDT <?= number_format(max($voucher_previous_due - (float)$receipt['amount'] - $receipt_discount, 0), 2); ?></strong></td></tr>
 </tbody></table><?php } ?>
 <?php if(trim((string)($receipt['note'] ?? '')) !== ''){ ?><div class="note"><strong>Note</strong><br><?= htmlspecialchars($receipt['note']); ?></div><?php } ?><footer class="footer"><div>Generated on <?= date('d-m-Y h:i A'); ?></div><div class="sign">Authorized Signature</div></footer><div style="text-align:center;margin-top:18px;padding-top:8px;border-top:1px solid #e5eaf1;font-size:11px;color:#94a3b8">Powered by You2 Technologies</div></main>
 </body></html>
@@ -445,7 +458,7 @@ th{
             + COALESCE((SELECT SUM(amount) FROM customer_opening_dues WHERE user_id=" . (int)$user_id . " AND customer_id={$customer_id} AND created_at<='{$mr_at}'),0)
             - COALESCE((SELECT SUM(amount) FROM customer_payments WHERE user_id=" . (int)$user_id . " AND customer_id={$customer_id} AND id<{$mr_first_id}),0)"));
         $mr_previous_due = max(round((float)($mr_due_row[0] ?? 0), 2), 0);
-        $mr_remaining_due = max(round($mr_previous_due - (float)$receipt['amount'], 2), 0);
+        $mr_remaining_due = max(round($mr_previous_due - (float)$receipt['amount'] - $receipt_discount, 2), 0);
     }
 ?>
 <style>
@@ -533,6 +546,7 @@ th{
         <div class="mr-sum">
             <?php if($mr_previous_due !== null){ ?><div><span>Previous Due</span><b>BDT <?= number_format($mr_previous_due, 2); ?></b></div><?php } ?>
             <div class="mr-total"><span>Total Received</span><span>BDT <?= number_format((float)$receipt['amount'], 2); ?></span></div>
+            <?php if($receipt_discount > 0){ ?><div><span>Discount</span><b>BDT <?= number_format($receipt_discount, 2); ?></b></div><?php } ?>
             <?php if($mr_remaining_due !== null){ ?><div class="mr-due"><span>Remaining Due</span><b>BDT <?= number_format($mr_remaining_due, 2); ?></b></div><?php } ?>
         </div>
     </section>
