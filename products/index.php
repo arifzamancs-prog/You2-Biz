@@ -143,11 +143,17 @@ while ($filter_used_result && ($filter_used = mysqli_fetch_assoc($filter_used_re
 if (!isset($filter_categories[$filter_category_id])) $filter_category_id = 0;
 if ($filter_category_id === 0 || !in_array($filter_sub_category, $filter_sub_categories[$filter_category_id] ?? [], true)) $filter_sub_category = '';
 // Model filter (Sale by Model on): the models written in the products' details, between Sub Cat. and Branch.
+// Only the models of the chosen Category / Sub Cat. are listed (a model not in it is cleared).
 $filter_models = [];
 $filter_model = '';
 if ($product_model_brand_columns) {
     product_purchase_details_schema($conn);
-    $filter_model_result = mysqli_query($conn, "SELECT DISTINCT model FROM product_purchase_details WHERE user_id=" . (int)$user_id . " AND model IS NOT NULL AND model<>''");
+    $filter_model_scope = ($filter_category_id > 0 ? ' AND p.category_id=' . $filter_category_id : '')
+        . ($filter_sub_category !== '' ? " AND p.sub_category='" . mysqli_real_escape_string($conn, $filter_sub_category) . "'" : '');
+    $filter_model_result = mysqli_query($conn, $filter_model_scope === ''
+        ? "SELECT DISTINCT model FROM product_purchase_details WHERE user_id=" . (int)$user_id . " AND model IS NOT NULL AND model<>''"
+        : "SELECT DISTINCT ppd.model FROM product_purchase_details ppd INNER JOIN products p ON p.id=ppd.product_id AND p.user_id=ppd.user_id
+            WHERE ppd.user_id=" . (int)$user_id . " AND ppd.model IS NOT NULL AND ppd.model<>''" . $filter_model_scope);
     while ($filter_model_result && ($filter_model_row = mysqli_fetch_row($filter_model_result))) $filter_models[] = trim((string)$filter_model_row[0]);
     $filter_models = array_values(array_unique(array_filter($filter_models, 'strlen')));
     natcasesort($filter_models);
