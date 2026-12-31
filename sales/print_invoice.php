@@ -1322,8 +1322,8 @@ td{
 }
 
 .summary .grand td{
-    background:#111827;
-    color:#fff;
+    background:none;
+    color:#111827;
     font-size:15px;
     font-weight:bold;
 }
