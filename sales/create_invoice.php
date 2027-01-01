@@ -735,18 +735,12 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
 
                     <td class="stock-column">
 
-                        <?php if($partner_shop_on){ ?>
-                        <?php // Out of stock here? Bring it from a Partner Shop (neighbouring shop) and sell it. ?>
-                        <div class="d-flex align-items-center">
-                            <input type="text" class="form-control stock" readonly>
-                            <button type="button" class="btn btn-outline-primary btn-sm ml-1 partner-bring-btn" title="Bring from Partner Shop" aria-label="Bring from Partner Shop"><i class="fas fa-store"></i></button>
-                        </div>
-                        <?php }else{ ?>
+                        <?php // The "Bring from Partner Shop" button beside Stock was removed (user, 2027-01-01):
+                        // products are brought on the Partner Ledger (Bring Product). ?>
                         <input
                             type="text"
                             class="form-control stock"
                             readonly>
-                        <?php } ?>
 
                     </td>
 
@@ -1103,9 +1097,10 @@ $compact_invoice_layout = $invoice_cash_box_mode || !$exchange_invoice;
     class="btn btn-primary btn-lg mb-2 mb-sm-0" id="save-invoice-button" <?= $restaurant_invoice_reference_enabled ? 'disabled' : '' ?>
     onclick="$('#action').val('save');">
 
-    <i class="fas fa-save"></i>
+    <i class="fas fa-eye"></i>
 
-    Save Invoice
+    <?php // Preview first (assets/js/invoice_preview.js): Enter saves, Esc goes back to the form. ?>
+    Preview &amp; Save
 
 </button>
 <?php } ?>
@@ -1482,6 +1477,28 @@ if($(this).val()=="instant"){
         body.children("tr").slice(5).remove();
     }
 
+    // Create Invoice(CB): Pay & Print opens no new tab; the invoice is printed from a hidden frame on
+    // this page (the print dialog opens here) and the page is ready for the next sale.
+    const inPagePrint = ' . json_encode($invoice_cash_box_mode) . ';
+    function printInPage(url){
+        let frame = document.getElementById("invoicePrintFrame");
+        if(frame) frame.remove();
+        frame = document.createElement("iframe");
+        frame.id = "invoicePrintFrame";
+        frame.setAttribute("aria-hidden", "true");
+        frame.style.cssText = "position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none";
+        frame.onload = function(){
+            try{
+                const w = frame.contentWindow;
+                if(typeof w.preparePosPrintPage === "function") w.preparePosPrintPage();
+                window.setTimeout(function(){ w.focus(); w.print(); }, 300);
+            }catch(printError){
+                window.open(url, "_blank");
+            }
+        };
+        frame.src = url;
+        document.body.appendChild(frame);
+    }
     $("form[action=\"save_invoice.php\"]").on("submit.invoiceAjax", async function(e){
         if(e.isDefaultPrevented()) return;
         e.preventDefault();
@@ -1494,7 +1511,7 @@ if($(this).val()=="instant"){
         const originalPhone = $.trim($(form).find("input[name=\"customer_phone\"]").val());
         let printWindow = null;
 
-        if(currentAction === "print"){
+        if(currentAction === "print" && !inPagePrint){
             printWindow = window.open("about:blank", "invoicePrintWindow");
             if(printWindow){
                 printWindow.document.write("<!doctype html><title>Preparing invoice...</title><p style=\"font-family:Arial;padding:24px\">Preparing invoice...</p>");
@@ -1548,7 +1565,9 @@ if($(this).val()=="instant"){
                 window.setTimeout(function(){ partnerBox.fadeOut(250); }, 9000);
             }
 
-            if(currentAction === "print" && result.print_url){
+            if(currentAction === "print" && result.print_url && inPagePrint){
+                printInPage(result.print_url);
+            }else if(currentAction === "print" && result.print_url){
                 if(printWindow && !printWindow.closed){
                     printWindow.location.replace(result.print_url);
                 }else{
@@ -2267,8 +2286,7 @@ document.addEventListener("DOMContentLoaded", function(){
 });
 </script>
 
-' . ($barcode_scan_enabled ? barcode_scan_script($barcode_lookup) . quick_add_product_script('#productTable') : '')
-    . ($partner_shop_on ? partner_bring_invoice_script() : '');
+' . ($barcode_scan_enabled ? barcode_scan_script($barcode_lookup) . quick_add_product_script('#productTable') : '');
 ?>
 <?= invoice_warranty_script($conn, (int)$user_id); ?>
 <?php
@@ -2348,5 +2366,11 @@ if(!empty($sale_by_model_on)) $page_script .= sale_by_model_script('#productTabl
 // Mouse on a line's Price: the product's last 3 sales.
 require_once '../includes/product_price_history_helper.php';
 $page_script .= product_price_history_script();
+// Invoice preview before saving: the mouse kept on Pay & Print for 3 seconds, or Ctrl+P. The
+// print page draws it from the form in its own print style (assets/js/invoice_preview.js).
+$page_script = ($page_script ?? '') . '<script>window.INVOICE_PREVIEW=' . json_encode(['url' => app_path('sales/print_invoice.php')], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
+    . '<script src="' . htmlspecialchars(app_path('assets/js/invoice_preview.js') . '?v=' . (int)@filemtime(dirname(__DIR__) . '/assets/js/invoice_preview.js')) . '"></script>';
+// Keyboard: the page opens on the Customer box; Tab goes on, Esc goes back (assets/js/form_key_nav.js).
+$page_script = ($page_script ?? '') . '<script src="' . htmlspecialchars(app_path('assets/js/form_key_nav.js') . '?v=' . (int)@filemtime(dirname(__DIR__) . '/assets/js/form_key_nav.js')) . '"></script><script>FormKeyNav(' . json_encode('#customer_type, .customer-select') . ');</script>';
 require_once '../includes/footer.php';
 ?>

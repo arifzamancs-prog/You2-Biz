@@ -164,6 +164,15 @@ $filter_sql = ($filter_category_id > 0 ? ' AND p.category_id=' . $filter_categor
     . ($filter_sub_category !== '' ? " AND p.sub_category='" . mysqli_real_escape_string($conn, $filter_sub_category) . "'" : '')
     . ($filter_model !== '' ? " AND p.id IN (SELECT ppd.product_id FROM product_purchase_details ppd WHERE ppd.user_id=" . (int)$user_id . " AND ppd.model='" . mysqli_real_escape_string($conn, $filter_model) . "')" : '');
 
+// Category / Sub Cat. / Model are filtered in the browser, on the rows already there (no reload,
+// user 2027-01-01): every product is sent, each row carrying its category, sub cat. and model.
+// Branch still reloads the list (the stock shown is that branch's).
+// The models of each category / sub cat., for the Model list in the browser.
+$filter_model_pairs = [];
+if ($product_model_brand_columns) {
+    $pair_result = mysqli_query($conn, "SELECT DISTINCT p.category_id, COALESCE(p.sub_category,'') AS sub_category, ppd.model FROM product_purchase_details ppd INNER JOIN products p ON p.id=ppd.product_id AND p.user_id=ppd.user_id WHERE ppd.user_id=" . (int)$user_id . " AND ppd.model IS NOT NULL AND ppd.model<>''");
+    while ($pair_result && ($pair = mysqli_fetch_row($pair_result))) $filter_model_pairs[] = [(int)$pair[0], (string)$pair[1], trim((string)$pair[2])];
+}
 $sql = "SELECT
             p.*,
             (SELECT COALESCE(SUM(sb.remaining_quantity),0) FROM stock_batches sb WHERE sb.product_id=p.id AND sb.user_id=p.user_id {$stock_filter}) AS current_stock,
@@ -175,7 +184,7 @@ $sql = "SELECT
         LEFT JOIN product_categories c
             ON c.id = p.category_id
         WHERE p.user_id=?
-        {$filter_sql}" . ($show_hidden_products ? " AND p.status='hidden'" : product_not_hidden_sql('p')) . "
+        " . ($show_hidden_products ? " AND p.status='hidden'" : product_not_hidden_sql('p')) . "
         ORDER BY p.product_name ASC, p.id ASC";
 $hidden_product_count = (int)(mysqli_fetch_row(mysqli_query($conn, "SELECT COUNT(*) FROM products WHERE user_id=" . (int)$user_id . " AND status='hidden'"))[0] ?? 0);
 
@@ -291,14 +300,14 @@ require_once '../includes/sidebar.php';
         <?php // Placed by the script below on the table's top line, between "Show entries" and "Search". ?>
         <form method="get" class="form-inline" id="product-filter">
             <span class="pf-pair"><label for="filter_category" class="mr-1 mb-0 font-weight-normal">Category</label>
-            <select id="filter_category" name="category_id" class="custom-select custom-select-sm mr-2" style="max-width:170px">
+            <select id="filter_category" name="category_id" class="custom-select custom-select-sm mr-2" style="max-width:170px" data-client-filter>
                 <option value="">All</option>
                 <?php foreach ($filter_categories as $filter_id => $filter_name) { ?>
                     <option value="<?= (int)$filter_id; ?>" <?= $filter_id === $filter_category_id ? 'selected' : ''; ?>><?= htmlspecialchars($filter_name); ?></option>
                 <?php } ?>
             </select></span>
             <span class="pf-pair"><label for="filter_sub_category" class="mr-1 mb-0 font-weight-normal">Sub Cat.</label>
-            <select id="filter_sub_category" name="sub_category" class="custom-select custom-select-sm mr-2" style="max-width:170px" <?= $filter_category_id === 0 ? 'disabled title="Select a category first"' : ''; ?>>
+            <select id="filter_sub_category" name="sub_category" class="custom-select custom-select-sm mr-2" style="max-width:170px" data-client-filter <?= $filter_category_id === 0 ? 'disabled title="Select a category first"' : ''; ?>>
                 <option value="">All</option>
                 <?php foreach ($filter_sub_categories[$filter_category_id] ?? [] as $filter_sub) { ?>
                     <option value="<?= htmlspecialchars($filter_sub); ?>" <?= $filter_sub === $filter_sub_category ? 'selected' : ''; ?>><?= htmlspecialchars($filter_sub); ?></option>
@@ -306,7 +315,7 @@ require_once '../includes/sidebar.php';
             </select></span>
             <?php if ($product_model_brand_columns) { ?>
                 <span class="pf-pair"><label for="filter_model" class="mr-1 mb-0 font-weight-normal">Model</label>
-                <select id="filter_model" name="model" class="custom-select custom-select-sm mr-2" style="width:auto;max-width:120px">
+                <select id="filter_model" name="model" class="custom-select custom-select-sm mr-2" style="width:auto;max-width:120px" data-client-filter>
                     <option value="">All</option>
                     <?php foreach ($filter_models as $filter_model_name) { ?>
                         <option value="<?= htmlspecialchars($filter_model_name); ?>" <?= $filter_model_name === $filter_model ? 'selected' : ''; ?>><?= htmlspecialchars($filter_model_name); ?></option>
@@ -322,9 +331,8 @@ require_once '../includes/sidebar.php';
                     <?php } ?>
                 </select></span>
             <?php } ?>
-            <?php if ($filter_category_id > 0 || $filter_model !== '') { ?>
-                <a href="index.php" class="btn btn-sm btn-outline-secondary text-nowrap" title="Clear filter"><i class="fas fa-times mr-1"></i><?= $product_rows_total; ?> found</a>
-            <?php } ?>
+            <?php // "N found" (clear Category / Sub Cat. / Model): counted and shown in the browser. ?>
+            <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap pf-clear" title="Clear filter" style="display:none"><i class="fas fa-times mr-1"></i><span class="pf-found"></span> found</button>
         </form>
         <script>
         // Choosing a category or sub category shows its products at once; a new category
@@ -496,7 +504,7 @@ $page_script = '<script>window.PRODUCT_SHARE_REOPEN = ' . ($product_share_reopen
 <script src="' . htmlspecialchars(app_path('assets/js/product_filter_ajax.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/product_filter_ajax.js')) . '"></script>
 <script src="' . htmlspecialchars(app_path('assets/js/barcode_print_popup.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/barcode_print_popup.js')) . '"></script>
 <script src="' . htmlspecialchars(app_path('assets/js/table_progressive_load.js') . '?v=' . @filemtime(dirname(__DIR__) . '/assets/js/table_progressive_load.js')) . '"></script>
-' . str_replace('__NON_SORTABLE_COLUMNS__', $product_list_non_sortable_columns, <<<'SCRIPT'
+' . str_replace(['__NON_SORTABLE_COLUMNS__', '__PF_SUBS__', '__PF_MODELS__'], [$product_list_non_sortable_columns, json_encode((object)$filter_sub_categories, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS), json_encode($filter_model_pairs, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS)], <<<'SCRIPT'
 <script>
 $(function () {
     const table = $('#product-list').DataTable({
@@ -508,6 +516,54 @@ $(function () {
     // Category / Sub Category filter on the same line as "Show entries" and "Search".
     $('#product-filter').appendTo('#product-list_wrapper .product-filter-slot');
     if (window.productFilterAjax) window.productFilterAjax('product-filter', 'product-list');
+    // Category / Sub Cat. / Model: filtered here, on the products already loaded (no reload).
+    (function () {
+        const subMap = __PF_SUBS__, modelPairs = __PF_MODELS__;
+        const val = (id) => String($('#' + id).val() || '');
+        $.fn.dataTable.ext.search.push(function (settings, data, index) {
+            if (settings.nTable.id !== 'product-list') return true;
+            const row = settings.aoData[index] && settings.aoData[index].nTr;
+            if (!row) return true;
+            const c = val('filter_category'), s = val('filter_sub_category'), m = val('filter_model');
+            return (!c || row.getAttribute('data-cat') === c) && (!s || row.getAttribute('data-sub') === s) && (!m || row.getAttribute('data-model') === m);
+        });
+        function fillSub() {
+            const c = val('filter_category'), box = $('#filter_sub_category'), keep = box.val(), list = subMap[c] || [];
+            box.empty().append('<option value="">All</option>');
+            list.forEach((name) => box.append($('<option>').val(name).text(name)));
+            box.prop('disabled', !c).attr('title', c ? '' : 'Select a category first').val(list.includes(keep) ? keep : '');
+        }
+        function fillModel() {
+            const box = $('#filter_model');
+            if (!box.length) return;
+            const c = val('filter_category'), s = val('filter_sub_category'), keep = box.val(), seen = new Set();
+            modelPairs.forEach((p) => { if ((!c || String(p[0]) === c) && (!s || p[1] === s)) seen.add(p[2]); });
+            const list = Array.from(seen).sort((a, b) => a.localeCompare(b, undefined, {numeric: true, sensitivity: 'base'}));
+            box.empty().append('<option value="">All</option>');
+            list.forEach((name) => box.append($('<option>').val(name).text(name)));
+            box.val(list.includes(keep) ? keep : '');
+        }
+        // The address keeps the filter (a refresh shows the same list).
+        function remember() {
+            const url = new URL(window.location.href);
+            [['category_id', 'filter_category'], ['sub_category', 'filter_sub_category'], ['model', 'filter_model']].forEach(([name, id]) => {
+                const v = $('#' + id).length && !$('#' + id).prop('disabled') ? val(id) : '';
+                if (v) url.searchParams.set(name, v); else url.searchParams.delete(name);
+            });
+            if (window.history && history.replaceState) history.replaceState(null, '', url.pathname + url.search);
+        }
+        function found() {
+            const on = !!(val('filter_category') || val('filter_model'));
+            $('.pf-clear').toggle(on).find('.pf-found').text(table.rows({search: 'applied'}).count());
+        }
+        function apply() { table.draw(); remember(); }
+        table.on('draw', found);
+        $(document).on('change', '#filter_category', function () { $('#filter_sub_category').val(''); fillSub(); fillModel(); apply(); });
+        $(document).on('change', '#filter_sub_category', function () { fillModel(); apply(); });
+        $(document).on('change', '#filter_model', apply);
+        $(document).on('click', '.pf-clear', function () { $('#filter_category, #filter_sub_category, #filter_model').val(''); fillSub(); fillModel(); apply(); });
+        if (val('filter_category') || val('filter_model')) table.draw(); else found();
+    })();
     // The first 50 products came with the page; the rest are added in the background.
     if (window.TableProgressiveLoad) window.TableProgressiveLoad('product-list', 'Loading products');
     $(document).on('click', '.product-delete', async function(){

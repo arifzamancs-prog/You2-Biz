@@ -20,7 +20,65 @@ ensure_invoice_posting_columns($conn);
 $invoice_id = isset($_GET['id'])
     ? (int)$_GET['id']
     : 0;
-require_branch_record_access($conn, 'invoices', $invoice_id, 'invoice_list.php');
+// Create Invoice → preview (the mouse kept on Pay & Print, or Ctrl+P; assets/js/invoice_preview.js):
+// the invoice exactly as it will print, made from the form (POST invoice_preview=1). Nothing is
+// read from or written to the invoice tables; the customer's balance is the one they have now.
+$print_preview = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && !empty($_POST['invoice_preview']);
+if($print_preview){
+    $invoice_id = 0;
+    // The print buttons and the pad editor are not part of a preview.
+    ob_start(static function ($html) {
+        $pos = stripos($html, '</head>');
+        return $pos === false ? $html : substr($html, 0, $pos) . '<style>.toolbar,.inv-set,.inv-box-tool,.invoice-pad-panel{display:none!important}</style>' . substr($html, $pos);
+    });
+}else{
+    require_branch_record_access($conn, 'invoices', $invoice_id, 'invoice_list.php');
+}
+
+// The preview's invoice row: every column of invoices, filled from the Create Invoice form.
+function invoice_print_preview_row($conn, $user_id)
+{
+    $row = [];
+    $fields = mysqli_query($conn, 'SELECT * FROM invoices LIMIT 0');
+    foreach(($fields ? mysqli_fetch_fields($fields) : []) as $field) $row[$field->name] = null;
+    $customer_id = (int)($_POST['customer_id'] ?? 0);
+    $existing = ($_POST['customer_type'] ?? '') !== 'instant' && $customer_id > 0;
+    $customer = null;
+    if($existing){
+        $stmt = mysqli_prepare($conn, 'SELECT customer_name, phone, address, customer_code FROM customers WHERE id=? AND user_id=? LIMIT 1');
+        mysqli_stmt_bind_param($stmt, 'ii', $customer_id, $user_id);
+        mysqli_stmt_execute($stmt);
+        $customer = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt)) ?: null;
+    }
+    $total = round((float)($_POST['grand_total'] ?? 0), 2);
+    $received = round((float)($_POST['cash_received'] ?? 0), 2);
+    $paid = round((float)($_POST['paid_amount'] ?? 0), 2);
+    $due = isset($_POST['due_amount']) && $_POST['due_amount'] !== '' ? round((float)$_POST['due_amount'], 2) : round($total - $paid, 2);
+    return array_merge($row, [
+        'id' => 0,
+        'user_id' => (int)$user_id,
+        'branch_id' => function_exists('selected_branch_id') ? (int)selected_branch_id($conn, true) : 0,
+        'invoice_no' => 'PREVIEW',
+        'invoice_date' => date('Y-m-d'),
+        'created_at' => date('Y-m-d H:i:s'),
+        'customer_id' => $customer ? $customer_id : 0,
+        'customer_name' => $customer ? (string)$customer['customer_name'] : (trim((string)($_POST['customer_name'] ?? '')) !== '' ? trim((string)$_POST['customer_name']) : 'Instant Customer'),
+        'phone' => $customer ? (string)$customer['phone'] : trim((string)($_POST['customer_phone'] ?? '')),
+        'address' => $customer ? (string)$customer['address'] : trim((string)($_POST['customer_address'] ?? '')),
+        'customer_code' => $customer ? (string)$customer['customer_code'] : '',
+        'total_amount' => $total,
+        'paid_amount' => $paid,
+        'due_amount' => $due,
+        'cash_received' => $received > 0 ? $received : null,
+        'cash_return' => $received > 0 ? max(0, round($received - $total, 2)) : 0,
+        'payment_status' => $due <= 0.009 ? 'paid' : ($paid > 0.009 ? 'partial' : 'due'),
+        'accounting_status' => 'posted',
+        'notes' => trim((string)($_POST['notes'] ?? '')),
+        'created_by_type' => 'user',
+        'created_by_user_id' => (int)($_SESSION['login_user_id'] ?? $user_id),
+        'created_by_name' => (string)($_SESSION['login_name'] ?? ''),
+    ]);
+}
 $reload_parent = isset($_GET['reload_parent'])
     ? trim((string)$_GET['reload_parent'])
     : '';
@@ -55,7 +113,7 @@ mysqli_stmt_bind_param(
 mysqli_stmt_execute($stmt);
 
 $result = mysqli_stmt_get_result($stmt);
-$invoice = mysqli_fetch_assoc($result);
+$invoice = $print_preview ? invoice_print_preview_row($conn, $user_id) : mysqli_fetch_assoc($result);
 
 if(!$invoice){
     die("Invoice Not Found");
@@ -131,7 +189,7 @@ if($is_existing_customer_invoice){
     $customer_balance_before_invoice += $source_invoice_payment_total;
     // The balance as it was when the invoice was made: a later invoice, payment or previous due entry
     // must not change an old invoice's print (customer_due_allocation_helper.php).
-    if(function_exists('customer_balance_before_invoice')){
+    if(function_exists('customer_balance_before_invoice') && !$print_preview){
         $customer_balance_before_invoice = customer_balance_before_invoice($conn, $user_id, $customer_id, $invoice_id);
         // Paid: what came with the invoice itself (money that cleared it later, from another invoice or a receipt, is not part of this print).
         $cash_paid_amount = max(0.0, round($cash_paid_amount - customer_invoice_later_payments($conn, $user_id, $customer_id, $invoice_id), 2));
@@ -242,8 +300,31 @@ mysqli_stmt_execute($stmt);
 $items_result = mysqli_stmt_get_result($stmt);
 $items = [];
 
-while($row = mysqli_fetch_assoc($items_result)){
+while(!$print_preview && ($row = mysqli_fetch_assoc($items_result))){
     $items[] = $row;
+}
+// Preview: the form's lines (price as typed, the line total after its product discount).
+if($print_preview){
+    $preview_ids = array_values(array_filter(array_map('intval', (array)($_POST['product_id'] ?? []))));
+    $preview_products = [];
+    if($preview_ids){
+        $preview_result = mysqli_query($conn, 'SELECT id, product_name, sku, sub_category FROM products WHERE user_id=' . (int)$user_id . ' AND id IN (' . implode(',', $preview_ids) . ')');
+        while($preview_result && ($preview_row = mysqli_fetch_assoc($preview_result))) $preview_products[(int)$preview_row['id']] = $preview_row;
+    }
+    foreach((array)($_POST['product_id'] ?? []) as $line => $product_id){
+        $product_id = (int)$product_id;
+        if($product_id <= 0 || !isset($preview_products[$product_id])) continue;
+        $quantity = (float)($_POST['qty'][$line] ?? 0);
+        $price = round((float)($_POST['price'][$line] ?? 0), 2);
+        $line_total = round((float)($_POST['line_total'][$line] ?? ($price * $quantity)), 2);
+        $items[] = [
+            'id' => 0, 'invoice_id' => 0, 'product_id' => $product_id,
+            'product_name' => $preview_products[$product_id]['product_name'], 'sku' => $preview_products[$product_id]['sku'], 'sub_category' => $preview_products[$product_id]['sub_category'],
+            'variant_name' => trim((string)($_POST['variant_name'][$line] ?? '')), 'quantity' => $quantity,
+            'unit_price' => $quantity != 0.0 ? round($line_total / $quantity, 4) : $price, 'total_price' => $line_total,
+            'serial_no' => '', 'warranty_months' => 0, 'preview_price' => $price,
+        ];
+    }
 }
 
 // POS receipt: product discount of each line (product charges of type "less").
@@ -260,6 +341,10 @@ if($pos_item_ids && $pos_charge_table && mysqli_num_rows($pos_charge_table) > 0)
 $pos_show_discount = false;
 foreach($items as $pos_index => $pos_item){
     $pos_per_unit = $pos_line_discounts[(int)($pos_item['id'] ?? 0)] ?? 0.0;
+    if(isset($pos_item['preview_price'])){
+        // Preview: the price as typed and the product discount taken off the line.
+        $pos_per_unit = max(0, (float)$pos_item['preview_price'] - (float)$pos_item['unit_price']);
+    }
     $items[$pos_index]['pos_price'] = (float)$pos_item['unit_price'] + $pos_per_unit;
     $items[$pos_index]['pos_discount'] = round($pos_per_unit * abs((float)$pos_item['quantity']), 2);
     if($items[$pos_index]['pos_discount'] > 0.004){
@@ -457,8 +542,22 @@ mysqli_stmt_execute($stmt);
 $charges_result = mysqli_stmt_get_result($stmt);
 $charges = [];
 
-while($row = mysqli_fetch_assoc($charges_result)){
+while(!$print_preview && ($row = mysqli_fetch_assoc($charges_result))){
     $charges[] = $row;
+}
+// Preview: the form's charges (Discount, Transport …); a % charge is worked out on the lines' total.
+if($print_preview){
+    $preview_subtotal = array_sum(array_map(static fn($item) => (float)$item['total_price'], $items));
+    $preview_types = [];
+    $preview_result = mysqli_query($conn, 'SELECT id, charge_name, charge_type, charge_value_type FROM invoice_charge_types WHERE user_id=' . (int)$user_id);
+    while($preview_result && ($preview_row = mysqli_fetch_assoc($preview_result))) $preview_types[(int)$preview_row['id']] = $preview_row;
+    foreach((array)($_POST['charge_id'] ?? []) as $line => $charge_type_id){
+        $type = $preview_types[(int)$charge_type_id] ?? null;
+        $value = (float)($_POST['charge_amount'][$line] ?? 0);
+        if(!$type || abs($value) < 0.004) continue;
+        $amount = ($type['charge_value_type'] ?? 'fixed') === 'percent' ? round($preview_subtotal * $value / 100, 2) : round($value, 2);
+        $charges[] = ['amount' => $amount, 'charge_name' => $type['charge_name'], 'charge_type' => $type['charge_type']];
+    }
 }
 
 if(is_super_admin_user() && empty($profile)){

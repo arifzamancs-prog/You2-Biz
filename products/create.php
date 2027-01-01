@@ -9,6 +9,27 @@ require_once '../includes/route_sales_helper.php';
 require_once '../includes/product_image_helper.php';
 
 $user_id = $_SESSION['user_id'];
+// Product Name, while typing: the company's products with a matching name (up to 10), so the admin
+// sees what exists before naming a new one. Answered before anything else on this page (fast).
+if (isset($_GET['name_suggest'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $suggest_term = trim(mb_substr((string)$_GET['name_suggest'], 0, 100));
+    $suggest_rows = [];
+    if (mb_strlen($suggest_term) >= 2) {
+        $suggest_like = '%' . addcslashes($suggest_term, '%_\\') . '%';
+        $suggest_start = addcslashes($suggest_term, '%_\\') . '%';
+        $suggest_owner = (int)$user_id;
+        $suggest_stmt = mysqli_prepare($conn, "SELECT p.product_name, p.sku, p.status, c.category_name FROM products p LEFT JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id
+            WHERE p.user_id=? AND p.product_name LIKE ? ORDER BY (p.product_name=?) DESC, (p.product_name LIKE ?) DESC, p.product_name LIMIT 10");
+        mysqli_stmt_bind_param($suggest_stmt, 'isss', $suggest_owner, $suggest_like, $suggest_term, $suggest_start);
+        mysqli_stmt_execute($suggest_stmt);
+        foreach (mysqli_fetch_all(mysqli_stmt_get_result($suggest_stmt), MYSQLI_ASSOC) as $suggest_row) {
+            $suggest_rows[] = ['name' => (string)$suggest_row['product_name'], 'code' => (string)($suggest_row['sku'] ?? ''), 'category' => (string)($suggest_row['category_name'] ?? ''), 'inactive' => ($suggest_row['status'] ?? 'active') !== 'active'];
+        }
+    }
+    echo json_encode(['rows' => $suggest_rows], JSON_UNESCAPED_UNICODE);
+    exit;
+}
 require_once '../includes/code_sequence_helper.php';
 $catalog_branch_id = ($_SESSION['company_type'] ?? '') === 'Restaurant & Cafe' ? selected_branch_id($conn, true) : 0;
 $catalog_branch_column = $catalog_branch_id > 0 ? 'branch_id,' : '';
@@ -466,12 +487,19 @@ if (!$modal_form) {
                             Product Name
                         </label>
 
+                        <?php // While typing: the existing products with a matching name show under the box. ?>
+                        <div class="product-name-suggest-wrap" style="position:relative">
                         <input
                             type="text"
                             name="product_name"
                             class="form-control"
                             value="<?= htmlspecialchars((string)($form_data['product_name'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                            autocomplete="off"
+                            data-suggest-url="<?= htmlspecialchars(app_path('products/create.php'), ENT_QUOTES, 'UTF-8') ?>"
                             required>
+                        <div class="product-name-suggest" style="display:none;position:absolute;left:0;right:0;top:100%;z-index:1060;background:#fff;border:1px solid #ced4da;border-top:0;border-radius:0 0 6px 6px;box-shadow:0 8px 20px rgba(0,0,0,.15);max-height:260px;overflow:auto;font-size:13.5px"></div>
+                        </div>
+                        <small class="product-name-same text-danger" style="display:none"><i class="fas fa-exclamation-circle mr-1"></i>A product with this name already exists.</small>
 
                     </div>
 
@@ -882,6 +910,57 @@ category.addEventListener('change',syncVariants); syncVariants();
 if($variant_photos_enabled) echo eshop_variant_photo_script('#variant-opening-fields input[type=number]', ['^variant_opening_qty', 'variant_photo']);
 ?>
 <?php // Product Photo: drag & drop a photo onto the box, or choose it as before. ?>
+<script>
+// Product Name: the existing products with a matching name, listed while typing (after 2 letters).
+// A click on one puts its name in the box; the same name already used is pointed out in red.
+(function(){
+  const input=document.querySelector('input[name="product_name"][data-suggest-url]'); if(!input) return;
+  const list=input.parentNode.querySelector('.product-name-suggest'), same=input.closest('.form-group').querySelector('.product-name-same');
+  const esc=v=>String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let timer=null, seq=0, items=[], pick=-1;
+  const hide=()=>{ list.style.display='none'; pick=-1; };
+  const mark=()=>{ [...list.children].forEach((row,i)=>{ row.style.background=i===pick?'#e8f1ff':''; }); };
+  function render(rows, term){
+    items=rows;
+    const t=term.toLowerCase();
+    same.style.display=rows.some(r=>r.name.trim().toLowerCase()===t)?'':'none';
+    if(!rows.length){ list.innerHTML='<div style="padding:6px 10px;color:#6c757d">No product with this name yet.</div>'; list.style.display=''; return; }
+    list.innerHTML=rows.map((r,i)=>{
+      const at=r.name.toLowerCase().indexOf(t);
+      const name=at<0?esc(r.name):esc(r.name.slice(0,at))+'<b>'+esc(r.name.slice(at,at+term.length))+'</b>'+esc(r.name.slice(at+term.length));
+      return '<div data-i="'+i+'" style="padding:6px 10px;cursor:pointer;border-top:1px solid #f1f3f5">'+name
+        +(r.code?' <small class="text-muted">['+esc(r.code)+']</small>':'')
+        +(r.category?' <small class="text-muted">· '+esc(r.category)+'</small>':'')
+        +(r.inactive?' <small class="text-danger">(inactive)</small>':'')+'</div>';
+    }).join('');
+    list.style.display='';
+    pick=-1;
+  }
+  function lookup(){
+    const term=input.value.trim();
+    if(term.length<2){ hide(); same.style.display='none'; return; }
+    const my=++seq;
+    fetch(input.dataset.suggestUrl+'?name_suggest='+encodeURIComponent(term),{credentials:'same-origin'})
+      .then(r=>r.json()).then(d=>{ if(my===seq && document.activeElement===input) render((d&&d.rows)||[], term); else if(my===seq) same.style.display=((d&&d.rows)||[]).some(r=>r.name.trim().toLowerCase()===term.toLowerCase())?'':'none'; })
+      .catch(()=>{});
+  }
+  input.addEventListener('input',()=>{ clearTimeout(timer); timer=setTimeout(lookup,250); });
+  input.addEventListener('focus',()=>{ if(input.value.trim().length>=2) lookup(); });
+  input.addEventListener('blur',()=>setTimeout(hide,180));
+  input.addEventListener('keydown',e=>{
+    if(list.style.display==='none'||!items.length) return;
+    if(e.key==='ArrowDown'){ e.preventDefault(); pick=Math.min(items.length-1,pick+1); mark(); }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); pick=Math.max(0,pick-1); mark(); }
+    else if(e.key==='Enter'&&pick>=0){ e.preventDefault(); input.value=items[pick].name; hide(); lookup(); }
+    else if(e.key==='Escape'){ hide(); }
+  });
+  list.addEventListener('mousedown',e=>{
+    const row=e.target.closest('[data-i]'); if(!row) return;
+    e.preventDefault();
+    input.value=items[+row.dataset.i].name; hide(); same.style.display='';
+  });
+})();
+</script>
 <script src="<?= htmlspecialchars(app_path('assets/js/file_drop.js') . '?v=' . @filemtime(__DIR__ . '/../assets/js/file_drop.js')); ?>"></script>
 <script>if (window.FileDrop) FileDrop.attach(document.getElementById('product_photo'), { text: 'Drag & drop the product photo here, or choose a file', wrongType: 'Use a JPG, PNG or WEBP photo.' });</script>
 <?php // Purchase Details / Product Serial switches open as they were last left (not after a failed save). ?>

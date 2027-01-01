@@ -80,6 +80,8 @@
         form.addEventListener('change', function (event) {
             var select = event.target;
             if (!select || !select.name) return;
+            // A filter the page applies itself, on the rows it has (Products: Category / Sub Cat. / Model).
+            if (select.hasAttribute('data-client-filter')) return;
             // The first list is Category, the second Sub Cat.; a new category starts with
             // all of its sub categories.
             var selects = form.querySelectorAll('select[name]');

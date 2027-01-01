@@ -246,7 +246,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                 <?php if(($row['accounting_status'] ?? 'posted') === 'pending'){ ?>
                                 <a href="view_invoice.php?id=<?= (int)$row['id']; ?>" title="View invoice"><?= htmlspecialchars((string)$row['invoice_no'], ENT_QUOTES, 'UTF-8'); ?></a>
                                 <?php }else{ ?>
-                                <a href="print_invoice.php?id=<?= (int)$row['id']; ?>" target="_blank" title="Print invoice"><?= htmlspecialchars((string)$row['invoice_no'], ENT_QUOTES, 'UTF-8'); ?></a>
+                                <a href="print_invoice.php?id=<?= (int)$row['id']; ?>" data-print-in-page="1" title="Print invoice"><?= htmlspecialchars((string)$row['invoice_no'], ENT_QUOTES, 'UTF-8'); ?></a>
                                 <?php } ?>
                             </td>
 
@@ -360,7 +360,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                    class="btn btn-info btn-sm"
                                    title="Print invoice"
                                    aria-label="Print invoice"
-                                   target="_blank">
+                                   data-print-in-page="1">
                                     <i class="fas fa-print"></i>
                                 </a>
                                 <?php // PDF: the invoice exactly as it prints, saved as a file (assets/js/invoice_pdf.js). ?>
@@ -408,8 +408,7 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
                                 <?php $is_eshop_row = ($row['created_by_type'] ?? '') === 'eshop'; ?>
                                 <?php if(($row['accounting_status'] ?? 'posted') === 'pending'){ ?>
                                     <a href="post_invoice.php?id=<?php echo $row['id']; ?>&reload_parent=invoice_list"
-                                       target="invoicePrintWindow"
-                                       onclick="setTimeout(function(){ window.location.href='invoice_list.php'; }, 250);"
+                                       data-print-in-page="1" data-reload="1"
                                        class="btn btn-success btn-sm"
                                        <?= $is_eshop_row ? 'title="Confirm the online order: stock is deducted, money stays due (cash on delivery)."' : '' ?>>
                                         <?= $is_eshop_row ? 'Create Invoice' : 'Pay & Print' ?>
@@ -542,6 +541,8 @@ $invoice_wallets = paid_wallets_for_sales_invoices($conn, $user_id, $invoice_ids
 <?php
 // Invoice PDF button: the two libraries load only when a PDF is asked for.
 $invoice_pdf_v = static fn($file) => app_path($file) . '?v=' . (int)@filemtime(dirname(__DIR__) . '/' . $file);
+// Invoice number, Print and Pay & Print: printed here, without a new tab (assets/js/print_in_page.js).
+$page_script .= '<script src="' . htmlspecialchars($invoice_pdf_v('assets/js/print_in_page.js')) . '"></script>';
 $page_script .= '<script>window.INVOICE_PDF=' . json_encode(['libs' => [$invoice_pdf_v('assets/vendor/html2canvas.min.js'), $invoice_pdf_v('assets/vendor/jspdf.umd.min.js')]], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) . ';</script>'
     . '<script src="' . htmlspecialchars($invoice_pdf_v('assets/js/invoice_pdf.js')) . '"></script>';
 ?>

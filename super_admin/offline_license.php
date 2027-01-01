@@ -27,6 +27,14 @@ $csrf = $_SESSION['offline_license_admin_csrf'];
 $message = '';
 $made_key = '';
 $form = ['pc_id' => '', 'expiry' => date('Y-m-d', strtotime('+1 year')), 'note' => ''];
+// Renewing (a new key before the old one ends): the PC of this company's last key, valid one year
+// more from the later of today and that key's expiry.
+$last_key = mysqli_fetch_assoc(mysqli_query($conn, 'SELECT pc_id, expiry FROM offline_licenses WHERE company_id=' . (int)$company_id . ' ORDER BY id DESC LIMIT 1'));
+if ($last_key) {
+    $form['pc_id'] = (string)$last_key['pc_id'];
+    $form['expiry'] = date('Y-m-d', strtotime(max(date('Y-m-d'), (string)$last_key['expiry']) . ' +1 year'));
+    $form['note'] = 'Renewal';
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $form = ['pc_id' => you2biz_license_clean_pc_id($_POST['pc_id'] ?? ''), 'expiry' => (string)($_POST['expiry'] ?? ''), 'note' => mb_substr(trim((string)($_POST['note'] ?? '')), 0, 255)];
     if (!hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) $message = 'The page expired. Please try again.';

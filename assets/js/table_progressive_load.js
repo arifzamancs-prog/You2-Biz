@@ -8,6 +8,7 @@
  * <table id="…" data-rows-total data-rows-next><tbody>…rows…</tbody></table>.
  *
  * TableProgressiveLoad(tableId, label, url): url = the list's address (default: this page).
+ * It loads quietly (no progress line); label is kept for the calls that pass it.
  * Calling it again (for example after a filter) stops the earlier loading and starts over.
  */
 (function () {
@@ -33,9 +34,10 @@
         var table = $(tableEl).DataTable();
         var tries = 0;
 
-        function show() {
-            note.html('<i class="fas fa-spinner fa-spin mr-1"></i>' + (label || 'Loading') + '… ' + next + ' of ' + total);
-        }
+        // Quiet (user, 2027-01-01): nothing is shown while the rest loads. The spinning icon and the
+        // "Loading … N of M" line sat on the list's lower edge and made a scroll bar flash on and off,
+        // so the page shook. The page is usable at once; only a failure is shown.
+        function show() {}
 
         // Rows that came in are drawn once at the end, not after every part: redrawing each time
         // changed "Showing … of …", the page buttons and the rows shown, and the page shook. A part is

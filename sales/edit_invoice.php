@@ -830,6 +830,8 @@ document.addEventListener('DOMContentLoaded', function(){
 <?php // Mouse on a line's Price: the product's last 3 sales.
 require_once '../includes/product_price_history_helper.php';
 echo product_price_history_script();
+// Keyboard: the page opens on the Customer box (the first product when the customer cannot change); Tab goes on, Esc goes back (assets/js/form_key_nav.js).
+$page_script = ($page_script ?? '') . '<script src="' . htmlspecialchars(app_path('assets/js/form_key_nav.js') . '?v=' . (int)@filemtime(dirname(__DIR__) . '/assets/js/form_key_nav.js')) . '"></script><script>FormKeyNav(' . json_encode('#edit-customer, #edit-invoice-items select.product') . ');</script>';
 require_once '../includes/footer.php'; ?>
 <script>
 

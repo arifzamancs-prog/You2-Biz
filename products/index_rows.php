@@ -27,7 +27,8 @@
             mysqli_stmt_close($variant_stock_stmt);
             ?>
 
-            <tr>
+            <?php // Category / Sub Cat. / Model of the row, for the filters in the browser (index.php). ?>
+            <tr data-cat="<?= (int)($row['category_id'] ?? 0); ?>" data-sub="<?= htmlspecialchars((string)($row['product_sub_category'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" data-model="<?= htmlspecialchars(trim((string)($product_purchase_details[(int)$row['id']]['model'] ?? '')), ENT_QUOTES, 'UTF-8'); ?>">
                 <?php if($product_photos_enabled){ ?><td><button type="button" class="product-photo-preview" data-photo-src="<?= htmlspecialchars(product_image_url($conn, $row['photo_path'] ?? ''), ENT_QUOTES, 'UTF-8'); ?>" data-photo-alt="<?= htmlspecialchars($row['product_name'], ENT_QUOTES, 'UTF-8'); ?>" title="Click to view larger photo"><img src="<?= htmlspecialchars(product_image_url($conn, $row['photo_path'] ?? '')); ?>" alt="<?= htmlspecialchars($row['product_name']); ?>" style="width:46px;height:46px;object-fit:cover;border-radius:4px"></button></td><?php } ?>
 
                 <td class="product-name-column<?= !$product_photos_enabled ? ' inventory-product-column' : '' ?>">

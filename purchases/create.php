@@ -810,6 +810,8 @@ if($purchase_ctn_pcs) $page_script = ($page_script ?? '') . '<script>jQuery(func
 });</script>';
 if($hide_new_product_option) $page_script = ($page_script ?? '') . quick_add_product_script('#purchaseTable');
 if($purchase_quick_vendor !== '') $page_script = ($page_script ?? '') . quick_add_contact_script('vendor', 'select.supplier-select');
+// Keyboard: the page opens on the Vendor box; Tab goes on, Esc goes back (assets/js/form_key_nav.js).
+$page_script = ($page_script ?? '') . '<script src="' . htmlspecialchars(app_path('assets/js/form_key_nav.js') . '?v=' . (int)@filemtime(dirname(__DIR__) . '/assets/js/form_key_nav.js')) . '"></script><script>FormKeyNav(' . json_encode('.supplier-select') . ');</script>';
 require_once "../includes/footer.php";
 
 ?>

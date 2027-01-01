@@ -309,8 +309,10 @@ value="<?= $product['id']; ?>"
 <?php if($purchase_serial_enabled){
     $line_pid = (int)$item['product_id'];
     $line_serial_on = !empty($pw_map[$line_pid]);
-    $line_serials = $line_serial_on ? array_splice($purchase_line_serials[$line_pid], 0, (int)$item['quantity']) : [];
-    if(!isset($purchase_line_serials[$line_pid])) $purchase_line_serials[$line_pid] = [];
+    // A product with serials on but none saved for this purchase yet: an empty list, not null
+    // (array_splice() needs an array; live Error Log 2027-01-01).
+    if(!isset($purchase_line_serials[$line_pid]) || !is_array($purchase_line_serials[$line_pid])) $purchase_line_serials[$line_pid] = [];
+    $line_serials = $line_serial_on ? array_splice($purchase_line_serials[$line_pid], 0, max(0, (int)$item['quantity'])) : [];
     $line_warranty = $item['warranty_months'] ?? null;
     if($line_warranty === null && $line_serial_on) $line_warranty = $pw_map[$line_pid][0];
 ?>
@@ -687,5 +689,7 @@ $(function(){
 }
 
 if(!empty($sale_by_model_on)) $page_script .= sale_by_model_script('#purchaseTable', $sale_by_model_map);
+// Keyboard: the page opens on the Vendor box; Tab goes on, Esc goes back (assets/js/form_key_nav.js).
+$page_script = ($page_script ?? '') . '<script src="' . htmlspecialchars(app_path('assets/js/form_key_nav.js') . '?v=' . (int)@filemtime(dirname(__DIR__) . '/assets/js/form_key_nav.js')) . '"></script><script>FormKeyNav(' . json_encode('.supplier-select') . ');</script>';
 require_once '../includes/footer.php';
 ?>
