@@ -174,11 +174,16 @@
             if (!table[0].offsetWidth) return;
             // Natural widths first (for columns never resized), then the saved ones.
             table.find('colgroup').remove(); // a page's own fixed column sizes give way to the user's
-            table.removeClass('tt-fixed').css({tableLayout: 'auto', width: '', minWidth: '0'});
-            ths.each(function () { this.style.width = ''; });
+            table.removeClass('tt-fixed').css({tableLayout: 'auto', minWidth: '0'});
+            clearW(table[0]);
+            ths.each(function () { clearW(this); });
             var widths = ths.map(function () { return saved.widths[headerName(this)] || this.offsetWidth; }).get();
-            ths.each(function (i) { this.style.width = widths[i] + 'px'; });
-            table.addClass('tt-fixed').css({tableLayout: 'fixed', width: widths.reduce(function (a, b) { return a + b; }, 0) + 'px'});
+            // Every column's width is set firmly (!important), not only the one dragged: a page's own
+            // column CSS (e.g. "width:auto!important" on Sale Price) would otherwise win on the others,
+            // that column would take the spare room and a neighbour (Stock) was squeezed to nothing.
+            ths.each(function (i) { setW(this, widths[i]); });
+            table.addClass('tt-fixed').css({tableLayout: 'fixed'});
+            table[0].style.setProperty('width', widths.reduce(function (a, b) { return a + b; }, 0) + 'px', 'important');
         }
         function grips() {
             table.find('thead th').each(function () {
