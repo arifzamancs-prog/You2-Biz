@@ -731,6 +731,7 @@ $sql = "SELECT u.id,
                u.last_login,
                u.created_at,
                s.designation,
+               COALESCE(NULLIF(s.photo,''), NULLIF(u.avatar,'')) AS display_photo,
                COALESCE(NULLIF(b.branch_name,''), 'Head Office') AS branch_name
         FROM users u
         LEFT JOIN staff s ON s.id=u.staff_id AND s.user_id=u.owner_id
@@ -994,6 +995,7 @@ require_once '../includes/sidebar.php';
 
                     <thead>
                         <tr>
+                            <th data-orderable="false">Photo</th>
                             <th>Name</th>
                             <th>Designation</th>
                             <th>Login Username</th>
@@ -1009,6 +1011,15 @@ require_once '../includes/sidebar.php';
                         <?php foreach($managers as $row){ ?>
 
                             <tr>
+                                <?php // Photo left of Name (user, 2027-01-02): the staff photo, else the login's avatar, as on the Staff List. ?>
+                                <?php $photo_url = staff_photo_public_url($row['display_photo'] ?? ''); ?>
+                                <td class="text-center">
+                                    <?php if($photo_url !== ''){ ?>
+                                        <img src="<?= htmlspecialchars($photo_url, ENT_QUOTES, 'UTF-8'); ?>" alt="<?= htmlspecialchars($row['name'], ENT_QUOTES, 'UTF-8'); ?>" loading="lazy" style="width:40px;height:40px;object-fit:cover;border-radius:50%;">
+                                    <?php }else{ ?>
+                                        <span class="d-inline-flex align-items-center justify-content-center text-muted" style="width:40px;height:40px;border-radius:50%;background:#eef1f5;" title="No photo"><i class="fas fa-user"></i></span>
+                                    <?php } ?>
+                                </td>
                                 <td><?= htmlspecialchars($row['name']); ?></td>
                                 <td>
                                     <?= htmlspecialchars($row['designation'] ?: '-'); ?>

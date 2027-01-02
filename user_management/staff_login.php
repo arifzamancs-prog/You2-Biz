@@ -1,6 +1,6 @@
 <?php
-// Login as a staff member (includes/staff_login_helper.php): Super Admin without a password; the
-// company admin with the staff member's Login ID and password. The staff login or profile may be
+// Login as a staff member (includes/staff_login_helper.php): Super Admin and the company admin, one
+// click, without the staff member's Login ID and password (user, 2027-01-02). The staff login or profile may be
 // inactive (user, 2026-12-31).
 require_once '../includes/auth.php';
 require_once '../includes/db.php';
@@ -28,8 +28,7 @@ if (!$manager) {
     header('Location: ' . $back . '?error=' . urlencode('Staff login not found.'));
     exit;
 }
-// The company admin's own login must give the staff Login ID ("name" or "name@company") and
-// password; Super Admin does not.
+// No Login ID / password is asked now (staff_login_needs_password() is false); kept for the box.
 $typed_id = strtolower(trim((string)($_POST['staff_username'] ?? '')));
 if ($typed_id !== '' && strpos($typed_id, '@') === false) $typed_id .= '@' . $company_id;
 $pass_ok = !staff_login_needs_password()

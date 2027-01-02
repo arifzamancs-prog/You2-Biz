@@ -3,8 +3,8 @@
  * Login as a staff member (user, 2026-12-31):
  *   Super Admin (in the company through Admin Access): a Login button on Access Management and on
  *   the Staff List, one click, no password.
- *   The company admin's own login: the button only on Access Management, and the staff member's
- *   Login ID and password must be typed.
+ *   The company admin's own login: the button only on Access Management, one click too; the staff
+ *   member's Login ID and password are no longer asked (user, 2027-01-02).
  * The admin session is kept aside (staff_login_backup) and comes back with "Return to Admin"
  * (user_management/end_staff_login.php).
  * Like Super Admin → Admin Access it has no login side effects: the staff member's last login,
@@ -17,11 +17,18 @@ function staff_login_allowed()
     return ($_SESSION['user_role'] ?? '') === 'admin' && empty($_SESSION['staff_login']) && (int)($_SESSION['user_id'] ?? 0) > 0;
 }
 
-// Super Admin (working in the company through Admin Access / Live Support) logs in without the
-// staff password; the company admin's own login must type it (user, 2026-12-31).
+// Neither Super Admin nor the company admin types the staff Login ID / password any more (user,
+// 2027-01-02: "admin ke staff er login pass deya lagbe na"). The box (staff_login_password_script)
+// stays in the code, unused, in case it is wanted back.
 function staff_login_needs_password()
 {
-    return empty($_SESSION['super_admin_backup']);
+    return false;
+}
+
+// Super Admin working in the company (Admin Access / Live Support), not the company admin's own login.
+function staff_login_is_super_admin()
+{
+    return !empty($_SESSION['super_admin_backup']);
 }
 
 function staff_login_token()
@@ -37,7 +44,8 @@ function staff_login_button_html($manager_id, $name, $active = true, $staff_list
 {
     $manager_id = (int)$manager_id;
     if ($manager_id <= 0 || !staff_login_allowed()) return '';
-    if ($staff_list && staff_login_needs_password()) return '';
+    // the Staff List shows the button to Super Admin only (user, 2026-12-31)
+    if ($staff_list && !staff_login_is_super_admin()) return '';
     $e = static fn($value) => htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8');
     $class = $active ? 'btn-primary' : 'btn-outline-primary';
     $title = 'Login as ' . $name . ($active ? '' : ' (inactive)');
@@ -70,12 +78,13 @@ function staffLoginAskPassword(form, name){
     box.id = 'staff-login-pass-box';
     box.style.cssText = 'position:fixed;inset:0;z-index:20000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center';
     box.innerHTML = '<div style="background:#fff;border-radius:6px;padding:18px;width:340px;max-width:92vw;box-shadow:0 8px 30px rgba(0,0,0,.3)">'
-        + '<div style="font-weight:600;margin-bottom:10px"></div>'
+        + '<div class="staff-login-pass-title" style="font-weight:600;margin-bottom:10px"></div>'
         + '<input type="text" class="form-control mb-2" placeholder="Staff Login ID" autocomplete="off">'
         + '<input type="password" class="form-control" placeholder="Staff password" autocomplete="new-password">'
         + '<div class="text-danger small mt-1" style="min-height:18px"></div>'
         + '<div style="text-align:right;margin-top:12px"><button type="button" class="btn btn-secondary btn-sm mr-2">Cancel</button><button type="button" class="btn btn-primary btn-sm">Login</button></div></div>';
-    box.querySelector('div div').textContent = 'Log in as ' + name;
+    // its own class: "div div" was the whole card, and filling it wiped the boxes and buttons
+    box.querySelector('.staff-login-pass-title').textContent = 'Log in as ' + name;
     var user = box.querySelectorAll('input')[0], input = box.querySelectorAll('input')[1];
     var btns = box.querySelectorAll('button');
     var close = function(){ box.remove(); };
