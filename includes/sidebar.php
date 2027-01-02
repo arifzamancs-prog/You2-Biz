@@ -799,9 +799,11 @@ unset($_SESSION['company_switch_notice']);
                 ];
                 $can_manage_staff = !is_manager_user() || manager_has_permission('staff');
                 if(is_manager_user() && !$can_manage_staff) $sidebar_staff_items = [];
-                if(is_manager_user()) $sidebar_staff_items[] = ['href' => app_path('staff/leave_application.php'), 'label' => 'Leave Application', 'icon' => 'fas fa-file-medical'];
+                // A staff login without staff permission sees only its own part: "My Status" with
+                // "Submit Application" (user, 2027-01-02); staff managers keep "Staff Manage".
+                if(is_manager_user()) $sidebar_staff_items[] = ['href' => app_path('staff/leave_application.php'), 'label' => $can_manage_staff ? 'Leave Application' : 'Submit Application', 'icon' => 'fas fa-file-medical'];
                 if($can_manage_staff || is_manager_user()){
-                    sidebar_tree('Staff Manage', 'fas fa-user-tie', $sidebar_staff_items);
+                    sidebar_tree($can_manage_staff ? 'Staff Manage' : 'My Status', 'fas fa-user-tie', $sidebar_staff_items);
                 }
                 ?>
 
@@ -1910,8 +1912,8 @@ body.sb-dragging, body.sb-dragging * { cursor: grabbing !important; user-select:
             previous = item;
         }
     });
-    // Staff Manage goes to the bottom of its menu group.
-    const staff = topItem(['Staff Manage']);
+    // Staff Manage (a staff login's own "My Status") goes to the bottom of its menu group.
+    const staff = topItem(['Staff Manage', 'My Status']);
     if (staff) {
         let end = staff.nextElementSibling;
         while (end && !end.classList.contains('nav-header') && !end.classList.contains('sidebar-bottom-break')) end = end.nextElementSibling;
