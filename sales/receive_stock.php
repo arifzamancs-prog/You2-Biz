@@ -38,6 +38,32 @@ $location_label = static function ($id) use ($locations) {
 $send_from_choice = is_admin_user();
 $direction_badge = static fn($from, $to) => '<span class="badge badge-light border">' . $location_kind($from) . ' &rarr; ' . $location_kind($to) . '</span>';
 
+// Date of a send / a receipt (user, 2027-01-02): picked on the form, today by default, never in the
+// future. The send keeps its time of day with the picked date; a receipt dates its new stock there too.
+$rs_pick_date = static function ($value) {
+    $value = trim((string)$value);
+    if ($value === '') return date('Y-m-d');
+    $time = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+    if (!$time || $time->format('Y-m-d') !== $value) throw new RuntimeException('Pick a valid date.');
+    if ($value > date('Y-m-d')) throw new RuntimeException('The date cannot be in the future.');
+    return $value;
+};
+$rs_date_sent = static function ($conn, $user_id, array $ids, $date) {
+    $ids = implode(',', array_map('intval', $ids) ?: [0]);
+    $stmt = mysqli_prepare($conn, "UPDATE stock_distributions SET created_at=CONCAT(?, ' ', TIME(created_at)) WHERE user_id=? AND id IN ({$ids})");
+    mysqli_stmt_bind_param($stmt, 'si', $date, $user_id);
+    mysqli_stmt_execute($stmt);
+};
+$rs_date_received = static function ($conn, $user_id, array $ids, $date) {
+    $ids = implode(',', array_map('intval', $ids) ?: [0]);
+    $stmt = mysqli_prepare($conn, "UPDATE stock_distributions SET received_at=CONCAT(?, ' ', TIME(COALESCE(received_at, NOW()))) WHERE user_id=? AND id IN ({$ids}) AND status='accepted'");
+    mysqli_stmt_bind_param($stmt, 'si', $date, $user_id);
+    mysqli_stmt_execute($stmt);
+    $stmt = mysqli_prepare($conn, "UPDATE stock_batches b INNER JOIN stock_distribution_items i ON i.destination_batch_id=b.id SET b.batch_date=? WHERE b.user_id=? AND i.distribution_id IN ({$ids})");
+    mysqli_stmt_bind_param($stmt, 'si', $date, $user_id);
+    mysqli_stmt_execute($stmt);
+};
+
 // Send stock from this location: Warehouse > Branch, Branch > Warehouse or Branch > Branch.
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '') === 'send_stock') {
     $send_transaction = false;
@@ -53,6 +79,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
         if (!is_array($product_ids) || !preg_match('/^[a-f0-9]{32,64}$/', $base_request_key)) throw new RuntimeException('Invalid send request. Reload the page and try again.');
         if (!isset($locations[$to_branch_id]) || $to_branch_id === $send_from_id) throw new RuntimeException('Select where the stock goes.');
         $note = (string)($_POST['note'] ?? '');
+        $send_date = $rs_pick_date($_POST['send_date'] ?? '');
         $distribution_ids = [];
         mysqli_begin_transaction($conn);
         $send_transaction = true;
@@ -87,6 +114,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? '')
                 if ($pending) fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, 0, $to_branch_id, null, false);
             }
         }
+        $rs_date_sent($conn, $user_id, $distribution_ids, $send_date);
+        if ($auto_receive) $rs_date_received($conn, $user_id, $distribution_ids, $send_date);
         mysqli_commit($conn);
         $send_transaction = false;
         $_SESSION['stock_receive_message'] = 'Stock sent' . ($send_from_id !== $branch_id ? ' from ' . $location_label($send_from_id) : '') . ' to ' . $location_label($to_branch_id) . ($auto_receive ? ' and received there: it is in their stock now.' : '. It will be added there once they receive it.');
@@ -130,6 +159,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && in_array($_POST['action'
         $edit_auto = $kept_ids && is_admin_user() && !is_manager_user() && $edit_from !== $warehouse_location_id && $to_branch_id !== $warehouse_location_id;
         if ($edit_auto) {
             foreach ($kept_ids as $kept_id) fifo_inventory_receive_distribution($conn, $user_id, $kept_id, 0, $to_branch_id, null, false);
+        }
+        // The date picked on Edit (the send's own date by default).
+        if ($kept_ids && ($_POST['action'] ?? '') === 'sent_edit') {
+            $edit_date = $rs_pick_date($_POST['edit_date'] ?? '');
+            $rs_date_sent($conn, $user_id, $kept_ids, $edit_date);
+            if ($edit_auto) $rs_date_received($conn, $user_id, $kept_ids, $edit_date);
         }
         mysqli_commit($conn);
         $edit_transaction = false;
@@ -213,9 +248,15 @@ if ($post_action === '' && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         if($total_received_quantity > $total_sent_quantity){
             throw new RuntimeException('Total received quantity cannot exceed total sent quantity.');
         }
+        $received_date = $rs_pick_date($_POST['received_date'] ?? '');
+        $sent_on = (string)(mysqli_fetch_row(mysqli_query($conn, 'SELECT MAX(DATE(created_at)) FROM stock_distributions WHERE user_id=' . (int)$user_id . ' AND id IN (' . implode(',', array_map('intval', array_keys($damages)) ?: [0]) . ')'))[0] ?? '');
+        if($sent_on !== '' && $received_date < $sent_on){
+            throw new RuntimeException('The receive date cannot be before the send date (' . date('d-m-Y', strtotime($sent_on)) . ').');
+        }
         foreach($damages as $distribution_id => $damaged_quantity){
             fifo_inventory_receive_distribution($conn, $user_id, $distribution_id, $damaged_quantity, $branch_id, $serial_receipts[$distribution_id] ?? null);
         }
+        $rs_date_received($conn, $user_id, array_keys($damages), $received_date);
         $_SESSION['stock_receive_message'] = 'Product stock received successfully.';
         header('Location: receive_stock.php');
         exit;
@@ -373,7 +414,8 @@ require_once '../includes/sidebar.php';
                         <?php } ?>
                     </select>
                 </div>
-                <div class="form-group col-md-4 d-flex align-items-end"><span id="send-direction" class="badge badge-info p-2" hidden></span></div>
+                <div class="form-group col-md-2"><label for="send-date">Date</label><input type="date" id="send-date" name="send_date" class="form-control" value="<?= date('Y-m-d'); ?>" max="<?= date('Y-m-d'); ?>" required></div>
+                <div class="form-group col-md-2 d-flex align-items-end"><span id="send-direction" class="badge badge-info p-2" hidden></span></div>
             </div>
             <div id="send-lines">
                 <div class="form-row send-line">
@@ -416,7 +458,7 @@ require_once '../includes/sidebar.php';
                 ?>
                 <td class="text-nowrap"><a href="../warehouse/print_distribution.php?id=<?= (int)$row['id']; ?>" target="_blank" class="btn btn-sm btn-outline-primary" title="Print"><i class="fas fa-print"></i></a>
                     <?php if ($sent_block === '') { ?>
-                    <button type="button" class="btn btn-sm btn-outline-warning sent-edit-btn" title="Edit" data-from="<?= (int)$row['from_branch_id']; ?>" data-to="<?= (int)$row['to_branch_id']; ?>" data-ref="<?= htmlspecialchars((string)($row['reference_no'] ?? '')); ?>" data-lines="<?= htmlspecialchars(json_encode($edit_lines), ENT_QUOTES, 'UTF-8'); ?>"><i class="fas fa-edit"></i></button>
+                    <button type="button" class="btn btn-sm btn-outline-warning sent-edit-btn" title="Edit" data-date="<?= htmlspecialchars(date('Y-m-d', strtotime($row['created_at']))); ?>" data-from="<?= (int)$row['from_branch_id']; ?>" data-to="<?= (int)$row['to_branch_id']; ?>" data-ref="<?= htmlspecialchars((string)($row['reference_no'] ?? '')); ?>" data-lines="<?= htmlspecialchars(json_encode($edit_lines), ENT_QUOTES, 'UTF-8'); ?>"><i class="fas fa-edit"></i></button>
                     <form method="post" class="d-inline" onsubmit="return confirm('Delete this send (<?= htmlspecialchars(addslashes((string)($row['reference_no'] ?? ''))); ?>)? The stock goes back to where it was sent from.');"><input type="hidden" name="action" value="sent_delete"><input type="hidden" name="ids" value="<?= htmlspecialchars(implode(',', array_map(static fn($item) => (int)$item['id'], $group['items']))); ?>"><button class="btn btn-sm btn-outline-danger" title="Delete"><i class="fas fa-trash"></i></button></form>
                     <?php } else { ?>
                     <span class="d-inline-block" tabindex="0" title="<?= htmlspecialchars($sent_block); ?>"><button type="button" class="btn btn-sm btn-outline-warning" disabled style="pointer-events:none"><i class="fas fa-edit"></i></button> <button type="button" class="btn btn-sm btn-outline-danger" disabled style="pointer-events:none"><i class="fas fa-trash"></i></button></span>
@@ -613,7 +655,7 @@ $my_pending = count(array_filter($my_requests, static fn($request) => $request['
                             <?php } ?>
                         </form>
                     </td>
-                    <td><button form="<?= $form_id; ?>" class="btn btn-success btn-sm" type="submit"<?= $is_selected_request ? ' autofocus' : ''; ?>><i class="fas fa-check mr-1"></i>Receive</button></td></tr>
+                    <td><input type="date" form="<?= $form_id; ?>" name="received_date" class="form-control form-control-sm mb-1" style="min-width:140px" value="<?= date('Y-m-d'); ?>" min="<?= htmlspecialchars(date('Y-m-d', strtotime($row['created_at']))); ?>" max="<?= date('Y-m-d'); ?>" title="Receive date" required><button form="<?= $form_id; ?>" class="btn btn-success btn-sm" type="submit"<?= $is_selected_request ? ' autofocus' : ''; ?>><i class="fas fa-check mr-1"></i>Receive</button></td></tr>
             <?php } } else { ?><tr><td colspan="6" class="text-center text-muted py-4">No product receive request is pending for this branch.</td></tr><?php } ?>
             </tbody>
         </table></div>
@@ -999,6 +1041,7 @@ if (selectedRequest) {
             <input type="hidden" name="action" value="sent_edit">
             <div class="modal-header py-2"><h5 class="modal-title"><i class="fas fa-edit mr-2"></i>Edit Send <small class="text-muted" id="sent-edit-ref"></small></h5><button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button></div>
             <div class="modal-body">
+                <div class="form-group"><label class="mb-1" for="sent-edit-date">Date</label><input type="date" name="edit_date" id="sent-edit-date" class="form-control" max="<?= date('Y-m-d'); ?>" required></div>
                 <div class="form-group"><label class="mb-1">To</label>
                     <select name="to_branch_id" id="sent-edit-to" class="form-control" required>
                         <?php foreach ($locations as $location_id => $location) { ?><option value="<?= (int)$location_id; ?>"><?= htmlspecialchars($location_label($location_id) . ' (' . $location_kind($location_id) . ')'); ?></option><?php } ?>
@@ -1019,6 +1062,7 @@ document.addEventListener('DOMContentLoaded', function () {
         $('#sent-edit-ref').text(btn.data('ref') || '');
         $('#sent-edit-to option').each(function () { $(this).prop('disabled', this.value === from).toggle(this.value !== from); });
         $('#sent-edit-to').val(String(btn.data('to')));
+        $('#sent-edit-date').val(String(btn.data('date') || ''));
         lines.forEach(function (line) {
             var row = $('<tr>');
             row.append($('<td>').text(line.name + (line.variant ? ' (' + line.variant + ')' : '')));

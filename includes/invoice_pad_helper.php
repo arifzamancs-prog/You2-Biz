@@ -202,6 +202,11 @@ function invoice_pad_clean_stamps($list)
     if (!empty($list['net_only'])) {
         $clean['net_only'] = 1;
     }
+    // save_paper: a print of more than one page uses less paper: the next pages keep only the normal
+    // top margin (not page 1's header room) and the foot (signatures) follows the content.
+    if (!empty($list['save_paper'])) {
+        $clean['save_paper'] = 1;
+    }
     // paper: the page size chosen in Invoice Settings (mm). The layout stays as made for its own
     // sheet and is scaled to fit this paper, keeping its proportions.
     if (!empty($list['paper']) && is_array($list['paper']) && is_numeric($list['paper']['w'] ?? null) && is_numeric($list['paper']['h'] ?? null)) {

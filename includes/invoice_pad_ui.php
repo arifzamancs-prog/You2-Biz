@@ -177,13 +177,60 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
 </style>
 <style id="inv-multi-page" media="print"></style>
 <script>
+// Text boxes on the pad (Invoice Settings → T, e.g. terms and conditions) sit on the sheet layer, which
+// prints behind every page. On a long invoice the products / totals reach down to them: the text lay over
+// the rows and came again on each printed page (user, 2027-01-02). Such a box (one the products table or
+// the price block runs into) is shown instead once, in the flow after the totals, before the signatures.
+// Boxes above the products table (header text) and boxes in free space stay where they were placed.
+// The box itself stays in the layer, hidden (it is what Invoice Settings saves); a copy is shown.
+(function () {
+    var side = <?= json_encode((float)$ui['box']['side']); ?>;
+    window.invPadUnflowBoxes = function () {
+        document.querySelectorAll('.inv-box-flow').forEach(function (flow) { flow.parentNode.removeChild(flow); });
+        document.querySelectorAll('#inv-pad-boxes .inv-box[data-flowed]').forEach(function (box) { box.style.display = ''; box.removeAttribute('data-flowed'); });
+    };
+    window.invPadFlowBoxes = function () {
+        window.invPadUnflowBoxes();
+        var page = document.querySelector('.page'), body = document.querySelector('.page-body');
+        if (!page || !body || page.classList.contains('arranging')) return;
+        var items = body.querySelector('table.items'), end = body.querySelector(':scope > .print-end');
+        if (!items) return;
+        var top = items.getBoundingClientRect().top, bottom = top;
+        Array.prototype.forEach.call(body.children, function (child) {
+            if (child === end || child.offsetParent === null) return;
+            bottom = Math.max(bottom, child.getBoundingClientRect().bottom);
+        });
+        var hit = [];
+        document.querySelectorAll('#inv-pad-boxes .inv-box').forEach(function (box) {
+            var r = box.getBoundingClientRect();
+            if (r.height > 0 && r.top < bottom && r.bottom > top) hit.push(box);
+        });
+        if (!hit.length) return;
+        hit.sort(function (a, b) { return (+a.dataset.y) - (+b.dataset.y); });
+        var flow = document.createElement('div');
+        flow.className = 'inv-box-flow';
+        flow.style.cssText = 'position:relative;margin:4mm 0 2mm;break-inside:avoid;page-break-inside:avoid';
+        hit.forEach(function (box) {
+            var copy = box.cloneNode(true);
+            copy.querySelectorAll('.inv-box-tool').forEach(function (tool) { tool.parentNode.removeChild(tool); });
+            copy.style.cssText = 'position:relative;left:auto;top:auto;width:' + (+box.dataset.w) + 'mm;max-width:100%;margin-left:' + Math.max(0, (+box.dataset.x) - side) + 'mm';
+            flow.appendChild(copy);
+            box.setAttribute('data-flowed', '1');
+            box.style.display = 'none';
+        });
+        body.insertBefore(flow, end || null);
+    };
+    window.addEventListener('load', window.invPadFlowBoxes);
+})();
 // More than one page: the sheet's edge-to-edge layout (@page margin 0, room kept by the sheet's
 // padding) would leave page 1 without its bottom margin and the next pages without their top
 // margin. Then the padding is repeated on every page (box-decoration-break: clone), so each page
 // keeps the same writing space, and the pad / objects stay where they are on every page.
 // Runs after the one-page fit above, so a print shrunk onto one page stays as it is.
 (function () {
-    var box = <?= json_encode($ui['box']); ?>, sheet = <?= json_encode($ui['sheet']); ?>;
+    var box = <?= json_encode($ui['box']); ?>, sheet = <?= json_encode($ui['sheet']); ?>, padImage = <?= $ui['image'] ? 'true' : 'false'; ?>;
+    // Save Paper (Invoice Settings): next pages without page 1's header room, foot right after the content.
+    window.invPadSavePaper = <?= !empty($ui['pad']['stamps']['save_paper']) ? 'true' : 'false'; ?>;
     var css = document.getElementById('inv-multi-page');
     window.addEventListener('beforeprint', function () {
         var page = document.querySelector('.page'), body = document.querySelector('.page-body');
@@ -199,11 +246,82 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
         page.style.minHeight = saveP; body.style.flex = saveB;
         var scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--print-fit-scale')) || 1;
         var area = (sheet.h - box.top - box.bottom) * mm;
-        css.textContent = h * scale > area + 2
-            ? '.page{-webkit-box-decoration-break:clone;box-decoration-break:clone;min-height:0 !important}'
-            : '';
+        if (h * scale <= area + 2) { css.textContent = ''; return; }
+        // The next pages keep page 1's header room too (user, 2027-01-02): their writing starts where it
+        // starts on page 1 under the header (banner, company block), so a pre-printed pad's header is not
+        // written over. The top padding grows to that height on every page, and page 1's first block is
+        // pulled up by the same amount, so page 1 stays exactly as it was. The bottom room (the sheet's
+        // bottom padding) is repeated on every page as before.
+        var pageTop = page.getBoundingClientRect().top, headTop = 0;
+        ['.header-line', '.info-grid', '.bill-head', 'table.items'].some(function (sel) {
+            var el = body.querySelector(sel);
+            if (!el || el.offsetParent === null) return false;
+            headTop = (el.getBoundingClientRect().top - pageTop) / mm;
+            return true;
+        });
+        var extra = Math.max(0, Math.min(sheet.h / 2, headTop) - box.top);
+        var first = Array.prototype.find.call(body.children, function (el) { return el.offsetParent !== null; });
+        if (!(extra > 1 && first) || window.invPadSavePaper) extra = 0;
+        // The last page's signatures / thank-you stay at its foot, as on a one-page invoice (user,
+        // 2027-01-02). The pages are laid out here as the printer will (a product row, the price block
+        // and the foot are never split; the products table's heading comes again on each page), and a
+        // gap is put before the foot block so it reaches the last page's bottom.
+        document.querySelectorAll('.inv-foot-gap').forEach(function (el) { el.parentNode.removeChild(el); });
+        // Plain paper (no pad picture) has nothing printed at its foot: a print of more than one page
+        // keeps only a small bottom margin on each page, so it takes fewer pages (user, 2027-01-02).
+        // A pad picture keeps its own bottom room (its printed footer).
+        var padTop = box.top + extra, padBottom = padImage ? box.bottom : Math.min(box.bottom, 10);
+        var usable = (sheet.h - padTop - padBottom) * mm;
+        var end = body.querySelector(':scope > .print-end');
+        if (end && usable > 0 && !window.invPadSavePaper) {
+            var units = [];
+            Array.prototype.forEach.call(body.children, function (el) {
+                if (el === end || el.offsetParent === null) return;
+                var table = el.matches('table.items') ? el : null;
+                if (table && table.tHead && table.tBodies[0]) {
+                    units.push({ el: table.tHead, head: 0 });
+                    Array.prototype.forEach.call(table.tBodies[0].rows, function (row) { units.push({ el: row, head: table.tHead.getBoundingClientRect().height }); });
+                } else {
+                    units.push({ el: el, head: 0 });
+                }
+            });
+            units.push({ el: end, head: 0 });
+            // Each unit's height with the room after it (up to the next unit's top).
+            for (var i = 0; i < units.length; i++) {
+                var r = units[i].el.getBoundingClientRect(), next = units[i + 1] ? units[i + 1].el.getBoundingClientRect().top : r.bottom;
+                units[i].h = Math.max(r.height, next - r.top);
+            }
+            var endH = end.getBoundingClientRect().height;
+            var used = -extra * mm;
+            for (var j = 0; j < units.length - 1; j++) {
+                if (used > 0 && used + units[j].h > usable - mm) used = units[j].head;
+                used += units[j].h;
+            }
+            // The foot does not fit under the rest: it starts a page of its own (a forced page break),
+            // at that page's foot.
+            var ownPage = used + endH > usable - 2 * mm;
+            if (ownPage) used = 0;
+            var gap = usable - used - endH - 3 * mm;
+            if (gap > 0 || ownPage) {
+                var spacer = document.createElement('div');
+                spacer.className = 'inv-foot-gap';
+                spacer.style.cssText = 'height:' + (Math.max(0, gap) / mm).toFixed(1) + 'mm;flex:none' + (ownPage ? ';break-before:page;page-break-before:always' : '');
+                body.insertBefore(spacer, end);
+            }
+        }
+        css.textContent = '.page{-webkit-box-decoration-break:clone;box-decoration-break:clone;min-height:0 !important;padding-bottom:' + padBottom.toFixed(1) + 'mm !important}'
+            + '.inv-foot-gap{display:block}.page-body>.print-end{margin-top:0 !important}'
+            + '.page{min-height:0 !important'
+            + (extra ? ';padding-top:' + padTop.toFixed(1) + 'mm !important}'
+                + '.page-body > .inv-head-pull{margin-top:-' + extra.toFixed(1) + 'mm !important}' : '}');
+        document.querySelectorAll('.inv-head-pull').forEach(function (el) { el.classList.remove('inv-head-pull'); });
+        if (extra) first.classList.add('inv-head-pull');
     });
-    window.addEventListener('afterprint', function () { if (css) css.textContent = ''; });
+    window.addEventListener('afterprint', function () {
+        if (css) css.textContent = '';
+        document.querySelectorAll('.inv-foot-gap').forEach(function (el) { el.parentNode.removeChild(el); });
+        document.querySelectorAll('.inv-head-pull').forEach(function (el) { el.classList.remove('inv-head-pull'); });
+    });
 })();
 </script>
 <?php }
@@ -334,6 +452,11 @@ function invoice_pad_ui_panel(array $ui)
     <div class="inv-group">
         <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-weight:bold;color:#1f2937" title="Print only the Total Amount (the invoice total with VAT, discount and other charges): no Previous Due, Paid, Due or Paid / Due badge. The ledger and dues are not changed.">
             <input type="checkbox" id="inv-net-only"<?= !empty($ui['pad']['stamps']['net_only']) ? ' checked' : ''; ?>> Total Amount Only
+        </label>
+    </div>
+    <div class="inv-group">
+        <label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-weight:bold;color:#1f2937" title="A long invoice on fewer pages: from page 2 on only the normal top margin (no header room), and the signatures follow the totals instead of going to the foot of the last page.">
+            <input type="checkbox" id="inv-save-paper"<?= !empty($ui['pad']['stamps']['save_paper']) ? ' checked' : ''; ?>> Save Paper
         </label>
     </div>
     <?php } ?>
@@ -494,7 +617,10 @@ table[data-cols] th[data-col]{position:relative}
     var saveObjects = function () { send(objectsData(), 'Saving…', function () { say('Saved.'); }); };
     var setArranging = function (on) {
         if (!padOn) return;
+        // Arranging: every text box back on the sheet to be moved; fixed again: placed after the totals if needed.
+        if (on && window.invPadUnflowBoxes) window.invPadUnflowBoxes();
         page.classList.toggle('arranging', on);
+        if (!on && window.invPadFlowBoxes) window.invPadFlowBoxes();
         document.querySelectorAll('.inv-box-text').forEach(function (t) { if (on) t.setAttribute('contenteditable', 'true'); else t.removeAttribute('contenteditable'); });
         arrangeBtn.innerHTML = on ? '&#128274; Fix Objects' : '&#10021; Move Objects';
         arrangeBtn.classList.toggle('on', on);
@@ -858,6 +984,15 @@ table[data-cols] th[data-col]{position:relative}
         });
     }
     // Total Amount Only (Sales Invoice): saved at once, then the page reloads with only the Total Amount.
+    // Save Paper: saved at once (it only changes how a long invoice is split into pages).
+    var savePaper = document.getElementById('inv-save-paper');
+    if (savePaper) {
+        savePaper.addEventListener('change', function () {
+            if (savePaper.checked) stamps.save_paper = 1; else delete stamps.save_paper;
+            send(objectsData(), 'Saving…', function () { say('Saved.'); });
+            window.invPadSavePaper = savePaper.checked;
+        });
+    }
     var netOnly = document.getElementById('inv-net-only');
     if (netOnly) {
         netOnly.addEventListener('change', function () {
