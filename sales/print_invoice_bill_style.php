@@ -40,7 +40,8 @@ $bill_previous_due = $is_existing_customer_invoice ? (float)$customer_balance_di
 $bill_due_before_payment = $sale_amount + $bill_previous_due;
 $bill_due_after_payment = $bill_due_before_payment - $cash_paid_amount;
 // Bill No: the company's invoice count up to this one (its 1st invoice = 1, 11th = 11).
-$bill_no = invoice_bill_no_map($conn, $user_id, $invoice_id);
+// A preview (POST, no saved invoice yet) has no number: the next one is shown.
+$bill_no = (int)$invoice_id > 0 ? invoice_bill_no_map($conn, $user_id, $invoice_id) : count(invoice_bill_no_map($conn, $user_id)) + 1;
 $bill_date = !empty($invoice['invoice_date']) ? date('d-M-Y', strtotime((string)$invoice['invoice_date'])) : '';
 $bill_cheque = function_exists('cheque_print_details') ? cheque_print_details($conn, $user_id, 'invoice', $invoice_id) : null;
 $bill_lines = [

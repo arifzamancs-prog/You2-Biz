@@ -242,6 +242,8 @@ if (!$modal_form) {
 <?php } ?>
 
 <script>
+// In its own scope: the Create Staff popup can load this page again (no "already declared").
+(function(){
 document.getElementById('designation').addEventListener('change', function () {
     const newDesignation = document.getElementById('new_designation');
     newDesignation.style.display = this.value === '__new__' ? 'block' : 'none';
@@ -272,5 +274,6 @@ function updateStaffCodeStatus() {
 staffCode.addEventListener('input', updateStaffCodeStatus);
 staffCode.addEventListener('blur', updateStaffCodeStatus);
 (function(){const input=document.querySelector('input[name="photo"][type="file"]'),preview=document.getElementById('staff-photo-preview');if(!input||!preview)return;const original=preview.getAttribute('src')||'';let objectUrl='';input.addEventListener('change',function(){if(objectUrl){URL.revokeObjectURL(objectUrl);objectUrl='';}const file=input.files&&input.files[0];if(file&&/^image\//.test(file.type)){objectUrl=URL.createObjectURL(file);preview.src=objectUrl;preview.classList.remove('d-none');}else if(original){preview.src=original;preview.classList.remove('d-none');}else{preview.removeAttribute('src');preview.classList.add('d-none');}});})();
+})();
 </script>
 <?php if (!$modal_form) require_once '../includes/footer.php'; ?>

@@ -65,7 +65,19 @@
                 <?php } ?>
 
                 <?php // Stock: of the place chosen (Multi Branch: All Branch or one branch). ?>
-                <td class="all-branch-stock-column">
+                <?php
+                // Pointer on the stock: every branch's stock (Multi Branch).
+                $row_branch_title = '';
+                if (!empty($multi_branch) && $row['category_type'] !== 'non_stock') {
+                    $row_branch_lines = [];
+                    $row_branch_qty = $product_branch_stock[(int)$row['id']] ?? [];
+                    foreach (($product_branch_names ?? []) as $pbs_branch_id => $pbs_branch_name) {
+                        if (isset($row_branch_qty[$pbs_branch_id])) $row_branch_lines[] = $pbs_branch_name . ': ' . rtrim(rtrim(number_format($row_branch_qty[$pbs_branch_id], 2, '.', ','), '0'), '.');
+                    }
+                    $row_branch_title = $row_branch_lines ? implode("\n", $row_branch_lines) : 'No stock in any branch';
+                }
+                ?>
+                <td class="all-branch-stock-column"<?= $row_branch_title !== '' ? ' title="' . htmlspecialchars($row_branch_title) . '" style="cursor:help"' : ''; ?>>
                     <?= $row['category_type'] === 'non_stock' ? 'Not tracked' : number_format($row['current_stock'], 0); ?>
                     <?php
                     $variant_order = $variants_enabled

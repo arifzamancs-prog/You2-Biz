@@ -113,7 +113,9 @@
         ['expenses/index.php', 'expenses/create.php', 'Add Expense'],
         ['moneyin/index.php', 'moneyin/create.php', 'Add Money In'],
         ['customers/index.php', 'customers/create.php', 'Add ' + (config.customerLabel || 'Customer')],
-        ['suppliers/index.php', 'suppliers/create.php', 'Add ' + (config.supplierLabel || 'Supplier')]
+        ['suppliers/index.php', 'suppliers/create.php', 'Add ' + (config.supplierLabel || 'Supplier')],
+        // Customer Ledger (pick a customer first): offered with the customer list.
+        ['customers/index.php', 'customers/customer_ledger.php', (config.customerLabel || 'Customer') + ' Ledger']
     ]).forEach(function (extra) {
         var list = catalogByPath[extra[0]];
         if (!list || catalogByPath[extra[1]]) return;
@@ -123,6 +125,13 @@
         catalogByPath[extra[1]] = item;
     });
     if (!catalog.length) return;
+    // Tile names asked for (user, 2027-01-02): Product Sales Report is the Product Ledger; the two
+    // Previous Due/Advance pages say whose they are.
+    [['reports/product_sales_report.php', 'Product Ledger'],
+     ['sales/opening_due_entry.php', (config.customerLabel || 'Customer') + ' Due/Advance'],
+     ['suppliers/opening_due_entry.php', (config.supplierLabel || 'Vendor') + ' Due/Advance']].forEach(function (rename) {
+        if (catalogByPath[rename[0]]) catalogByPath[rename[0]].label = rename[1];
+    });
 
     // A shortcut of a menu item matches the same page even when its query string differs.
     var findOption = function (path) {
@@ -137,13 +146,17 @@
         'travel/receive_payment.php', 'sales/receive_payment.php', 'suppliers/supplier_payment.php',
         'transactions/index.php', 'sales/warranty_claims.php', 'warehouse/live_report.php',
         'moneyin/index.php', 'sales/invoice_list.php', 'create_invoice/invoice_list.php',
-        'travel/bookings.php', 'travel/visa_tracker.php', 'customers/index.php', 'products/index.php'
+        'travel/bookings.php', 'travel/visa_tracker.php', 'customers/index.php', 'products/index.php',
+        'customers/customer_ledger.php', 'reports/product_sales_report.php', 'sales/opening_due_entry.php', 'suppliers/opening_due_entry.php'
     ];
+    // Added later (user, 2027-01-02): shown once on a panel already customised too; removed
+    // again by the user, they stay away (remembered per login in this browser).
+    var ADDED_V1 = ['customers/customer_ledger.php', 'reports/product_sales_report.php', 'sales/opening_due_entry.php', 'suppliers/opening_due_entry.php'];
     var defaultItems = function () {
         var list = [];
         DEFAULTS.forEach(function (path) {
             var option = findOption(path);
-            if (option && list.length < 12) list.push(copyItem(option));
+            if (option && list.length < 16) list.push(copyItem(option));
         });
         if (list.length < 4) {
             catalog.forEach(function (option) {
@@ -160,12 +173,23 @@
     // switched off) stay saved but are not shown.
     var items = [];
     var unavailable = [];
+    var addedNow = false;
     if (Array.isArray(config.saved)) {
         config.saved.forEach(function (saved) {
             var option = findOption(saved.path);
             if (option) items.push({path: saved.path, label: option.label, icon: saved.icon || option.icon, color: saved.color || option.color});
             else unavailable.push(saved);
         });
+        var addedKey = 'qp_added_v1_' + (config.owner || '');
+        try {
+            if (!localStorage.getItem(addedKey)) {
+                ADDED_V1.forEach(function (path) {
+                    var option = findOption(path);
+                    if (option && items.length < 24 && !items.some(function (x) { return x.path === path; })) { items.push(copyItem(option)); addedNow = true; }
+                });
+                localStorage.setItem(addedKey, '1');
+            }
+        } catch (e) {}
     } else {
         items = defaultItems();
     }
@@ -519,6 +543,8 @@
                 .catch(function (error) { flash(error.message, true); });
         }, 350);
     };
+    // The tiles added to a customised panel are kept there (saved once).
+    if (addedNow) save();
     $('.qp-reset-btn').addEventListener('click', function () {
         if (!confirm('Reset the Quick Panel to its default options?')) return;
         post({action: 'reset'}).then(function () {

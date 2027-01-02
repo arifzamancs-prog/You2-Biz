@@ -84,10 +84,11 @@ function ensure_branch_stock_adjustment_tables($conn)
 }
 ensure_branch_stock_adjustment_tables($conn);
 
-// The branch's on-hand quantity for one product/variant from FIFO batches.
+// The branch's on-hand quantity for one product/variant from FIFO batches. A shortage (sold at
+// zero stock) counts too, so a branch at -31 shows -31, as My Stock does (user, 2027-01-02).
 function branch_stock_on_hand($conn, $user_id, $branch_id, $product_id, $variant_name)
 {
-    $stmt = mysqli_prepare($conn, 'SELECT COALESCE(SUM(remaining_quantity),0) AS qty FROM stock_batches WHERE user_id=? AND branch_id=? AND product_id=? AND variant_name=? AND remaining_quantity>0');
+    $stmt = mysqli_prepare($conn, 'SELECT COALESCE(SUM(remaining_quantity),0) AS qty FROM stock_batches WHERE user_id=? AND branch_id=? AND product_id=? AND variant_name=?');
     mysqli_stmt_bind_param($stmt, 'iiis', $user_id, $branch_id, $product_id, $variant_name);
     mysqli_stmt_execute($stmt);
     $qty = (float)(mysqli_fetch_assoc(mysqli_stmt_get_result($stmt))['qty'] ?? 0);

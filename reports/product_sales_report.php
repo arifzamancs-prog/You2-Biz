@@ -131,10 +131,22 @@ $detail_rows = [];
 $detail_qty = 0;
 $detail_amount = 0;
 if($detail_product_id > 0){
-    $detail_stmt = mysqli_prepare($conn, 'SELECT id, product_name, sku FROM products WHERE id=? AND user_id=? LIMIT 1');
+    $detail_stmt = mysqli_prepare($conn, 'SELECT id, product_name, sku, sub_category FROM products WHERE id=? AND user_id=? LIMIT 1');
     mysqli_stmt_bind_param($detail_stmt, 'ii', $detail_product_id, $user_id);
     mysqli_stmt_execute($detail_stmt);
     $detail_product = mysqli_fetch_assoc(mysqli_stmt_get_result($detail_stmt)) ?: null;
+    // Model (Purchase Details) for the title, next to the Brand (sub_category, as on the invoice).
+    if($detail_product){
+        $detail_product['model'] = '';
+        try{
+            require_once '../includes/product_purchase_details_helper.php';
+            product_purchase_details_schema($conn);
+            $model_row = mysqli_fetch_row(mysqli_query($conn, 'SELECT model FROM product_purchase_details WHERE user_id=' . (int)$user_id . ' AND product_id=' . (int)$detail_product_id . " AND model IS NOT NULL AND model<>'' LIMIT 1"));
+            $detail_product['model'] = trim((string)($model_row[0] ?? ''));
+        }catch(Throwable $e){
+            error_log('Product sales report model: ' . $e->getMessage());
+        }
+    }
 }
 if($detail_product){
     $detail_sql = "SELECT i.id AS invoice_id, i.invoice_no, i.invoice_date, i.customer_id, i.customer_name, c.phone AS customer_phone, ii.variant_name, ii.quantity, ii.unit_price, ii.total_price
@@ -215,6 +227,13 @@ if($detail_product){
 }
 $stock_qty_text = fn($qty) => rtrim(rtrim(number_format((float)$qty, 2, '.', ','), '0'), '.');
 $detail_title = $detail_product ? product_display_name($detail_product['product_name'], (string)$detail_variant) : '';
+// After the name: Model and Brand (user, 2027-01-02), the ones the product has.
+if($detail_product){
+    $detail_extra = [];
+    if(trim((string)($detail_product['model'] ?? '')) !== '') $detail_extra[] = 'Model: ' . trim((string)$detail_product['model']);
+    if(trim((string)($detail_product['sub_category'] ?? '')) !== '') $detail_extra[] = 'Brand: ' . trim((string)$detail_product['sub_category']);
+    if($detail_extra) $detail_title .= ' (' . implode(', ', $detail_extra) . ')';
+}
 $report_title = ($detail_product ? 'Product Sales Report: ' . $detail_title : 'Product Sales Report') . ($report_branch_name !== '' ? ' — ' . $report_branch_name : '');
 
 ?>

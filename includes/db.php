@@ -39,4 +39,7 @@ if(function_exists('refresh_current_manager_permissions')){
 if (isset($_SESSION['user_id']) && (int)$_SESSION['user_id'] > 0) {
     require_once __DIR__ . '/stock_module_helper.php';
     stock_module_bootstrap($conn);
+    // Lookup indexes on the busiest tables (once per deploy / login session).
+    require_once __DIR__ . '/perf_index_helper.php';
+    perf_indexes_ensure($conn);
 }

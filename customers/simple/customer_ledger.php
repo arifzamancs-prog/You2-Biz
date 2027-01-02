@@ -9,6 +9,8 @@ require_once __DIR__ . '/../../includes/ledger_document_helper.php';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
+// Opened without a customer (Quick Panel): pick one first.
+if ((int)($_GET['id'] ?? 0) <= 0) { require_once __DIR__ . '/../../includes/customer_ledger_picker.php'; customer_ledger_picker_page($conn); }
 
 $user_id = $_SESSION['user_id'];
 

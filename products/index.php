@@ -43,9 +43,14 @@ $is_fashion_house = project_package_company_type($conn, $user_id) === 'Fashion h
 $product_photos_enabled = true;
 // Product setup is central. With Multi Branch enabled, its stock value means
 // Main Warehouse stock; branches sell only after receiving a distribution.
-$stock_branch_id = $multi_branch
-    ? stock_warehouse_id($conn, $user_id)
-    : stock_head_office_id($conn, $user_id);
+// An account with no Head Office set up (Super Admin's own): all stock, no crash.
+try {
+    $stock_branch_id = $multi_branch
+        ? stock_warehouse_id($conn, $user_id)
+        : stock_head_office_id($conn, $user_id);
+} catch (RuntimeException $e) {
+    $stock_branch_id = 0;
+}
 $stock_filter = $stock_branch_id > 0 ? ' AND sb.branch_id=' . $stock_branch_id : '';
 // Multi Branch: a Branch filter beside Category / Sub Cat., All Branch by default. All Branch
 // shows one "All Branch Stock" column (every branch and the Main Warehouse); a branch shows
@@ -204,6 +209,20 @@ $product_rows_chunk = isset($_GET['rows_offset']);
 $product_rows_offset = $product_rows_chunk ? max(0, (int)$_GET['rows_offset']) : 0;
 $product_rows = array_slice($product_rows, $product_rows_offset, $product_rows_chunk ? 200 : 50);
 $product_rows_next = $product_rows_offset + count($product_rows);
+// Multi Branch: the stock of each branch, shown when the pointer rests on a row's stock
+// (user, 2027-01-02). [product_id => [branch_id => qty]], for the rows sent now.
+$product_branch_stock = [];
+$product_branch_names = [];
+if ($multi_branch && $product_rows) {
+    $pbs_ids = implode(',', array_map(fn($r) => (int)$r['id'], $product_rows));
+    $pbs_result = mysqli_query($conn, "SELECT product_id, branch_id, SUM(remaining_quantity) AS qty FROM stock_batches WHERE user_id=" . (int)$user_id . " AND product_id IN ({$pbs_ids}) GROUP BY product_id, branch_id HAVING ABS(SUM(remaining_quantity)) > 0.0001");
+    while ($pbs_result && ($pbs = mysqli_fetch_assoc($pbs_result))) {
+        $product_branch_stock[(int)$pbs['product_id']][(int)$pbs['branch_id']] = (float)$pbs['qty'];
+    }
+    // Head Office first, Main Warehouse next, then by name (inactive ones too: they may hold stock).
+    $pbs_names = mysqli_query($conn, "SELECT id, branch_name FROM branches WHERE user_id=" . (int)$user_id . " ORDER BY is_head_office DESC, branch_name='Main Warehouse' DESC, branch_name ASC");
+    while ($pbs_names && ($pbs_name = mysqli_fetch_assoc($pbs_names))) $product_branch_names[(int)$pbs_name['id']] = (string)$pbs_name['branch_name'];
+}
 // Purchase Details (RMB, USD, Weight, SH Cost) shown small under the purchase price.
 $product_purchase_details = product_purchase_details_map($conn, $user_id, array_column($product_rows, 'id'));
 // Each product's own barcode (the one its labels carry); missing ones are created here.

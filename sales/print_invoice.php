@@ -1605,11 +1605,16 @@ window.addEventListener('load', function () {
     <section class="info-grid">
 
         <div class="panel"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'billto'); ?>>
-            <div class="panel-title">Bill To</div>
+            <?php
+            // Bill To parts (user, 2027-01-02): the title, and each label (Customer, Phone, Address) and
+            // its value, moved on their own and removed with × (Move Objects).
+            $bt_part = fn($key) => invoice_pad_ui_part_attr($invoice_pad_ui, $key) . invoice_pad_ui_remove_attr($invoice_pad_ui, $key);
+            ?>
+            <div class="panel-title"<?= $bt_part('btt'); ?>>Bill To</div>
 
             <div class="line">
-                <span class="label">Customer</span>
-                <span class="value"><?= htmlspecialchars($invoice['customer_name']); ?></span>
+                <span class="label"<?= $bt_part('btl_customer'); ?>>Customer</span>
+                <span class="value"<?= $bt_part('btv_customer'); ?>><?= htmlspecialchars($invoice['customer_name']); ?></span>
             </div>
             <?php
             // Made from a challan: PO Name, PO No, PR No under the customer; SCM Name and Delivery
@@ -1628,8 +1633,8 @@ window.addEventListener('load', function () {
 
             <?php // PO Name / PO No / PR No, Phone, Address: each removable with × (Move Objects). ?>
             <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_phone'); ?>>
-                <span class="label">Phone</span>
-                <span class="value"><?= htmlspecialchars((string)($invoice['phone'] ?? '')); ?></span>
+                <span class="label"<?= $bt_part('btl_phone'); ?>>Phone</span>
+                <span class="value"<?= $bt_part('btv_phone'); ?>><?= htmlspecialchars((string)($invoice['phone'] ?? '')); ?></span>
             </div>
             <?php
             // PO No. typed on the invoice: under Phone, only when filled (a challan's own PO No is above).
@@ -1660,8 +1665,8 @@ window.addEventListener('load', function () {
             <?php } ?>
 
             <div class="line"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'bt_address'); ?>>
-                <span class="label">Address</span>
-                <span class="value"><?= htmlspecialchars((string)($invoice['address'] ?? '')); ?></span>
+                <span class="label"<?= $bt_part('btl_address'); ?>>Address</span>
+                <span class="value"<?= $bt_part('btv_address'); ?>><?= htmlspecialchars((string)($invoice['address'] ?? '')); ?></span>
             </div>
             <?php foreach($bill_challan_after as $challan_label => $challan_value){ ?>
             <div class="line">
@@ -1688,12 +1693,20 @@ window.addEventListener('load', function () {
 
     </section>
 
+    <?php
+    // "BDT " before the amounts below: Move Objects shows × on each; any one removes them all
+    // (↺ brings them back), saved as cur_off (user, 2027-01-02).
+    $inv_cur_n = 0;
+    $inv_cur = function () use (&$inv_cur_n, $invoice_pad_ui) {
+        return '<span class="inv-cur"' . invoice_pad_ui_remove_attr($invoice_pad_ui, 'cur') . '>BDT </span>';
+    };
+    ?>
     <?php // The products table (SL, Product, Qty…): its own part, so Move Objects can move / resize it. ?>
     <table class="items"<?= invoice_pad_ui_part_attr($invoice_pad_ui, 'items'); ?><?= invoice_pad_ui_cols_attr($invoice_pad_ui, 'items'); ?>>
         <thead>
         <tr>
             <th<?= invoice_pad_ui_col('sl'); ?> style="width:7%;">SL</th>
-            <th<?= invoice_pad_ui_col('product', true); ?>>Product</th>
+            <th<?= invoice_pad_ui_col('product'); ?>>Product</th>
             <?php if($print_brand_code){ ?><th<?= invoice_pad_ui_col('brand'); ?> style="width:14%;text-align:center">Brand</th><th<?= invoice_pad_ui_col('code'); ?> style="width:12%;text-align:center"><?= $print_model_column ? 'Model' : 'Code'; ?></th><?php } ?>
             <th<?= invoice_pad_ui_col('qty'); ?> class="text-right" style="width:15%;">Qty</th>
             <?php // A product discount (Dis on Create Invoice): the price before it, then the price after it. ?>
@@ -1720,12 +1733,12 @@ window.addEventListener('load', function () {
             <?php if($print_brand_code){ ?><td style="text-align:center"><?= htmlspecialchars(trim((string)($item['sub_category'] ?? ''))); ?><?php $ip_model = $print_model_map[(int)($item['product_id'] ?? 0)] ?? ''; if($ip_model !== '' && !$print_model_column){ ?><div style="font-size:80%;color:#000">[Model: <?= htmlspecialchars($ip_model); ?>]</div><?php } ?></td><td style="text-align:center"><?= htmlspecialchars($print_model_column ? $ip_model : trim((string)($item['sku'] ?? ''))); ?></td><?php } ?>
             <td class="text-right"><?= htmlspecialchars(invoice_qty_display($item['quantity'], $item['unit_price']) . qty_unit_suffix($qty_units, $item['product_id'] ?? 0)); ?></td>
             <?php if($pos_show_discount){ $iv_before = (float)($item['pos_price'] ?? $item['unit_price']); ?>
-            <td class="text-right">BDT <?= number_format($iv_before,2); ?></td>
-            <td class="text-right"><?= abs($iv_before - (float)$item['unit_price']) > 0.004 ? 'BDT ' . number_format($item['unit_price'],2) : '-'; ?></td>
+            <td class="text-right"><?= $inv_cur(); ?><?= number_format($iv_before,2); ?></td>
+            <td class="text-right"><?= abs($iv_before - (float)$item['unit_price']) > 0.004 ? $inv_cur() . number_format($item['unit_price'],2) : '-'; ?></td>
             <?php }else{ ?>
-            <td class="text-right">BDT <?= number_format($item['unit_price'],2); ?></td>
+            <td class="text-right"><?= $inv_cur(); ?><?= number_format($item['unit_price'],2); ?></td>
             <?php } ?>
-            <td class="text-right">BDT <?= number_format($item['total_price'],2); ?></td>
+            <td class="text-right"><?= $inv_cur(); ?><?= number_format($item['total_price'],2); ?></td>
         </tr>
         <?php } ?>
         </tbody>
@@ -1745,7 +1758,7 @@ window.addEventListener('load', function () {
         <tr>
             <td><?= htmlspecialchars($charge['charge_name']); ?></td>
             <td><?= htmlspecialchars(ucfirst($charge['charge_type'])); ?></td>
-            <td class="text-right">BDT <?= number_format($charge['amount'],2); ?></td>
+            <td class="text-right"><?= $inv_cur(); ?><?= number_format($charge['amount'],2); ?></td>
         </tr>
         <?php } ?>
         </tbody>
@@ -1762,7 +1775,7 @@ window.addEventListener('load', function () {
                 <tr><td>Cheque No.</td><td><?= htmlspecialchars($invoice_cheque['cheque_no']); ?></td></tr>
                 <tr><td>Cheque Date</td><td><?= htmlspecialchars($invoice_cheque['cheque_date']); ?></td></tr>
                 <?php if($invoice_cheque['bank_name'] !== ''){ ?><tr><td>Bank</td><td><?= htmlspecialchars($invoice_cheque['bank_name']); ?></td></tr><?php } ?>
-                <?php if($invoice_cheque['amount'] !== null){ ?><tr><td>Amount</td><td>BDT <?= number_format($invoice_cheque['amount'], 2); ?></td></tr><?php } ?>
+                <?php if($invoice_cheque['amount'] !== null){ ?><tr><td>Amount</td><td><?= $inv_cur(); ?><?= number_format($invoice_cheque['amount'], 2); ?></td></tr><?php } ?>
             </table>
         </div>
         <?php } ?>
@@ -1771,36 +1784,36 @@ window.addEventListener('load', function () {
             <?php // Total Amount Only: this is the one row, always printed (its × is not offered). ?>
             <tr<?= ($is_eshop_invoice || $net_only) ? ' class="grand"' : ''; ?><?= $net_only ? '' : invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_net'); ?>>
                 <td><?= $is_eshop_invoice ? 'Total' : ($net_only ? 'Total Amount' : 'Net Amount'); ?></td>
-                <td class="text-right">BDT <?= number_format($sale_amount,2); ?></td>
+                <td class="text-right"><?= $inv_cur(); ?><?= number_format($sale_amount,2); ?></td>
             </tr>
             <?php if(!$net_only){ ?>
             <?php if($show_balance_context_line){ ?>
             <tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_prev'); ?>>
                 <td><?= htmlspecialchars($balance_context_label); ?></td>
-                <td class="text-right">BDT <?= number_format($balance_context_amount,2); ?></td>
+                <td class="text-right"><?= $inv_cur(); ?><?= number_format($balance_context_amount,2); ?></td>
             </tr>
             <?php if($show_due_total_line){ ?>
             <tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_total'); ?>>
                 <td><?= htmlspecialchars($sale_with_previous_due_label); ?></td>
-                <td class="text-right">BDT <?= number_format($sale_with_previous_due_display,2); ?></td>
+                <td class="text-right"><?= $inv_cur(); ?><?= number_format($sale_with_previous_due_display,2); ?></td>
             </tr>
             <?php } ?>
             <?php } ?>
             <?php if(!$is_eshop_invoice && $cash_box_received !== null){ ?><tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_received'); ?>>
                 <td>Received</td>
-                <td class="text-right">BDT <?= number_format($cash_box_received,2); ?></td>
+                <td class="text-right"><?= $inv_cur(); ?><?= number_format($cash_box_received,2); ?></td>
             </tr>
             <tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_return'); ?>>
                 <td>Return</td>
-                <td class="text-right">BDT <?= number_format($cash_box_return,2); ?></td>
+                <td class="text-right"><?= $inv_cur(); ?><?= number_format($cash_box_return,2); ?></td>
             </tr><?php }elseif(!$is_eshop_invoice){ ?><tr<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_paid'); ?>>
                 <td>Paid</td>
-                <td class="text-right">BDT <?= number_format($cash_paid_amount,2); ?></td>
+                <td class="text-right"><?= $inv_cur(); ?><?= number_format($cash_paid_amount,2); ?></td>
             </tr><?php } ?><?php if(!$is_eshop_invoice){ ?>
             <?php if($show_balance_line){ ?>
             <tr class="grand"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'sum_due'); ?>>
                 <td><?= htmlspecialchars($total_balance_label); ?></td>
-                <td class="text-right">BDT <?= number_format($total_balance_display,2); ?></td>
+                <td class="text-right"><?= $inv_cur(); ?><?= number_format($total_balance_display,2); ?></td>
             </tr>
             <?php } ?><?php } ?>
             <?php } // net only ?>

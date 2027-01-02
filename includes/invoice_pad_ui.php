@@ -152,6 +152,8 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
 .inv-box-text p{margin:0}
 .inv-heading-off{display:none !important}
 [data-remove][data-off]{display:none !important}
+/* A removed label keeps no room: its value moves up to the label's place. */
+.page.arranging .label[data-remove][data-off]{display:flex !important}
 /* A removed signature keeps its place (only hidden), so the others stay where they are. */
 [data-remove^="sign"][data-off]{display:block !important;visibility:hidden}
 .page.arranging [data-remove^="sign"][data-off]{visibility:visible}
@@ -864,22 +866,27 @@ table[data-cols] th[data-col]{position:relative}
         });
     }
     // Removable parts (line under the header): × removes, ↺ brings back; saved at once.
+    // Parts sharing a key (every "BDT ") go together: any one × removes them all.
     document.querySelectorAll('[data-remove]').forEach(function (part) {
-        var key = part.getAttribute('data-remove') + '_off', tool = document.createElement('span');
-        var paint = function () {
+        var name = part.getAttribute('data-remove'), key = name + '_off', tool = document.createElement('span');
+        part.invPaint = function () {
             var off = part.hasAttribute('data-off');
             tool.className = 'inv-heading-tool' + (off ? ' restore' : '');
             tool.innerHTML = off ? '&#8634;' : '&times;';
-            tool.title = off ? 'Bring the line back' : 'Remove the line';
+            tool.title = off ? 'Bring it back' : 'Remove it';
         };
-        paint();
+        part.invPaint();
         part.appendChild(tool);
         tool.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
         tool.addEventListener('click', function (e) {
             e.preventDefault();
             e.stopPropagation();
-            if (part.hasAttribute('data-off')) { part.removeAttribute('data-off'); delete stamps[key]; } else { part.setAttribute('data-off', '1'); stamps[key] = 1; }
-            paint();
+            var off = !part.hasAttribute('data-off');
+            document.querySelectorAll('[data-remove="' + name + '"]').forEach(function (same) {
+                if (off) same.setAttribute('data-off', '1'); else same.removeAttribute('data-off');
+                if (same.invPaint) same.invPaint();
+            });
+            if (off) stamps[key] = 1; else delete stamps[key];
             saveObjects();
         });
     });

@@ -147,7 +147,7 @@ function invoice_pad_clean_stamps($list)
     // scm: the SCM Name box of an invoice made from a challan; summary: the price block (Net Amount,
     // Paid, Due… / Grand Total); items: the products table (SL, Product, Qty…); billsum: the totals
     // block of the Traditional (bill) style.
-    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items', 'ctotal', 'billsum', 'billgrid'] as $key) {
+    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items', 'ctotal', 'billsum', 'billgrid', 'btt', 'btl_customer', 'btv_customer', 'btl_phone', 'btv_phone', 'btl_address', 'btv_address'] as $key) {
         $item = $list[$key] ?? null;
         if (!is_array($item)) continue;
         $num = fn($k, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$k] ?? null) ? (float)$item[$k] : $default)), 1);
@@ -166,8 +166,11 @@ function invoice_pad_clean_stamps($list)
     // bt_*: a line of the invoice's Bill To box (PO Name, PO No, PR No, Phone, Address); status: the
     // Paid / Due badge; sum_*: a row of the price block (Net Amount, Previous Due, Total, Received,
     // Return, Paid, Due).
+    // cur: "BDT " before the A4 invoice's amounts (any one × removes them all).
+    // btt / btl_* / btv_*: the Bill To title and each label / value (Customer, Phone, Address):
+    // moved (their x, y above) and removed with ×.
     // ctotal: the Challan's "Total items · Total quantity" line (moved, or removed with ×).
-    foreach (['hline', 'ctotal', 'scm', 'sign1', 'sign2', 'sign3', 'to_name', 'to_phone', 'to_address', 'bt_po_name', 'bt_po_no', 'bt_pr_no', 'bt_phone', 'bt_address', 'status', 'sum_net', 'sum_prev', 'sum_total', 'sum_received', 'sum_return', 'sum_paid', 'sum_due', 'sum_subtotal', 'sum_line', 'sum_grand'] as $key) {
+    foreach (['hline', 'ctotal', 'scm', 'sign1', 'sign2', 'sign3', 'to_name', 'to_phone', 'to_address', 'bt_po_name', 'bt_po_no', 'bt_pr_no', 'bt_phone', 'bt_address', 'status', 'sum_net', 'sum_prev', 'sum_total', 'sum_received', 'sum_return', 'sum_paid', 'sum_due', 'sum_subtotal', 'sum_line', 'sum_grand', 'cur', 'btt', 'btl_customer', 'btv_customer', 'btl_phone', 'btv_phone', 'btl_address', 'btv_address'] as $key) {
         if (!empty($list[$key . '_off'])) {
             $clean[$key . '_off'] = 1;
         }

@@ -196,7 +196,7 @@ foreach($due_rows as $r){ $b = round((float)$r['balance'], 2); if($b > 0) $sum_d
                                 <td class="text-right"><?= opening_due_amount_text($row['paid_amount']); ?></td>
                                 <td class="text-right"><?php if($row_due > 0.009){ ?><strong class="text-danger"><?= opening_due_amount_text($row_due); ?></strong><?php }else{ ?><span class="text-muted">-</span><?php } ?></td>
                                 <td class="text-right"><?php if($row_balance < -0.009){ ?><strong class="text-success" title="Advance: the customer is to get this back"><?= opening_due_amount_text(abs($row_balance)); ?></strong><?php }else{ ?><span class="text-muted">-</span><?php } ?></td>
-                                <td class="text-nowrap"><?php if($row_due > 0.009){ ?><a href="payment_entry.php?customer_id=<?= (int)$row['customer_id']; ?>" class="btn btn-primary btn-sm opening-due-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Receive payment">Receive</a><?php }elseif($row_balance < -0.009){ // Advance: pay it back in cash (Payment Voucher). ?><a href="advance_refund.php?customer_id=<?= (int)$row['customer_id']; ?>&amp;modal=1" class="btn btn-warning btn-sm opening-advance-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Pay the advance back in cash">Pay</a><?php } ?> <a href="<?= htmlspecialchars(app_path('customers/customer_ledger.php?id=' . (int)$row['customer_id'])); ?>" class="btn btn-success btn-sm" title="Customer ledger"><i class="fas fa-book mr-1"></i>Ledger</a></td>
+                                <td class="text-nowrap"><?php if($row_due > 0.009){ ?><a href="payment_entry.php?customer_id=<?= (int)$row['customer_id']; ?>" class="btn btn-primary btn-sm opening-due-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Receive payment">Receive</a><?php }elseif($row_balance < -0.009){ // Advance: pay it back in cash (Payment Voucher). ?><a href="advance_refund.php?customer_id=<?= (int)$row['customer_id']; ?>&amp;modal=1" class="btn btn-warning btn-sm opening-advance-pay" data-customer="<?= (int)$row['customer_id']; ?>" title="Pay the advance back in cash">Pay</a><?php } ?> <a href="<?= htmlspecialchars(app_path('customers/customer_ledger.php?id=' . (int)$row['customer_id'])); ?>" class="btn btn-success btn-sm" title="Customer ledger"><i class="fas fa-book mr-1"></i>Ledger</a><?php // Del: the customer's Previous Due / Advance entries (grey when they have none). ?><?php if((int)$row['entry_count'] > 0){ ?> <button type="button" class="btn btn-danger btn-sm od-entry-delete" data-customer="<?= (int)$row['customer_id']; ?>" title="Delete a Previous Due / Advance entry"><i class="fas fa-trash mr-1"></i>Del</button><?php }else{ ?> <span class="d-inline-block" tabindex="0" title="No Previous Due / Advance entry: invoices and payments are deleted from their own pages."><button type="button" class="btn btn-danger btn-sm" disabled style="pointer-events:none"><i class="fas fa-trash mr-1"></i>Del</button></span><?php } ?></td>
                             </tr>
                         <?php } ?>
                         <?php if(!$due_rows){ ?><tr><td colspan="7" class="text-center text-muted">Nobody has anything due.</td></tr><?php } ?>
@@ -222,7 +222,77 @@ foreach($due_rows as $r){ $b = round((float)$r['balance'], 2); if($b > 0) $sum_d
     </div>
 </div>
 
+<?php // Del: the customer's Previous Due / Advance entries, each deleted here. ?>
+<div class="modal fade" id="od-entries-modal" tabindex="-1" role="dialog" aria-labelledby="od-entries-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg" role="document">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h5 class="modal-title" id="od-entries-title"><i class="fas fa-trash mr-2"></i>Previous Due / Advance</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>
+            </div>
+            <div class="modal-body" id="od-entries-body"></div>
+        </div>
+    </div>
+</div>
+
 <?php require_once '../includes/footer.php'; ?>
+
+<script>
+$(function(){
+    // Del: a customer with one entry is asked and it is deleted at once; with several, a popup
+    // lists them to delete one by one. A paid or voucher-made entry shows why it cannot go.
+    var entModal = $('#od-entries-modal'), entBody = $('#od-entries-body'), entCustomer = 0, entChanged = false;
+    var esc = function(v){ return $('<div>').text(v == null ? '' : String(v)).html(); };
+    var money = function(v){ return Number(v || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}); };
+    var entDelete = function(id, done){
+        $.post('opening_due_manage.php', {action: 'delete', id: id}, null, 'json').done(function(res){
+            if (res && res.ok) { entChanged = true; done(); return; }
+            alert((res && res.message) || 'Could not delete.');
+        }).fail(function(){ alert('Could not delete. Please try again.'); });
+    };
+    var entRender = function(entries){
+        if (!entries.length) { entBody.html('<div class="alert alert-light border mb-0">No Previous Due / Advance entry is left.</div>'); return; }
+        var html = '<div class="table-responsive"><table class="table table-bordered table-sm mb-0"><thead><tr><th>No.</th><th>Date</th><th>Type</th><th class="text-right">Amount</th><th class="text-right">Paid</th><th>Note</th><th style="width:1%">Action</th></tr></thead><tbody>';
+        entries.forEach(function(e){
+            var btn = e.delete_block
+                ? '<span class="d-inline-block" tabindex="0" title="' + esc(e.delete_block) + '"><button type="button" class="btn btn-sm btn-danger" disabled style="pointer-events:none"><i class="fas fa-trash mr-1"></i>Delete</button></span>'
+                : '<button type="button" class="btn btn-sm btn-danger od-ent-del" data-id="' + e.id + '" data-no="' + esc(e.no) + '"><i class="fas fa-trash mr-1"></i>Delete</button>';
+            html += '<tr><td class="text-nowrap">' + esc(e.no) + '</td><td class="text-nowrap">' + esc(e.date.split('-').reverse().join('-')) + '</td>'
+                + '<td>' + (e.type === 'due' ? '<span class="text-danger font-weight-bold">Due</span>' : '<span class="text-success font-weight-bold">Advance</span>') + '</td>'
+                + '<td class="text-right">' + money(e.amount) + '</td><td class="text-right">' + (e.paid > 0.004 ? money(e.paid) : '-') + '</td><td>' + esc(e.notes) + '</td><td class="text-nowrap">' + btn + '</td></tr>';
+        });
+        entBody.html(html + '</tbody></table></div>');
+    };
+    var entLoad = function(){
+        entBody.html('<div class="text-center text-muted py-4"><i class="fas fa-spinner fa-spin mr-2"></i>Loading...</div>');
+        $.getJSON('opening_due_manage.php', {customer_id: entCustomer}).done(function(res){
+            if (!res || !res.ok) { entBody.html($('<div class="alert alert-danger mb-0">').text((res && res.message) || 'Could not load.')); return; }
+            $('#od-entries-title').html('<i class="fas fa-trash mr-2"></i>Previous Due / Advance: ' + esc(res.customer));
+            entRender(res.entries || []);
+        }).fail(function(){ entBody.html('<div class="alert alert-danger mb-0">Could not load. Please try again.</div>'); });
+    };
+    $(document).on('click', '.od-entry-delete', function(){
+        entCustomer = $(this).data('customer');
+        $.getJSON('opening_due_manage.php', {customer_id: entCustomer}).done(function(res){
+            var list = (res && res.entries) || [];
+            if (list.length === 1) {
+                var e = list[0];
+                if (e.delete_block) { alert(e.delete_block); return; }
+                if (!confirm('Delete ' + (e.type === 'due' ? 'Previous Due' : 'Advance') + ' ' + e.no + ' (' + money(e.amount) + ')?')) return;
+                entDelete(e.id, function(){ window.location.href = 'opening_due_entry.php'; });
+                return;
+            }
+            entModal.modal('show'); entLoad();
+        }).fail(function(){ alert('Could not load. Please try again.'); });
+    });
+    entBody.on('click', '.od-ent-del', function(){
+        if (!confirm('Delete ' + $(this).data('no') + '?')) return;
+        entDelete($(this).data('id'), entLoad);
+    });
+    // Closed after a delete: the list and its totals are shown again.
+    entModal.on('hidden.bs.modal', function(){ if (entChanged) window.location.href = 'opening_due_entry.php'; });
+});
+</script>
 
 <script>
 $(function(){
