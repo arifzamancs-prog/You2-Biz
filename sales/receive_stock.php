@@ -330,6 +330,10 @@ $received_history = mysqli_query($conn, "SELECT MIN(d.id) AS id,MIN(d.created_at
 require_once '../includes/sale_by_model_helper.php';
 $rs_model_map = sale_by_model_enabled($conn, (int)$user_id) ? sale_by_model_map($conn, (int)$user_id) : [];
 $rs_model_on = !empty($rs_model_map);
+// Brand (the product's sub category) after its name: "BEARING [Brand: ABBA]" (user, 2027-01-02).
+$rs_brand_map = [];
+$rs_brand_result = mysqli_query($conn, "SELECT id, sub_category FROM products WHERE user_id=" . (int)$user_id . " AND sub_category IS NOT NULL AND sub_category<>''");
+while ($rs_brand_result && ($rs_brand_row = mysqli_fetch_row($rs_brand_result))) $rs_brand_map[(int)$rs_brand_row[0]] = trim((string)$rs_brand_row[1]);
 $rs_model_cell = fn($cls) => $rs_model_on ? '<div class="form-group col-md-3"><label>Model</label><select class="form-control ' . $cls . '"><option value="">All models</option></select></div>' : '';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
@@ -737,6 +741,28 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
 // Model box (Sale by Model): [product_id => model]. A row's Model box lists the models of the
 // products offered now; the row's Product box shows only the picked model's products.
 const rsModelMap = <?= json_encode((object)$rs_model_map, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+const rsBrandMap = <?= json_encode((object)$rs_brand_map, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+// A product's line in the list: name, [Brand: …], what is available.
+function rsProductLabel(product, availableText) {
+    const brand = rsBrandMap[product.id] || '';
+    return product.name + (brand ? ' [Brand: ' + brand + ']' : '') + ' — ' + availableText + Number(product.available).toLocaleString();
+}
+// Model / Product boxes searchable by typing (Select2). Select2 loads with the page footer, after
+// this script: boxes are set up once it is there. Its picks are passed on as a normal change.
+function rsSelect2(select, placeholder) {
+    const $ = window.jQuery;
+    if (!select || !$ || !$.fn.select2) return;
+    if (!$(select).hasClass('select2-hidden-accessible')) {
+        $(select).select2({theme: 'bootstrap4', width: '100%', placeholder: placeholder});
+        $(select).on('select2:select select2:clear', function () { this.dispatchEvent(new Event('change', {bubbles: true})); });
+    }
+    $(select).trigger('change.select2');
+}
+function rsSelect2All() {
+    document.querySelectorAll('.send-model, .request-model').forEach(box => rsSelect2(box, 'All models'));
+    document.querySelectorAll('.send-product, .request-product').forEach(box => rsSelect2(box, 'Select product'));
+}
+document.addEventListener('DOMContentLoaded', rsSelect2All);
 function rsFillModels(select, products) {
     if (!select) return;
     const keep = select.value;
@@ -745,6 +771,7 @@ function rsFillModels(select, products) {
     select.add(new Option('All models', ''));
     models.forEach(m => select.add(new Option(m, m)));
     select.value = models.includes(keep) ? keep : '';
+    rsSelect2(select, 'All models');
 }
 function rsByModel(row, products, cls) {
     const box = row && row.querySelector('.' + cls);
@@ -776,11 +803,12 @@ function rsByModel(row, products, cls) {
         select.innerHTML = '';
         select.add(new Option(list.length ? 'Select product' : 'No stock available here', ''));
         list.forEach(product => {
-            const option = new Option(product.name + ' — Available: ' + Number(product.available).toLocaleString(), product.id);
+            const option = new Option(rsProductLabel(product, 'Available: '), product.id);
             option.dataset.available = product.available;
             option.dataset.variants = JSON.stringify(product.variants || []);
             select.add(option);
         });
+        rsSelect2(select, 'Select product');
         if (!select.dataset.bound) { select.dataset.bound = '1'; select.addEventListener('change', () => renderQuantity(select)); }
     }
     // Model picked: the row's products narrowed to it.
@@ -849,15 +877,16 @@ function rsByModel(row, products, cls) {
     let products = [];
     function fillSelect(select) {
         select.innerHTML = '';
-        if (!from.value) { select.add(new Option('Select a location first', '')); return; }
+        if (!from.value) { select.add(new Option('Select a location first', '')); rsSelect2(select, 'Select a location first'); return; }
         const list = rsByModel(select.closest('.request-line'), products, 'request-model');
         select.add(new Option(list.length ? 'Select product' : 'No stock available there', ''));
         list.forEach(product => {
-            const option = new Option(product.name + ' — Available: ' + Number(product.available).toLocaleString(), product.id);
+            const option = new Option(rsProductLabel(product, 'Available: '), product.id);
             option.dataset.available = product.available;
             option.dataset.variants = JSON.stringify(product.variants || []);
             select.add(option);
         });
+        rsSelect2(select, 'Select product');
     }
     function renderQuantity(select) {
         const row = select.closest('.request-line');
