@@ -218,7 +218,8 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
             box.setAttribute('data-flowed', '1');
             box.style.display = 'none';
         });
-        body.insertBefore(flow, end || null);
+        // Before the foot block and before any gap put there for the print (it belongs under the terms).
+        body.insertBefore(flow, body.querySelector(':scope > .inv-foot-gap') || end || null);
     };
     window.addEventListener('load', window.invPadFlowBoxes);
 })();
@@ -247,6 +248,34 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
         var scale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--print-fit-scale')) || 1;
         var area = (sheet.h - box.top - box.bottom) * mm;
         if (h * scale <= area + 2) { css.textContent = ''; return; }
+        // Parts moved with Move Objects (products table, price block…) are only drawn shifted: the page
+        // breaks still fall where they were, so page 1 ended early and page 2 began cut off (user,
+        // 2027-01-02). For the print their shift becomes real room (margins), each one counted from the
+        // one before, so everything is drawn exactly where it was and the pages break at the right rows.
+        Array.prototype.forEach.call(body.children, function (el) {
+            if (el.hasAttribute('data-shift-saved')) {
+                el.style.top = el.getAttribute('data-top-was');
+                el.style.marginTop = el.getAttribute('data-margin-was');
+                el.removeAttribute('data-shift-saved');
+            }
+        });
+        var before = 0;
+        Array.prototype.forEach.call(body.children, function (el) {
+            // The terms (text boxes after the totals) and the foot follow the content: no room kept for them.
+            if (el.offsetParent === null || el.matches('.print-end, .inv-box-flow, .inv-foot-gap')) return;
+            var cs = getComputedStyle(el);
+            var shift = cs.position === 'relative' ? (parseFloat(cs.top) || 0) : 0;
+            if (Math.abs(shift) < 0.5 && Math.abs(before) < 0.5) { before = 0; return; }
+            el.setAttribute('data-shift-saved', '1');
+            el.setAttribute('data-top-was', el.style.top || '');
+            el.setAttribute('data-margin-was', el.style.marginTop || '');
+            el.style.marginTop = ((parseFloat(cs.marginTop) || 0) + shift - before) + 'px';
+            if (shift) el.style.top = '0px';
+            before = shift;
+        });
+        page.style.minHeight = '0'; body.style.flex = 'none';
+        h = body.scrollHeight;
+        page.style.minHeight = saveP; body.style.flex = saveB;
         // The next pages keep page 1's header room too (user, 2027-01-02): their writing starts where it
         // starts on page 1 under the header (banner, company block), so a pre-printed pad's header is not
         // written over. The top padding grows to that height on every page, and page 1's first block is
@@ -311,6 +340,9 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
         }
         css.textContent = '.page{-webkit-box-decoration-break:clone;box-decoration-break:clone;min-height:0 !important;padding-bottom:' + padBottom.toFixed(1) + 'mm !important}'
             + '.inv-foot-gap{display:block}.page-body>.print-end{margin-top:0 !important}'
+            // Save Paper: the foot block and the terms close up (room to sign is kept).
+            + (window.invPadSavePaper ? '.signatures{margin-top:60px !important;margin-bottom:12px !important}.footer-note{margin-top:8px !important}'
+                + '.print-end>[data-move="thanks"]{margin-bottom:2mm !important}.inv-box-flow{margin:2mm 0 1mm !important}' : '')
             + '.page{min-height:0 !important'
             + (extra ? ';padding-top:' + padTop.toFixed(1) + 'mm !important}'
                 + '.page-body > .inv-head-pull{margin-top:-' + extra.toFixed(1) + 'mm !important}' : '}');
@@ -319,6 +351,11 @@ document.addEventListener('DOMContentLoaded', window.invPadScale);
     });
     window.addEventListener('afterprint', function () {
         if (css) css.textContent = '';
+        document.querySelectorAll('[data-shift-saved]').forEach(function (el) {
+            el.style.top = el.getAttribute('data-top-was');
+            el.style.marginTop = el.getAttribute('data-margin-was');
+            el.removeAttribute('data-shift-saved');
+        });
         document.querySelectorAll('.inv-foot-gap').forEach(function (el) { el.parentNode.removeChild(el); });
         document.querySelectorAll('.inv-head-pull').forEach(function (el) { el.classList.remove('inv-head-pull'); });
     });
@@ -346,7 +383,11 @@ button.inv-btn:disabled{opacity:.5;cursor:default}
 .inv-status{color:#6b7280;font-size:12px}
 .inv-status.bad{color:#dc2626}
 .inv-hint{flex-basis:100%;color:#6b7280;font-size:11.5px}
-.page.arranging .inv-pad-layer{z-index:2}
+/* Arranging: the pad picture stays at the back, under the invoice (a full-page pad would hide it),
+   while logos, seals and text boxes come above it to be moved (user, 2027-01-02). */
+.page.arranging .inv-pad-layer{z-index:auto}
+.page.arranging .inv-pad-bg{z-index:0}
+.page.arranging #inv-pad-objs,.page.arranging #inv-pad-boxes,.page.arranging #inv-pad-stamps{position:relative;z-index:2}
 .page.arranging .page-body{opacity:.55}
 .page.arranging [data-moved]{outline:1px dashed #2563eb;outline-offset:2px;cursor:move;touch-action:none;user-select:none}
 .inv-part-resize{display:none;position:absolute;right:-9px;bottom:-9px;align-items:center;justify-content:center;color:#fff;background:#2563eb;border-radius:50%;width:18px;height:18px;font-size:12px;line-height:1;cursor:nwse-resize;z-index:4}
