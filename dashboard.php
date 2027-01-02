@@ -58,6 +58,24 @@ ensure_customer_opening_due_tables($conn);
 ensure_booking_invoice_table($conn);
 ensure_booking_invoice_type_table($conn, $user_id);
 
+// Live stock of every product in one grouped pass (joined), instead of a sub-query per product:
+// with thousands of products the Dashboard was slow (user, 2027-01-02). Same numbers as
+// product_live_stock_sql(): FIFO batches of every branch, or products.current_stock.
+function dashboard_live_stock_join()
+{
+    return fifo_inventory_is_enabled()
+        ? 'LEFT JOIN (SELECT product_id, SUM(remaining_quantity) AS qty FROM stock_batches WHERE user_id=? GROUP BY product_id) sb_live ON sb_live.product_id=p.id'
+        : 'LEFT JOIN (SELECT 0 AS product_id, 0 AS qty FROM DUAL WHERE ?=0) sb_live ON 1=0';
+}
+function dashboard_live_stock_expr()
+{
+    return fifo_inventory_is_enabled() ? 'COALESCE(sb_live.qty,0)' : 'p.current_stock';
+}
+function dashboard_live_stock_params($user_id)
+{
+    return [(int)$user_id, (int)$user_id];
+}
+
 function dashboard_value($conn, $sql, $types = '', $params = [])
 {
     $stmt = mysqli_prepare($conn, $sql);
@@ -296,7 +314,10 @@ $total_expense = dashboard_value(
     [$user_id]
 );
 
-$customer_due = customer_due_report_total($conn, $user_id);
+// Customer Due card and Top Due Customers from one run (it sums every customer's invoices,
+// previous dues and payments).
+$customer_due_rows = customer_due_report_rows($conn, $user_id);
+$customer_due = round(array_sum(array_map(fn($r) => (float)($r['total_due'] ?? 0), $customer_due_rows)), 2);
 
 // Partner Shop purchases are ordinary vendor dues (paid from Vendor Payment or the Partner Ledger).
 require_once __DIR__ . '/includes/partner_shop_flag_helper.php';
@@ -437,11 +458,12 @@ $low_stock = dashboard_value(
     "SELECT COUNT(*)
      FROM products p
      INNER JOIN product_categories pc ON pc.id=p.category_id AND pc.category_type='stock_product'
+     " . dashboard_live_stock_join() . "
      WHERE p.user_id=?
      AND p.status='active'
-     AND " . product_live_stock_sql('p') . " <= p.minimum_stock",
-    "i",
-    [$user_id]
+     AND " . dashboard_live_stock_expr() . " <= p.minimum_stock",
+    "ii",
+    dashboard_live_stock_params($user_id)
 );
 
 $total_products = dashboard_value(
@@ -527,20 +549,22 @@ $low_stock_products = dashboard_rows(
         p.id,
         p.product_name,
         p.sku,
-        " . product_live_stock_sql('p') . " AS current_stock,
+        " . dashboard_live_stock_expr() . " AS current_stock,
         p.minimum_stock
      FROM products p
      INNER JOIN product_categories pc ON pc.id=p.category_id AND pc.category_type='stock_product'
+     " . dashboard_live_stock_join() . "
      WHERE p.user_id=?
      AND p.status='active') low
      WHERE low.current_stock <= low.minimum_stock
      ORDER BY low.current_stock ASC, low.product_name ASC
      LIMIT 6",
-    "i",
-    [$user_id]
+    "ii",
+    dashboard_live_stock_params($user_id)
 );
 
-$top_due_customers = array_slice(customer_due_report_rows($conn, $user_id), 0, 5);
+// The rows found for the Customer Due card (above), not worked out a second time.
+$top_due_customers = array_slice($customer_due_rows, 0, 5);
 
 // Top Customers / Top Vendors (all time, by posted sales / purchases) and Top Due
 // Vendors (same source as the Supplier Due card). Walk-in sales have no customer.

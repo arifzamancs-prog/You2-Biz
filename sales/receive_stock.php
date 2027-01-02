@@ -325,6 +325,12 @@ $received_history = mysqli_query($conn, "SELECT MIN(d.id) AS id,MIN(d.created_at
     GROUP BY d.voucher_key,d.user_id,d.from_branch_id,d.to_branch_id,d.note,fb.branch_name,fb.is_head_office,fb.branch_code,tb.branch_name,tb.is_head_office,tb.branch_code
     ORDER BY MAX(d.received_at) DESC,MAX(d.last_id) DESC LIMIT 500");
 
+// Sale by Model (Model in the products' Purchase Details): a Model box left of Product in Send /
+// Request Product; picking one lists only that model's products (user, 2027-01-02).
+require_once '../includes/sale_by_model_helper.php';
+$rs_model_map = sale_by_model_enabled($conn, (int)$user_id) ? sale_by_model_map($conn, (int)$user_id) : [];
+$rs_model_on = !empty($rs_model_map);
+$rs_model_cell = fn($cls) => $rs_model_on ? '<div class="form-group col-md-3"><label>Model</label><select class="form-control ' . $cls . '"><option value="">All models</option></select></div>' : '';
 require_once '../includes/header.php';
 require_once '../includes/navbar.php';
 require_once '../includes/sidebar.php';
@@ -367,8 +373,9 @@ require_once '../includes/sidebar.php';
             </div>
             <div id="send-lines">
                 <div class="form-row send-line">
-                    <div class="form-group col-md-6"><label>Product / Available</label><select name="product_id[]" class="form-control send-product"><option value="">Loading products…</option></select></div>
-                    <div class="form-group col-md-6"><label>Quantity</label><div class="send-quantity-wrap"><input class="form-control" type="number" disabled></div></div>
+                    <?= $rs_model_cell('send-model'); ?>
+                    <div class="form-group <?= $rs_model_on ? 'col-md-5' : 'col-md-6'; ?>"><label>Product / Available</label><select name="product_id[]" class="form-control send-product"><option value="">Loading products…</option></select></div>
+                    <div class="form-group <?= $rs_model_on ? 'col-md-4' : 'col-md-6'; ?>"><label>Quantity</label><div class="send-quantity-wrap"><input class="form-control" type="number" disabled></div></div>
                 </div>
             </div>
             <button class="btn btn-outline-success btn-sm mb-3" type="button" id="send-add-line"><i class="fas fa-plus mr-1"></i>Add more</button>
@@ -441,8 +448,9 @@ require_once '../includes/sidebar.php';
             </div>
             <div id="request-lines">
                 <div class="form-row request-line">
-                    <div class="form-group col-md-6"><label>Product / Available there</label><select name="product_id[]" class="form-control request-product"><option value="">Select a location first</option></select></div>
-                    <div class="form-group col-md-6"><label>Quantity</label><div class="request-quantity-wrap"><input class="form-control" type="number" disabled></div></div>
+                    <?= $rs_model_cell('request-model'); ?>
+                    <div class="form-group <?= $rs_model_on ? 'col-md-5' : 'col-md-6'; ?>"><label>Product / Available there</label><select name="product_id[]" class="form-control request-product"><option value="">Select a location first</option></select></div>
+                    <div class="form-group <?= $rs_model_on ? 'col-md-4' : 'col-md-6'; ?>"><label>Quantity</label><div class="request-quantity-wrap"><input class="form-control" type="number" disabled></div></div>
                 </div>
             </div>
             <button class="btn btn-outline-info btn-sm mb-3" type="button" id="request-add-line"><i class="fas fa-plus mr-1"></i>Add more</button>
@@ -726,6 +734,23 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
         }
     }, true);
 });
+// Model box (Sale by Model): [product_id => model]. A row's Model box lists the models of the
+// products offered now; the row's Product box shows only the picked model's products.
+const rsModelMap = <?= json_encode((object)$rs_model_map, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+function rsFillModels(select, products) {
+    if (!select) return;
+    const keep = select.value;
+    const models = [...new Set(products.map(p => rsModelMap[p.id] || '').filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+    select.innerHTML = '';
+    select.add(new Option('All models', ''));
+    models.forEach(m => select.add(new Option(m, m)));
+    select.value = models.includes(keep) ? keep : '';
+}
+function rsByModel(row, products, cls) {
+    const box = row && row.querySelector('.' + cls);
+    const model = box ? box.value : '';
+    return model ? products.filter(p => (rsModelMap[p.id] || '') === model) : products;
+}
 // Send Product: products and variants available at this location.
 (function () {
     const form = document.getElementById('send-stock-form');
@@ -746,16 +771,25 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
     }
     to.addEventListener('change', showDirection);
     function fillSelect(select) {
+        const row = select.closest('.send-line');
+        const list = rsByModel(row, products, 'send-model');
         select.innerHTML = '';
-        select.add(new Option(products.length ? 'Select product' : 'No stock available here', ''));
-        products.forEach(product => {
+        select.add(new Option(list.length ? 'Select product' : 'No stock available here', ''));
+        list.forEach(product => {
             const option = new Option(product.name + ' — Available: ' + Number(product.available).toLocaleString(), product.id);
             option.dataset.available = product.available;
             option.dataset.variants = JSON.stringify(product.variants || []);
             select.add(option);
         });
-        select.addEventListener('change', () => renderQuantity(select));
+        if (!select.dataset.bound) { select.dataset.bound = '1'; select.addEventListener('change', () => renderQuantity(select)); }
     }
+    // Model picked: the row's products narrowed to it.
+    lines.addEventListener('change', event => {
+        if (!event.target.classList.contains('send-model')) return;
+        const select = event.target.closest('.send-line').querySelector('.send-product');
+        fillSelect(select);
+        renderQuantity(select);
+    });
     function renderQuantity(select) {
         const row = select.closest('.send-line');
         const wrap = row.querySelector('.send-quantity-wrap');
@@ -778,6 +812,7 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
     document.getElementById('send-add-line').addEventListener('click', function () {
         const row = template.cloneNode(true);
         lines.appendChild(row);
+        rsFillModels(row.querySelector('.send-model'), products);
         fillSelect(row.querySelector('.send-product'));
     });
     function loadProducts() {
@@ -785,7 +820,7 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
         const query = from ? '?from=' + encodeURIComponent(from.value) : '<?= $warehouse_receipt_mode ? '?warehouse=1' : ''; ?>';
         fetch('../sales/send_stock_products.php' + query, {cache: 'no-store', credentials: 'same-origin'})
             .then(response => response.ok ? response.json() : [])
-            .then(list => { products = Array.isArray(list) ? list : []; lines.querySelectorAll('.send-product').forEach(fillSelect); })
+            .then(list => { products = Array.isArray(list) ? list : []; lines.querySelectorAll('.send-model').forEach(box => rsFillModels(box, products)); lines.querySelectorAll('.send-product').forEach(fillSelect); })
             .catch(() => { lines.querySelectorAll('.send-product').forEach(select => { select.innerHTML = '<option value="">Products could not be loaded</option>'; }); });
     }
     if (from) from.addEventListener('change', function () {
@@ -815,8 +850,9 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
     function fillSelect(select) {
         select.innerHTML = '';
         if (!from.value) { select.add(new Option('Select a location first', '')); return; }
-        select.add(new Option(products.length ? 'Select product' : 'No stock available there', ''));
-        products.forEach(product => {
+        const list = rsByModel(select.closest('.request-line'), products, 'request-model');
+        select.add(new Option(list.length ? 'Select product' : 'No stock available there', ''));
+        list.forEach(product => {
             const option = new Option(product.name + ' — Available: ' + Number(product.available).toLocaleString(), product.id);
             option.dataset.available = product.available;
             option.dataset.variants = JSON.stringify(product.variants || []);
@@ -842,9 +878,18 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
             + '<input class="form-control" type="number" name="variant_quantity[' + index + '][' + v + ']" min="0" max="' + Number(variant.available) + '" step="1"></div>'
         ).join('');
     }
-    lines.addEventListener('change', event => { if (event.target.classList.contains('request-product')) renderQuantity(event.target); });
+    lines.addEventListener('change', event => {
+        if (event.target.classList.contains('request-product')) renderQuantity(event.target);
+        // Model picked: the row's products narrowed to it.
+        if (event.target.classList.contains('request-model')) {
+            const select = event.target.closest('.request-line').querySelector('.request-product');
+            fillSelect(select);
+            renderQuantity(select);
+        }
+    });
     function resetLines() {
         lines.querySelectorAll('.request-line').forEach((row, i) => { if (i > 0) row.remove(); });
+        rsFillModels(lines.querySelector('.request-model'), products);
         const select = lines.querySelector('.request-product');
         fillSelect(select);
         renderQuantity(select);
@@ -864,6 +909,7 @@ document.querySelectorAll('form[id^="receipt-"]').forEach(function(form){
     document.getElementById('request-add-line').addEventListener('click', function () {
         const row = template.cloneNode(true);
         lines.appendChild(row);
+        rsFillModels(row.querySelector('.request-model'), products);
         fillSelect(row.querySelector('.request-product'));
     });
     form.addEventListener('submit', function (event) {

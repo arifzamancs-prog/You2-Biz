@@ -180,8 +180,10 @@ if ($product_model_brand_columns) {
 }
 $sql = "SELECT
             p.*,
-            (SELECT COALESCE(SUM(sb.remaining_quantity),0) FROM stock_batches sb WHERE sb.product_id=p.id AND sb.user_id=p.user_id {$stock_filter}) AS current_stock,
-            (SELECT COALESCE(SUM(sb.remaining_quantity),0) FROM stock_batches sb WHERE sb.product_id=p.id AND sb.user_id=p.user_id) AS total_stock,
+            -- Stock is filled in below for the rows sent now only (a big list was slow: every part
+            -- summed the stock of every product again).
+            0 AS current_stock,
+            0 AS total_stock,
             c.category_name,
             p.sub_category AS product_sub_category,
             c.category_type
@@ -207,8 +209,34 @@ $product_rows = mysqli_fetch_all($result, MYSQLI_ASSOC);
 $product_rows_total = count($product_rows);
 $product_rows_chunk = isset($_GET['rows_offset']);
 $product_rows_offset = $product_rows_chunk ? max(0, (int)$_GET['rows_offset']) : 0;
-$product_rows = array_slice($product_rows, $product_rows_offset, $product_rows_chunk ? 200 : 50);
+$product_rows = array_slice($product_rows, $product_rows_offset, $product_rows_chunk ? 500 : 50);
 $product_rows_next = $product_rows_offset + count($product_rows);
+// The rows sent now: their stock, variant stock and "has transactions" in a few grouped queries
+// instead of several per row (user, 2027-01-02: 3,936 products loaded and searched slowly).
+$product_variant_stock = [];
+$product_tx_map = [];
+if ($product_rows) {
+    $fast_ids = implode(',', array_map(fn($r) => (int)$r['id'], $product_rows));
+    $fast_uid = (int)$user_id;
+    $fast_stock = [];
+    $fast_result = mysqli_query($conn, "SELECT sb.product_id, COALESCE(SUM(sb.remaining_quantity),0) AS total_qty, COALESCE(SUM(CASE WHEN 1=1 {$stock_filter} THEN sb.remaining_quantity ELSE 0 END),0) AS shown_qty FROM stock_batches sb WHERE sb.user_id={$fast_uid} AND sb.product_id IN ({$fast_ids}) GROUP BY sb.product_id");
+    while ($fast_result && ($fast = mysqli_fetch_assoc($fast_result))) $fast_stock[(int)$fast['product_id']] = $fast;
+    foreach ($product_rows as &$fast_row) {
+        $fast_row['current_stock'] = (float)($fast_stock[(int)$fast_row['id']]['shown_qty'] ?? 0);
+        $fast_row['total_stock'] = (float)($fast_stock[(int)$fast_row['id']]['total_qty'] ?? 0);
+    }
+    unset($fast_row);
+    $fast_result = mysqli_query($conn, "SELECT sb.product_id, sb.variant_name, COALESCE(SUM(sb.remaining_quantity),0) AS quantity FROM stock_batches sb WHERE sb.user_id={$fast_uid} AND sb.product_id IN ({$fast_ids}) AND sb.variant_name<>''" . ((int)$stock_branch_id > 0 ? ' AND sb.branch_id=' . (int)$stock_branch_id : '') . " GROUP BY sb.product_id, sb.variant_name ORDER BY sb.variant_name");
+    while ($fast_result && ($fast = mysqli_fetch_assoc($fast_result))) $product_variant_stock[(int)$fast['product_id']][$fast['variant_name']] = $fast['quantity'];
+    foreach ([
+        "SELECT DISTINCT ii.product_id FROM invoice_items ii INNER JOIN invoices i ON i.id=ii.invoice_id WHERE i.user_id={$fast_uid} AND ii.product_id IN ({$fast_ids})",
+        "SELECT DISTINCT pi.product_id FROM purchase_items pi INNER JOIN purchases p ON p.id=pi.purchase_id WHERE p.user_id={$fast_uid} AND pi.product_id IN ({$fast_ids})",
+        "SELECT DISTINCT product_id FROM stock_transactions WHERE user_id={$fast_uid} AND product_id IN ({$fast_ids})",
+    ] as $fast_sql) {
+        $fast_result = mysqli_query($conn, $fast_sql);
+        while ($fast_result && ($fast = mysqli_fetch_row($fast_result))) $product_tx_map[(int)$fast[0]] = true;
+    }
+}
 // Multi Branch: the stock of each branch, shown when the pointer rests on a row's stock
 // (user, 2027-01-02). [product_id => [branch_id => qty]], for the rows sent now.
 $product_branch_stock = [];

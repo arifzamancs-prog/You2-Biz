@@ -7,24 +7,10 @@
 ?>
 
             <?php
-            $product_has_transactions = product_has_transactions($conn, (int)$row['id'], $user_id);
-            // Stock of each variant in the place shown: one branch, or every branch (All Branch,
-            // Multi Branch) when $stock_branch_id is 0.
-            $variant_stock_stmt = mysqli_prepare(
-                $conn,
-                'SELECT variant_name, COALESCE(SUM(remaining_quantity),0) AS quantity
-                 FROM stock_batches
-                 WHERE product_id=? AND user_id=? AND (?=0 OR branch_id=?) AND variant_name<>\'\'
-                 GROUP BY variant_name ORDER BY variant_name'
-            );
-            mysqli_stmt_bind_param($variant_stock_stmt, 'iiii', $row['id'], $user_id, $stock_branch_id, $stock_branch_id);
-            mysqli_stmt_execute($variant_stock_stmt);
-            $variant_stocks = mysqli_stmt_get_result($variant_stock_stmt);
-            $variant_quantities = [];
-            while($variant_stock = mysqli_fetch_assoc($variant_stocks)){
-                $variant_quantities[$variant_stock['variant_name']] = $variant_stock['quantity'];
-            }
-            mysqli_stmt_close($variant_stock_stmt);
+            // Found for all the rows sent at once (index.php): has the product been bought / sold /
+            // moved, and the stock of each variant in the place shown (one branch, or every branch).
+            $product_has_transactions = isset($product_tx_map) ? !empty($product_tx_map[(int)$row['id']]) : product_has_transactions($conn, (int)$row['id'], $user_id);
+            $variant_quantities = $product_variant_stock[(int)$row['id']] ?? [];
             ?>
 
             <?php // Category / Sub Cat. / Model of the row, for the filters in the browser (index.php). ?>

@@ -14,6 +14,10 @@ function perf_indexes_ensure($conn)
         'stock_transactions' => ['idx_st_user_product' => ['user_id', 'product_id']],
         'customer_payments' => ['idx_cp_customer' => ['customer_id'], 'idx_cp_invoice' => ['invoice_id']],
         'invoices' => ['idx_inv_user_customer' => ['user_id', 'customer_id']],
+        // Its own indexes start with branch_id, so "this product's stock" (every branch) read the
+        // whole table for each product: Dashboard's low stock, product lists (user, 2027-01-02).
+        'stock_batches' => ['idx_sb_user_product' => ['user_id', 'product_id']],
+        'purchases' => ['idx_pur_user_supplier' => ['user_id', 'supplier_id']],
     ];
     foreach ($indexes as $table => $list) {
         $exists = mysqli_query($conn, "SHOW TABLES LIKE '" . $table . "'");

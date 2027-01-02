@@ -445,6 +445,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 // Products that can be added to branch stock.
 $product_options = mysqli_query($conn, "SELECT p.id,p.product_name,p.sku FROM products p INNER JOIN product_categories c ON c.id=p.category_id AND c.user_id=p.user_id WHERE p.user_id={$user_id} AND p.status='active' AND c.category_type='stock_product'" . restaurant_catalog_scope_sql($conn, 'p', true) . " ORDER BY p.product_name");
 $product_options_html = '<option value="">Select Product</option>';
+// Sale by Model: a Model box left of Product; picking one lists only that model's products
+// (user, 2027-01-02).
+require_once '../includes/sale_by_model_helper.php';
+$adjust_model_map = sale_by_model_enabled($conn, (int)$user_id) ? sale_by_model_map($conn, (int)$user_id) : [];
+$adjust_model_on = !empty($adjust_model_map);
 while ($option = mysqli_fetch_assoc($product_options)) {
     $product_options_html .= '<option value="' . (int)$option['id'] . '">' . htmlspecialchars(product_option_label($option['product_name'], $option['sku'] ?? '')) . '</option>';
 }
@@ -484,7 +489,7 @@ require_once '../includes/sidebar.php';
         <form id="adjust-form" autocomplete="off">
             <div class="table-responsive">
                 <table class="table table-bordered" id="adjustTable">
-                    <thead><tr><th width="40%">Product</th><th style="width:260px">Qty / Variant</th><th style="width:170px">Branch Stock</th><th style="width:70px">Action</th></tr></thead>
+                    <thead><tr><?php if ($adjust_model_on) { ?><th style="width:16%;min-width:130px">Model</th><?php } ?><th width="40%">Product</th><th style="width:260px">Qty / Variant</th><th style="width:170px">Branch Stock</th><th style="width:70px">Action</th></tr></thead>
                     <tbody></tbody>
                 </table>
             </div>
@@ -590,6 +595,9 @@ if (my_stock_model_brand_columns($conn, $user_id)) {
 </div></section>
 <template id="adjust-row-template">
     <tr>
+        <?php if ($adjust_model_on) { $adjust_models = array_values(array_unique(array_values($adjust_model_map))); natcasesort($adjust_models); ?>
+        <td><select class="form-control adjust-model"><option value="">All models</option><?php foreach ($adjust_models as $adjust_model) { ?><option value="<?= htmlspecialchars($adjust_model, ENT_QUOTES, 'UTF-8'); ?>"><?= htmlspecialchars($adjust_model); ?></option><?php } ?></select></td>
+        <?php } ?>
         <td><select class="form-control adjust-product"><?= $product_options_html; ?></select></td>
         <td class="adjust-qty-cell"><div class="adjust-lines"><div class="adjust-line"><input type="text" inputmode="numeric" class="form-control adjust-qty" data-variant="" placeholder="Qty"></div></div></td>
         <td class="adjust-stock-cell"><div class="stock-lines"><div class="stock-line text-muted">—</div></div></td>
@@ -620,6 +628,7 @@ document.addEventListener('click', function (event) {
 </script>
 <?php
 $adjust_csrf_json = json_encode(stock_csrf_token());
+$adjust_model_json = json_encode((object)$adjust_model_map, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 $page_script = <<<HTML
 <script>
 (function(){
@@ -731,9 +740,30 @@ $page_script = <<<HTML
             showMessage(false, 'Product stock could not be loaded. Please try again.');
         }
     }
+    // Model box: the row's Product box rebuilt with that model's products ('' = all).
+    const modelMap = {$adjust_model_json};
+    const allProductOptions = template.content.querySelector('.adjust-product').innerHTML;
+    function filterByModel(row, model){
+        const select = row.querySelector('.adjust-product');
+        const keep = select.value;
+        const list = document.createElement('select');
+        list.innerHTML = allProductOptions;
+        if(model) Array.from(list.options).forEach(function(o){ if(o.value && (modelMap[o.value] || '') !== model) o.remove(); });
+        if(\$ && \$.fn.select2 && \$(select).hasClass('select2-hidden-accessible')) \$(select).select2('destroy');
+        select.innerHTML = list.innerHTML;
+        const stays = keep && Array.from(select.options).some(function(o){ return o.value === keep; });
+        select.value = stays ? keep : '';
+        if(\$ && \$.fn.select2) \$(select).select2({theme: 'bootstrap4', width: '100%', placeholder: 'Search product name or code'});
+        if(!stays && keep) loadProduct(row);
+    }
     function addRow(){
         const row = template.content.firstElementChild.cloneNode(true);
         tbody.appendChild(row);
+        const modelBox = row.querySelector('.adjust-model');
+        if(modelBox){
+            if(\$ && \$.fn.select2) \$(modelBox).select2({theme: 'bootstrap4', width: '100%', placeholder: 'All models'}).on('change', function(){ filterByModel(row, modelBox.value); });
+            else modelBox.addEventListener('change', function(){ filterByModel(row, modelBox.value); });
+        }
         if(\$ && \$.fn.select2){
             \$(row).find('.adjust-product').select2({theme: 'bootstrap4', width: '100%', placeholder: 'Search product name or code'})
                 .on('change', function(){ loadProduct(row); });
@@ -743,7 +773,7 @@ $page_script = <<<HTML
         return row;
     }
     function resetRows(){
-        if(\$ && \$.fn.select2) \$(tbody).find('.adjust-product').select2('destroy');
+        if(\$ && \$.fn.select2) \$(tbody).find('.adjust-product, .adjust-model').filter('.select2-hidden-accessible').select2('destroy');
         tbody.innerHTML = '';
         addRow();
     }
@@ -756,7 +786,7 @@ $page_script = <<<HTML
         if(!button) return;
         const row = button.closest('tr');
         if(tbody.rows.length === 1){ resetRows(); return; }
-        if(\$ && \$.fn.select2) \$(row).find('.adjust-product').select2('destroy');
+        if(\$ && \$.fn.select2) \$(row).find('.adjust-product, .adjust-model').filter('.select2-hidden-accessible').select2('destroy');
         row.remove();
     });
     let pendingSave = null;
