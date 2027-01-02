@@ -170,6 +170,10 @@ function stock_module_bootstrap($conn)
         require_once __DIR__ . '/offline_license_helper.php';
         you2biz_license_require($conn);
     }
+    // Lookup indexes on the busiest tables (once per deploy / login session). Kept out of db.php:
+    // db.php holds each site's own database login and is never sent in an update.
+    require_once __DIR__ . '/perf_index_helper.php';
+    perf_indexes_ensure($conn);
     require_once __DIR__ . '/company_settings_helper.php';
     // Branch tables are also required by the login-time stock bootstrap.
     // Create them before any branch query so a fresh installation can log in.

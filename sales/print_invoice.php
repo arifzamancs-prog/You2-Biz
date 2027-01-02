@@ -1581,15 +1581,21 @@ window.addEventListener('load', function () {
         <?php } ?>
 
         <?php if(!$bill_style){ ?>
+        <?php
+        // Its parts (user, 2027-01-02): Sales Invoice, the date line (and its "Date :" on its own),
+        // the invoice no., Ref and the barcode, each moved on its own and removed with × (Move
+        // Objects). Sales Invoice keeps its own × (the heading, which takes no., Ref, barcode with it).
+        $tt_part = fn($key) => invoice_pad_ui_part_attr($invoice_pad_ui, $key) . invoice_pad_ui_remove_attr($invoice_pad_ui, $key);
+        ?>
         <div class="invoice-title"<?= $invoice_part_style('title'); ?>>
-            <h2<?= invoice_pad_ui_heading_attr($invoice_pad_ui); ?>>Sales Invoice</h2>
-            <div><span class="muted">Date :</span> <strong><?= htmlspecialchars(app_date($invoice['invoice_date'] ?? '')); ?></strong></div>
-            <strong data-heading-part><?= htmlspecialchars($print_doc_no); ?></strong>
+            <h2<?= invoice_pad_ui_heading_attr($invoice_pad_ui); ?><?= invoice_pad_ui_part_attr($invoice_pad_ui, 'tt_head'); ?>>Sales Invoice</h2>
+            <div<?= $tt_part('tt_date'); ?>><span class="muted"<?= invoice_pad_ui_remove_attr($invoice_pad_ui, 'tt_date_l'); ?>>Date :</span> <strong><?= htmlspecialchars(app_date($invoice['invoice_date'] ?? '')); ?></strong></div>
+            <div data-heading-part<?= $tt_part('tt_no'); ?>><strong><?= htmlspecialchars($print_doc_no); ?></strong></div>
             <?php if(($invoice_challan_no = sales_document_invoice_challan_no($conn, $user_id, $invoice_id)) !== ''){ ?>
-            <div data-heading-part><span class="muted">Ref :</span> <strong><?= htmlspecialchars($invoice_challan_no); ?></strong></div>
+            <div data-heading-part<?= $tt_part('tt_ref'); ?>><span class="muted">Ref :</span> <strong><?= htmlspecialchars($invoice_challan_no); ?></strong></div>
             <?php } ?>
             <?php if($show_invoice_barcode){ ?>
-            <div class="invoice-barcode-wrap" data-heading-part>
+            <div class="invoice-barcode-wrap" data-heading-part<?= $tt_part('tt_bar'); ?>>
                 <?= printing_invoice_barcode_html($print_doc_no, 1, 40); ?>
             </div>
             <?php } ?>

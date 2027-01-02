@@ -147,7 +147,7 @@ function invoice_pad_clean_stamps($list)
     // scm: the SCM Name box of an invoice made from a challan; summary: the price block (Net Amount,
     // Paid, Due… / Grand Total); items: the products table (SL, Product, Qty…); billsum: the totals
     // block of the Traditional (bill) style.
-    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items', 'ctotal', 'billsum', 'billgrid', 'btt', 'btl_customer', 'btv_customer', 'btl_phone', 'btv_phone', 'btl_address', 'btv_address'] as $key) {
+    foreach (['seal', 'paid', 'title', 'status', 'header', 'company', 'sign1', 'sign2', 'sign3', 'thanks', 'powered', 'hline', 'billto', 'box2', 'scm', 'summary', 'items', 'ctotal', 'billsum', 'billgrid', 'btt', 'btl_customer', 'btv_customer', 'btl_phone', 'btv_phone', 'btl_address', 'btv_address', 'tt_head', 'tt_date', 'tt_no', 'tt_ref', 'tt_bar'] as $key) {
         $item = $list[$key] ?? null;
         if (!is_array($item)) continue;
         $num = fn($k, $min, $max, $default) => round(max($min, min($max, is_numeric($item[$k] ?? null) ? (float)$item[$k] : $default)), 1);
@@ -169,8 +169,10 @@ function invoice_pad_clean_stamps($list)
     // cur: "BDT " before the A4 invoice's amounts (any one × removes them all).
     // btt / btl_* / btv_*: the Bill To title and each label / value (Customer, Phone, Address):
     // moved (their x, y above) and removed with ×.
+    // tt_*: the Sales Invoice block's parts (tt_head moved only, it has the heading ×; tt_date,
+    // tt_no, tt_ref, tt_bar moved and removed; tt_date_l: "Date :" removed).
     // ctotal: the Challan's "Total items · Total quantity" line (moved, or removed with ×).
-    foreach (['hline', 'ctotal', 'scm', 'sign1', 'sign2', 'sign3', 'to_name', 'to_phone', 'to_address', 'bt_po_name', 'bt_po_no', 'bt_pr_no', 'bt_phone', 'bt_address', 'status', 'sum_net', 'sum_prev', 'sum_total', 'sum_received', 'sum_return', 'sum_paid', 'sum_due', 'sum_subtotal', 'sum_line', 'sum_grand', 'cur', 'btt', 'btl_customer', 'btv_customer', 'btl_phone', 'btv_phone', 'btl_address', 'btv_address'] as $key) {
+    foreach (['hline', 'ctotal', 'scm', 'sign1', 'sign2', 'sign3', 'to_name', 'to_phone', 'to_address', 'bt_po_name', 'bt_po_no', 'bt_pr_no', 'bt_phone', 'bt_address', 'status', 'sum_net', 'sum_prev', 'sum_total', 'sum_received', 'sum_return', 'sum_paid', 'sum_due', 'sum_subtotal', 'sum_line', 'sum_grand', 'cur', 'btt', 'btl_customer', 'btv_customer', 'btl_phone', 'btv_phone', 'btl_address', 'btv_address', 'tt_date', 'tt_date_l', 'tt_no', 'tt_ref', 'tt_bar'] as $key) {
         if (!empty($list[$key . '_off'])) {
             $clean[$key . '_off'] = 1;
         }
